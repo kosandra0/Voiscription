@@ -75,7 +75,8 @@ export const useStore = create<Store>((set, get) => ({
   go: (page, libraryOpenId = null) => set({ page, libraryOpenId }),
   toast: (level, message) => {
     const id = ++toastId;
-    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, level, message }] }));
+    // The same problem can be reported by the action and by an event: one message is enough.
+    set((s) => ({ toasts: [...s.toasts.filter((t) => t.message !== message).slice(-3), { id, level, message }] }));
     window.setTimeout(() => get().dismissToast(id), level === "error" ? 9000 : 4500);
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

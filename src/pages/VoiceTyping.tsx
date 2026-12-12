@@ -7,6 +7,7 @@ import { supports } from "../lib/catalogue";
 import { shortProvider, stateHint, stateTitle } from "../lib/live";
 import { CopyDiagnosticsButton, LiveLevels, LiveTestButton } from "../components/ProviderCard";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
+import { EngineSelect, LanguageSuggestion, LearnedCard, OutputFields } from "../components/Output";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Kbd, LevelMeter, PageHeader } from "../components/ui";
 
@@ -18,6 +19,7 @@ function LiveMeter({ active }: { active: boolean }) {
 const LANGUAGE_PRESETS = [
   ["Automatic", ""],
   ["Hindi and English", "hi-IN, en-IN"],
+  ["Hindi, English, Bengali, Odia", "hi-IN, en-IN, bn-IN, or-IN"],
   ["English (India)", "en-IN"],
   ["Hindi", "hi-IN"],
 ] as const;
@@ -219,6 +221,12 @@ export default function VoiceTyping() {
           )}
         </div>
 
+        <div className="grid-3 output-row" id="output">
+          <EngineSelect use="live" />
+          <OutputFields scope="voice" />
+        </div>
+        {active && <p className="hint">Changes here apply the next time you start.</p>}
+
         <LiveTranscript note={privacyNote} />
       </Card>
 
@@ -241,9 +249,10 @@ export default function VoiceTyping() {
 
       <div className="grid-2">
         <TypingCard />
-        <Card title="Language and vocabulary">
+        <Card title="Languages you speak and vocabulary">
+          {!isLocal && <LanguageSuggestion />}
           <label className="field">
-            <span className="field-label">Language</span>
+            <span className="field-label">Languages you speak</span>
             <input
               className="input"
               key={settings.voice.language}
@@ -283,6 +292,8 @@ export default function VoiceTyping() {
           </label>
         </Card>
       </div>
+
+      <LearnedCard />
 
       {last && (
         <Card

@@ -238,6 +238,8 @@ pub struct TranscriptionOptions {
     /// Every expected language, for providers that accept several.
     pub languages: Vec<String>,
     pub vocabulary: Vec<String>,
+    /// Write every language in English letters, for providers that can be told.
+    pub latin: bool,
 }
 
 impl TranscriptionOptions {
@@ -245,7 +247,7 @@ impl TranscriptionOptions {
     pub fn new(languages: &str, vocabulary: Vec<String>) -> Self {
         let languages = split_languages(languages);
         let language = if languages.len() == 1 { languages.first().cloned() } else { None };
-        Self { language, languages, vocabulary }
+        Self { language, languages, vocabulary, latin: false }
     }
 
     /// ISO 639-1 codes without region, each once.

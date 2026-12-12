@@ -7,7 +7,11 @@ import { useStore } from "../store";
 import { Badge, Button, Card, Field, PageHeader, Select } from "../components/ui";
 
 const PRESETS: Array<{ value: Preset; label: string }> = [
-  { value: "cleanup", label: "Clean up (punctuation, grammar)" },
+  { value: "grammar", label: "Correct grammar and misheard words" },
+  { value: "cleanup", label: "Clean up, keep my wording" },
+  { value: "translate", label: "Translate" },
+  { value: "englishLetters", label: "Write in English letters" },
+  { value: "ownScript", label: "Write in the original script" },
   { value: "removeFillers", label: "Remove filler words" },
   { value: "paragraphs", label: "Split into paragraphs" },
   { value: "professional", label: "Professional tone" },
@@ -29,10 +33,14 @@ export default function Enhance() {
   const [transcripts, setTranscripts] = useState<TranscriptSummary[]>([]);
   const [sourceId, setSourceId] = useState<string>(openId ?? "");
   const [input, setInput] = useState("");
-  const [preset, setPreset] = useState<Preset>("cleanup");
+  const [preset, setPreset] = useState<Preset>("grammar");
   const [custom, setCustom] = useState("");
+  const languages = useStore((s) => s.appInfo?.languages) ?? [];
+  const [target, setTarget] = useState(settings.voice.translateTo || "en");
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [done, setDone] = useState<{ model: string; ms: number } | null>(null);
   const [accepted, setAccepted] = useState(false);
 
   const provider = settings.ai.enhanceProvider;
@@ -52,12 +60,23 @@ export default function Enhance() {
       .catch((e) => toast("error", errorMessage(e)));
   }, [sourceId, toast]);
 
+  useEffect(() => {
+    if (!busy) return;
+    const start = Date.now();
+    setSeconds(0);
+    const t = window.setInterval(() => setSeconds(Math.round((Date.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(t);
+  }, [busy]);
+
   const run = async () => {
     setBusy(true);
+    setDone(null);
     setResult(null);
     setAccepted(false);
     try {
-      setResult(await api.enhanceText(input, preset, preset === "custom" ? custom : undefined));
+      const r = await api.enhanceText(input, preset, preset === "custom" ? custom : preset === "translate" ? target : undefined);
+      setResult(r.text);
+      setDone({ model: r.model, ms: r.ms });
     } catch (e) {
       toast("error", errorMessage(e));
     } finally {
@@ -111,6 +130,11 @@ export default function Enhance() {
             <Select ariaLabel="Preset" value={preset} onChange={setPreset} options={PRESETS} />
           </Field>
         </div>
+        {preset === "translate" && (
+          <Field label="Translate into">
+            <Select ariaLabel="Translate into" value={target} onChange={setTarget} options={languages.map((l) => ({ value: l.code, label: l.name }))} />
+          </Field>
+        )}
         {preset === "custom" && (
           <Field label="Your instruction" hint="For example: Translate to Spanish, keep names unchanged.">
             <input className="input" maxLength={2000} value={custom} onChange={(e) => setCustom(e.target.value)} />
@@ -125,7 +149,7 @@ export default function Enhance() {
               className="textarea result-box"
               value={result ?? ""}
               onChange={(e) => setResult(e.target.value)}
-              placeholder={busy ? "Working…" : "The enhanced text appears here for review."}
+              placeholder={busy ? `Working… ${seconds} s` : "The enhanced text appears here for review."}
               aria-label="Enhanced text"
               readOnly={result == null}
             />
@@ -163,6 +187,12 @@ export default function Enhance() {
             </>
           )}
           <span className="spacer" />
+          {done && result != null && (
+            <span className="hint">
+              Done in {(done.ms / 1000).toFixed(1)} s with {done.model}
+              {done.model !== model && `, because ${model} was slow or busy`}.
+            </span>
+          )}
           <span className="hint">Only the text above is sent to {providerName(provider)}.</span>
         </div>
       </Card>

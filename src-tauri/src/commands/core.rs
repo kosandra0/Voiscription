@@ -36,6 +36,16 @@ pub struct AppInfo {
     pub log_dir: String,
     pub low_resource_active: bool,
     pub system: SystemInfo,
+    pub languages: Vec<TargetLanguage>,
+}
+
+/// A language the translator offers.
+#[derive(Serialize)]
+pub struct TargetLanguage {
+    pub code: &'static str,
+    pub name: &'static str,
+    /// Written in Latin letters anyway.
+    pub latin: bool,
 }
 
 pub fn compute_low_resource(s: &AppSettings) -> bool {
@@ -104,6 +114,10 @@ pub async fn app_info(state: State<'_, AppState>) -> AppResult<AppInfo> {
         log_dir: state.paths.log_dir.to_string_lossy().into(),
         low_resource_active: state.is_low_resource(),
         system: system::system_info(),
+        languages: crate::language::TARGETS
+            .iter()
+            .map(|&(code, name, latin)| TargetLanguage { code, name, latin })
+            .collect(),
     })
 }
 

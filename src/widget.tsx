@@ -17,7 +17,7 @@ import {
   type TextPayload,
 } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
-import { formatDuration, levelToUnit, providerName, tailText } from "./lib/formatting";
+import { formatDuration, languageName, levelToUnit, providerName, tailText } from "./lib/formatting";
 import { NO_WORDS, shortProvider } from "./lib/live";
 import "./styles.css";
 
@@ -46,6 +46,7 @@ function Widget() {
   const [warning, setWarning] = useState<string | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [target, setTarget] = useState("");
   const levelRef = useRef<HTMLSpanElement>(null);
   const partialId = useRef("");
   const sessionId = useRef("");
@@ -54,7 +55,11 @@ function Widget() {
   useEffect(() => {
     document.body.classList.add("widget-body");
     let disposed = false;
-    api.getSettings().then((s) => applyAppearance(s.appearance)).catch(() => {});
+    const apply = (s: AppSettings) => {
+      applyAppearance(s.appearance);
+      setTarget(s.voice.translateTo);
+    };
+    api.getSettings().then(apply).catch(() => {});
     // Catch up with a session that started before this window existed.
     api
       .dictationSnapshot()
@@ -69,7 +74,7 @@ function Widget() {
       })
       .catch(() => {});
     const subs = [
-      on<AppSettings>(EVENTS.settings, (s) => applyAppearance(s.appearance)),
+      on<AppSettings>(EVENTS.settings, apply),
       on<DictationStatePayload>(EVENTS.dictation, (p) => {
         setState(p);
         // "connecting" is sent once per connection step; only a new session starts over.
@@ -157,7 +162,7 @@ function Widget() {
           <span className="widget-state">{label(state)}</span>
           {active && startedAt && <span className="widget-time">{formatDuration(Math.max(0, now - startedAt))}</span>}
           {active && !!state?.lagMs && <span>{Math.round(state.lagMs / 1000)} s behind</span>}
-          {active && state?.provider && <span className="widget-provider">{state.provider === "local" ? "On this PC" : providerName(state.provider)}</span>}
+          {active && state?.provider && <span className="widget-provider">{state.provider === "local" ? "On this PC" : target ? `${shortProvider(state.provider)} → ${languageName(target)}` : providerName(state.provider)}</span>}
         </div>
         <div className="widget-level" aria-hidden="true">
           <span ref={levelRef} />

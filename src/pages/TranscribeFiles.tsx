@@ -3,10 +3,11 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { CircleCheck, CircleX, FileAudio, RotateCcw, TriangleAlert, Upload, X } from "lucide-react";
 import { api, errorMessage, type FfmpegStatus, type JobInfo } from "../lib/tauri";
-import { formatDuration, providerName } from "../lib/formatting";
+import { formatDuration, jobEstimate, providerName } from "../lib/formatting";
 import { modelFor, taskState, usable } from "../lib/providerState";
 import { useStore } from "../store";
-import { Badge, Button, Card, Empty, PageHeader, Progress } from "../components/ui";
+import { Badge, Button, Card, Empty, PageHeader, Progress, Toggle } from "../components/ui";
+import { EngineSelect, OutputFields } from "../components/Output";
 
 const AUDIO = ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
 const VIDEO = ["mp4", "mov", "mkv", "avi", "webm", "m4v"];
@@ -24,7 +25,16 @@ function JobRow({ job }: { job: JobInfo }) {
   const go = useStore((s) => s.go);
   const toast = useStore((s) => s.toast);
   const running = ["queued", "preparing", "transcribing"].includes(job.status);
-  const fraction = job.chunksTotal > 0 ? job.chunksDone / job.chunksTotal : null;
+  const [now, setNow] = useState(Date.now());
+  const timing = running && job.partStartedAt != null;
+  // Ticks only while a part is being transcribed.
+  useEffect(() => {
+    if (!timing) return;
+    setNow(Date.now());
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [timing, job.partStartedAt]);
+  const { fraction, text: timeLeft } = jobEstimate(job, now);
   return (
     <div className="list-item" style={{ alignItems: "flex-start" }}>
       <div style={{ paddingTop: 2 }}>
@@ -42,6 +52,7 @@ function JobRow({ job }: { job: JobInfo }) {
         </span>
         <span className="list-sub">
           <span>{job.stage}</span>
+          {running && timeLeft && <span>{timeLeft}</span>}
           {job.chunksTotal > 1 && (
             <span>
               {job.chunksDone}/{job.chunksTotal} parts
@@ -83,6 +94,7 @@ export default function TranscribeFiles() {
   const registry = useStore((s) => s.registry);
   const local = useStore((s) => s.local);
   const jobs = useStore((s) => s.jobs);
+  const update = useStore((s) => s.updateSettings);
   const toast = useStore((s) => s.toast);
   const go = useStore((s) => s.go);
   const [ffmpeg, setFfmpeg] = useState<FfmpegStatus | null>(null);
@@ -146,6 +158,40 @@ export default function TranscribeFiles() {
 
   const finished = jobs.some((j) => ["completed", "failed", "cancelled"].includes(j.status));
 
+  // With files in it, the queue comes first: its progress must be visible without scrolling.
+  const queue = (
+    <Card
+      title="Queue"
+      className="flush"
+      actions={
+        finished ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={async () => {
+              await api.clearFinishedJobs();
+              useStore.setState({ jobs: await api.listJobs() });
+            }}
+          >
+            Clear finished
+          </Button>
+        ) : null
+      }
+    >
+      {jobs.length === 0 ? (
+        <Empty icon={<FileAudio size={26} />} title="No files in the queue">
+          Long files are split into parts and sent one part at a time. Finished transcripts are saved to the Library.
+        </Empty>
+      ) : (
+        <div className="list">
+          {jobs.map((j) => (
+            <JobRow key={j.id} job={j} />
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+
   return (
     <div className="page">
       <PageHeader
@@ -201,6 +247,27 @@ export default function TranscribeFiles() {
         </div>
       )}
 
+      {jobs.length > 0 && queue}
+
+      {ready && (
+        <Card title="How to write the transcript">
+          <div className="grid-3 output-row">
+            <EngineSelect use="file" />
+            <OutputFields scope="media" />
+          </div>
+          <Toggle
+            label="Correct grammar and misheard words"
+            hint={
+              isLocal
+                ? "Needs a cloud provider. Offline transcripts keep the recognised words."
+                : "The finished text is sent to the same provider once more, in parts of about 500 words. The Library keeps the original too."
+            }
+            checked={settings.media.correct}
+            onChange={(v) => update((s) => void (s.media.correct = v))}
+          />
+        </Card>
+      )}
+
       <div className={`dropzone ${over ? "over" : ""}`}>
         <Upload size={28} className="muted" aria-hidden />
         <strong>Drop audio or video files here</strong>
@@ -221,36 +288,7 @@ export default function TranscribeFiles() {
         {ffmpeg?.found && <span className="hint">FFmpeg {ffmpeg.version ?? ""} ({ffmpeg.source})</span>}
       </div>
 
-      <Card
-        title="Queue"
-        className="flush"
-        actions={
-          finished ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={async () => {
-                await api.clearFinishedJobs();
-                useStore.setState({ jobs: await api.listJobs() });
-              }}
-            >
-              Clear finished
-            </Button>
-          ) : null
-        }
-      >
-        {jobs.length === 0 ? (
-          <Empty icon={<FileAudio size={26} />} title="No files in the queue">
-            Long files are split into parts and sent one part at a time. Finished transcripts are saved to the Library.
-          </Empty>
-        ) : (
-          <div className="list">
-            {jobs.map((j) => (
-              <JobRow key={j.id} job={j} />
-            ))}
-          </div>
-        )}
-      </Card>
+      {jobs.length === 0 && queue}
     </div>
   );
 }

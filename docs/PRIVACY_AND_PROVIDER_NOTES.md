@@ -13,6 +13,9 @@
   They never contain transcript text, audio or API keys. Provider error messages are scrubbed of anything that
   looks like a key before they are shown or logged.
 - **Language labels:** worked out on your PC from the text when the provider does not name the language.
+- **What Voiscrption learned:** pairs of misheard and meant words, names and languages you use often, in the same database. You
+  can see, delete and switch this off under *What Voiscrption has learned from you*.
+- **Transcription speed** per model, for the time estimate. Numbers only.
 - **Voice typing timing metrics:** milliseconds and counts only, never words. The last 20 sessions are kept in
   memory and are not saved to disk.
 
@@ -34,10 +37,10 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 | Test connection | Your key (as authentication) and a request for the model list. Qwen: a connection that is opened and closed. No audio or text. | The provider being tested |
 | Test live session | Your key and the session settings (model, language, custom words). The session is closed once confirmed. No audio. | The live provider you chose |
 | Copy diagnostics | Nothing. The report goes to your clipboard and contains no keys, audio, transcript text or file paths. | – |
-| Voice typing | Microphone audio, from when you start until you stop or cancel. Your language and custom words, if set. | The live provider you chose (Gemini, OpenAI or Qwen). Nobody, with an offline model |
-| Smart formatting (on by default, can be turned off) | Each recognised phrase as text, with up to 400 characters of the text before it. | Only the live provider that transcribed it. Never with an offline model |
-| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Language and custom words. | The file provider you chose (Gemini, OpenAI, Qwen or Groq). Nobody, with an offline model |
-| AI enhancement | Only the text shown in the "Original" box and the chosen instruction. Never audio. | The enhancement provider you chose (Claude, OpenAI, Gemini, Qwen, Groq or OpenRouter) |
+| Voice typing | Microphone audio, from when you start until you stop or cancel. Your languages and custom words, and names and words it learned. | The live provider you chose (Gemini, OpenAI or Qwen). Nobody, with an offline model |
+| Smart formatting (on by default, can be turned off), translation and English letters | Each recognised phrase as text, with up to 600 characters of the text before it, the languages you usually speak, and a short list of words and names it learned. | Only the live provider that transcribed it. Never with an offline model |
+| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Languages, custom words and learned words. With translation, correction or English letters on, the finished text is sent once more. | The file provider you chose (Gemini, OpenAI, Qwen or Groq). Nobody, with an offline model |
+| AI enhancement | Only the text shown in the "Original" box the chosen instruction, and a short list of learned words. Never audio. | The enhancement provider you chose (Claude, OpenAI, Gemini, Qwen, Groq or OpenRouter) |
 
 Nothing is uploaded in the background. Audio is not sent while the app is idle, while you record in the Studio, or
 during a microphone test.
@@ -52,7 +55,7 @@ content on the paid tier is not (read 2026-12-12). OpenRouter passes text to the
 Chat subscriptions (ChatGPT, Claude, Gemini apps) do not include API access. Voiscrption does not use them and never
 automates their websites.
 
-## Provider details used by v1.1.0
+## Provider details used by v1.2.0
 
 Checked against the providers' official documentation on 2026-12-11 and 2026-12-12. See `KNOWN_LIMITATIONS.md` for what
 has been exercised with real accounts.
@@ -73,7 +76,7 @@ has been exercised with real accounts.
   - The key is passed as the `key` query parameter.
   - Model `gemini-transcribe-live-1`, input transcription in verbatim mode, 16 kHz PCM.
   - Supports session resumption when the server sends `goAway`. After an error it reconnects and resends unanswered audio.
-- Smart formatting: `gemini-3.5-flash-lite` with minimal reasoning, `models/{model}:generateContent`.
+- Smart formatting, translation and English letters: `gemini-3.5-flash-lite` with minimal reasoning, then your chosen text model when that one is at its limit; `models/{model}:generateContent`.
 - File transcription and enhancement: `models/{model}:generateContent` with inline audio, default `gemini-3.6-flash`. Parts are at most
   5 minutes (about 9.6 MB), under the 20 MB inline limit. The key is sent in the `x-goog-api-key` header.
 

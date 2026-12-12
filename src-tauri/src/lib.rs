@@ -11,6 +11,7 @@ pub mod logging;
 pub mod media;
 pub mod paths;
 pub mod recording;
+pub mod romanise;
 pub mod security;
 pub mod state;
 pub mod storage;
@@ -193,6 +194,10 @@ pub fn run() {
             commands::library::list_transcripts,
             commands::library::get_transcript,
             commands::library::update_transcript_text,
+            commands::library::get_learned,
+            commands::library::set_correction,
+            commands::library::forget_learned,
+            commands::library::clear_learned,
             commands::library::rename_transcript,
             commands::library::favorite_transcript,
             commands::library::set_transcript_folder,

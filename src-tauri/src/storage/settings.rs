@@ -117,6 +117,17 @@ pub struct VoiceSettings {
     pub save_history: bool,
     /// Punctuation, quotation marks and small grammar fixes by the live provider's text model, phrase by phrase.
     pub smart_format: bool,
+    /// How much smart formatting may change: "light" (punctuation, small slips) | "full" (whole sentences in correct
+    /// grammar, misheard words).
+    pub correction: String,
+    /// Language the spoken words are translated into before they are typed; "" = not translated.
+    pub translate_to: String,
+    /// "native" | "latin" (every language in English letters)
+    pub script: String,
+    /// Voice typing stops by itself after this many minutes without words; 0 = never.
+    pub idle_stop_minutes: u8,
+    /// Learn misheard words, names and languages from the user's own text (kept on this PC).
+    pub learn: bool,
 }
 
 impl Default for VoiceSettings {
@@ -133,6 +144,11 @@ impl Default for VoiceSettings {
             clipboard_fallback: true,
             save_history: true,
             smart_format: true,
+            correction: "full".into(),
+            translate_to: String::new(),
+            script: "native".into(),
+            idle_stop_minutes: 2,
+            learn: true,
         }
     }
 }
@@ -283,11 +299,22 @@ impl Default for PerformanceSettings {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MediaSettings {
     /// Folder containing ffmpeg.exe and ffprobe.exe; `None` = auto-detect.
     pub ffmpeg_dir: Option<String>,
+    /// For file and recording transcripts, as in `VoiceSettings`.
+    pub translate_to: String,
+    pub script: String,
+    /// Correct grammar and misheard words of the finished transcript. The original is kept.
+    pub correct: bool,
+}
+
+impl Default for MediaSettings {
+    fn default() -> Self {
+        MediaSettings { ffmpeg_dir: None, translate_to: String::new(), script: "native".into(), correct: false }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -334,6 +361,16 @@ impl AppSettings {
         let v = &mut self.voice;
         one_of(&mut v.insertion_mode, &["live", "onStop", "preview"], "live");
         one_of(&mut v.target_policy, &["current", "original"], "current");
+        one_of(&mut v.correction, &["light", "full"], "full");
+        v.idle_stop_minutes = v.idle_stop_minutes.min(60);
+        for (target, script) in
+            [(&mut v.translate_to, &mut v.script), (&mut self.media.translate_to, &mut self.media.script)]
+        {
+            if crate::language::target(target).is_none() {
+                target.clear();
+            }
+            one_of(script, &["native", "latin"], "native");
+        }
         v.language = crate::transcription::types::split_languages(&v.language).join(", ");
         v.vocabulary = v
             .vocabulary
@@ -452,6 +489,10 @@ mod tests {
         s.performance.max_concurrent_jobs = 0;
         s.voice.vocabulary = vec!["  ok ".into(), "".into(), "a\nb".into()];
         s.ai.models.gemini_file = "models/gemini x/../?".into();
+        s.voice.translate_to = "klingon".into();
+        s.media.translate_to = "zh-Hans".into();
+        s.voice.script = "runes".into();
+        s.voice.idle_stop_minutes = 200;
         let s = s.sanitized();
         assert_eq!(s.appearance.corner_radius, 24);
         assert_eq!(s.appearance.theme, "dark");
@@ -459,6 +500,8 @@ mod tests {
         assert_eq!(s.performance.max_concurrent_jobs, 1);
         assert_eq!(s.voice.vocabulary, vec!["ok".to_string(), "a b".to_string()]);
         assert_eq!(s.ai.models.gemini_file, "geminix..");
+        assert_eq!((s.voice.translate_to.as_str(), s.voice.script.as_str()), ("", "native"));
+        assert_eq!((s.media.translate_to.as_str(), s.voice.idle_stop_minutes), ("zh-Hans", 60));
     }
 
     #[test]

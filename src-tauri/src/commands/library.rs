@@ -12,9 +12,10 @@ use crate::paths::atomic_write;
 use crate::recording::{self, RecordingStatus};
 use crate::security::{self, SecretProvider};
 use crate::state::AppState;
+use crate::storage::learned::{self, Learned};
 use crate::storage::recordings::{self, Recording};
 use crate::storage::transcripts::{self, LibraryStats, ListFilter, TranscriptDetail, TranscriptSummary};
-use crate::transcription::enhancement::{self, Preset};
+use crate::transcription::enhancement::{self, Enhanced, Preset};
 use crate::transcription::local::SpeechDir;
 use crate::transcription::registry;
 
@@ -270,8 +271,59 @@ pub async fn update_transcript_text(
     id: String,
     version: String,
     text: String,
-) -> AppResult<()> {
-    transcripts::update_text(&state.db, &id, &version, &text)
+) -> AppResult<usize> {
+    let old = transcripts::get(&state.db, &id)?;
+    transcripts::update_text(&state.db, &id, &version, &text)?;
+    if state.settings().voice.learn {
+        let old = if version == "enhanced" { old.enhanced_text.unwrap_or_default() } else { old.original_text };
+        return Ok(learned::from_edit(&state.db, &old, &text).unwrap_or_else(|e| {
+            tracing::warn!("learning from an edit failed: {e}");
+            0
+        }));
+    }
+    Ok(0)
+}
+
+#[tauri::command]
+pub async fn get_learned(state: State<'_, AppState>) -> AppResult<Learned> {
+    learned::load(&state.db)
+}
+
+/// Adds a correction by hand, or changes whether one is always applied.
+#[tauri::command]
+pub async fn set_correction(
+    state: State<'_, AppState>,
+    heard: String,
+    meant: String,
+    always: bool,
+) -> AppResult<Learned> {
+    if heard.trim().is_empty() || meant.trim().is_empty() || heard.trim() == meant.trim() {
+        return Err(AppError::Validation("Enter the word as it is heard and the word you mean.".into()));
+    }
+    learned::change(&state.db, |l| match l.corrections.iter_mut().find(|c| c.heard == heard && c.meant == meant) {
+        Some(c) => c.always = always,
+        None => l.add_correction(&heard, &meant, 1, always),
+    })
+}
+
+/// `kind`: "correction" (value = the heard words, `meant` the other), "name" or "language".
+#[tauri::command]
+pub async fn forget_learned(
+    state: State<'_, AppState>,
+    kind: String,
+    value: String,
+    meant: Option<String>,
+) -> AppResult<Learned> {
+    learned::change(&state.db, |l| match kind.as_str() {
+        "correction" => l.corrections.retain(|c| !(c.heard == value && Some(&c.meant) == meant.as_ref())),
+        "name" => l.names.iter_mut().filter(|n| n.value == value).for_each(|n| n.hidden = true),
+        _ => l.languages.iter_mut().filter(|n| n.value == value).for_each(|n| n.hidden = true),
+    })
+}
+
+#[tauri::command]
+pub async fn clear_learned(state: State<'_, AppState>) -> AppResult<Learned> {
+    learned::change(&state.db, |l| *l = Learned::default())
 }
 
 #[tauri::command]
@@ -356,7 +408,7 @@ pub async fn enhance_text(
     preset: Preset,
     custom: Option<String>,
     provider: Option<String>,
-) -> AppResult<String> {
+) -> AppResult<Enhanced> {
     let s = state.settings();
     if !s.ai.enhancement_enabled {
         return Err(AppError::Validation("AI enhancement is turned off in Settings.".into()));
@@ -367,8 +419,9 @@ pub async fn enhance_text(
     }
     let model = s.ai.model_for(&provider, "text").to_string();
     let key = security::require_key(SecretProvider::parse(&provider)?)?;
-    let system = enhancement::instructions(preset, custom.as_deref())?;
-    Ok(enhancement::enhance(&provider, &key, &model, &system, &text, &s.ai.qwen_region).await?)
+    let mut system = enhancement::instructions(preset, custom.as_deref())?;
+    system.push_str(&learned::load(&state.db)?.hints(&s.voice.vocabulary));
+    Ok(enhancement::enhance(&provider, &key, &model, &system, &text, &s.ai.qwen_region, preset.in_parts()).await?)
 }
 
 #[tauri::command]

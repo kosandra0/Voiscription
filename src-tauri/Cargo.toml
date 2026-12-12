@@ -1,6 +1,6 @@
 [package]
 name = "voiscrption"
-version = "1.1.0"
+version = "1.2.0"
 description = "Voiscrption - voice typing and AI transcription for Windows"
 authors = ["Voiscrption"]
 edition = "2021"

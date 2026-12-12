@@ -55,6 +55,30 @@ export function languageName(code: string): string {
   }
 }
 
+const INDIAN = ["hi", "bn", "or", "mr", "ta", "te", "gu", "pa", "kn", "ml", "as", "ur"];
+const REGION: Record<string, string> = { es: "es-ES", fr: "fr-FR", de: "de-DE", it: "it-IT", pt: "pt-BR", ru: "ru-RU", ja: "ja-JP", ko: "ko-KR", id: "id-ID", tr: "tr-TR", vi: "vi-VN", nl: "nl-NL", pl: "pl-PL" };
+
+/** Detected languages as hints for the recogniser: ["hi", "en"] → "hi-IN, en-IN". */
+export function hintCodes(codes: string[]): string {
+  const indian = codes.some((c) => INDIAN.includes(c));
+  return codes.map((c) => (INDIAN.includes(c) ? `${c}-IN` : c === "en" ? (indian ? "en-IN" : "en-US") : (REGION[c] ?? c))).join(", ");
+}
+
+/** Progress of a file being transcribed: measured parts plus an estimate for the running one. */
+export function jobEstimate(
+  job: { chunksDone: number; chunksTotal: number; partStartedAt: number | null; expectedMs: number | null },
+  now: number,
+): { fraction: number | null; text: string } {
+  const done = job.chunksTotal > 0 ? job.chunksDone / job.chunksTotal : 0;
+  if (job.partStartedAt == null) return { fraction: done || null, text: "" };
+  const elapsed = Math.max(0, now - job.partStartedAt);
+  if (!job.expectedMs) return { fraction: done || null, text: `${formatDuration(elapsed)} so far; the time left is not known until this model has finished one part` };
+  const left = job.expectedMs - elapsed;
+  const fraction = done + (1 - done) * Math.min(0.95, elapsed / job.expectedMs);
+  if (left <= 0) return { fraction, text: `Taking longer than usual (${formatDuration(elapsed)})` };
+  return { fraction, text: left < 60_000 ? `About ${Math.max(5, Math.ceil(left / 5000) * 5)} s left` : `About ${Math.ceil(left / 60_000)} min left` };
+}
+
 export const PROVIDER_NAMES: Record<string, string> = {
   openai: "OpenAI",
   gemini: "Google Gemini",

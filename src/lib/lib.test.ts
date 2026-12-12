@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exportFileName, findMatches, formatBytes, formatDuration, levelToUnit, tailText, wordCount } from "./formatting";
+import { exportFileName, findMatches, formatBytes, formatDuration, hintCodes, jobEstimate, levelToUnit, tailText, wordCount } from "./formatting";
 import { acceleratorFromEvent } from "./shortcut";
 import { apiKeySchema, settingsSchema } from "./validation";
 
@@ -19,6 +19,22 @@ describe("formatting", () => {
     expect(formatDuration(65_000)).toBe("1:05");
     expect(formatDuration(3_723_000)).toBe("1:02:03");
     expect(formatDuration(null)).toBe("–");
+  });
+  it("turns heard languages into hints", () => {
+    expect(hintCodes(["hi", "en", "bn"])).toBe("hi-IN, en-IN, bn-IN");
+    expect(hintCodes(["en", "es"])).toBe("en-US, es-ES");
+    expect(hintCodes([])).toBe("");
+  });
+  it("estimates the time a file still needs", () => {
+    const job = { chunksDone: 0, chunksTotal: 1, partStartedAt: 1000, expectedMs: 40_000 };
+    expect(jobEstimate(job, 11_000)).toEqual({ fraction: 0.25, text: "About 30 s left" });
+    expect(jobEstimate({ ...job, chunksDone: 1, chunksTotal: 2, expectedMs: 200_000 }, 1000)).toEqual({ fraction: 0.5, text: "About 4 min left" });
+    // Never finished before it is, and honest when it is late or unknown.
+    const late = jobEstimate(job, 90_000);
+    expect(late.fraction).toBe(0.95);
+    expect(late.text).toContain("longer than usual");
+    expect(jobEstimate({ ...job, expectedMs: null }, 5000)).toMatchObject({ fraction: null });
+    expect(jobEstimate({ ...job, partStartedAt: null }, 5000)).toEqual({ fraction: null, text: "" });
   });
   it("formats bytes", () => {
     expect(formatBytes(512)).toBe("512 B");

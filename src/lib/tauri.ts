@@ -38,6 +38,14 @@ export interface AppSettings {
     saveHistory: boolean;
     /** Punctuation, quotation marks and small grammar fixes by the live provider's text model. */
     smartFormat: boolean;
+    /** light: punctuation and small slips; full: whole sentences and misheard words. */
+    correction: "light" | "full";
+    /** Language code, "" = do not translate. */
+    translateTo: string;
+    script: "native" | "latin";
+    /** 0 = never stop by itself. */
+    idleStopMinutes: number;
+    learn: boolean;
   };
   recording: { folder: string | null; autoTitle: boolean; confirmDelete: boolean };
   ai: {
@@ -67,7 +75,7 @@ export interface AppSettings {
     deleteTempAudio: boolean;
   };
   performance: { lowResource: "auto" | "on" | "off"; maxConcurrentJobs: number; ffmpegThreads: number; pauseWhenHidden: boolean };
-  media: { ffmpegDir: string | null };
+  media: { ffmpegDir: string | null; translateTo: string; script: "native" | "latin"; correct: boolean };
   general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean };
 }
 
@@ -93,6 +101,14 @@ export interface AppInfo {
   logDir: string;
   lowResourceActive: boolean;
   system: SystemInfo;
+  /** Languages the translator offers; `latin`: written in Latin letters anyway. */
+  languages: Array<{ code: string; name: string; latin: boolean }>;
+}
+/** Kept on this PC. `hidden`: removed by the user, never learned again. */
+export interface Learned {
+  corrections: Array<{ heard: string; meant: string; count: number; always: boolean }>;
+  names: Array<{ value: string; count: number; hidden: boolean }>;
+  languages: Array<{ value: string; count: number; hidden: boolean }>;
 }
 export interface ProviderTestRecord { ok: boolean; at: string; message: string | null; models: ModelInfo[] }
 /** What live sessions with the saved key have proved, each with its own time. */
@@ -200,6 +216,9 @@ export interface JobInfo {
   error: string | null;
   transcriptId: string | null;
   durationMs: number | null;
+  /** Start of the current part, and how long everything left should take from then (null: not known yet). */
+  partStartedAt: number | null;
+  expectedMs: number | null;
 }
 export interface FfmpegStatus { found: boolean; ffmpegPath: string | null; ffprobePath: string | null; version: string | null; source: string | null }
 export interface TranscriptSummary {
@@ -268,6 +287,10 @@ export interface LatencyMetrics {
 }
 export type Preset =
   | "cleanup"
+  | "grammar"
+  | "translate"
+  | "englishLetters"
+  | "ownScript"
   | "removeFillers"
   | "formal"
   | "casual"
@@ -365,7 +388,13 @@ export const api = {
   listTranscripts: (filter: ListFilter) => invoke<TranscriptSummary[]>("list_transcripts", { filter }),
   getTranscript: (id: string) => invoke<TranscriptDetail>("get_transcript", { id }),
   updateTranscriptText: (id: string, version: "original" | "enhanced", text: string) =>
-    invoke<void>("update_transcript_text", { id, version, text }),
+    /** Returns how many misheard words the app learned from the edit. */
+    invoke<number>("update_transcript_text", { id, version, text }),
+  getLearned: () => invoke<Learned>("get_learned"),
+  setCorrection: (heard: string, meant: string, always: boolean) => invoke<Learned>("set_correction", { heard, meant, always }),
+  forgetLearned: (kind: "correction" | "name" | "language", value: string, meant?: string) =>
+    invoke<Learned>("forget_learned", { kind, value, meant: meant ?? null }),
+  clearLearned: () => invoke<Learned>("clear_learned"),
   renameTranscript: (id: string, title: string) => invoke<void>("rename_transcript", { id, title }),
   favoriteTranscript: (id: string, favorite: boolean) => invoke<void>("favorite_transcript", { id, favorite }),
   setTranscriptFolder: (id: string, folder: string | null) => invoke<void>("set_transcript_folder", { id, folder }),
@@ -376,7 +405,7 @@ export const api = {
   selectTextVersion: (id: string, version: "original" | "enhanced") => invoke<void>("select_text_version", { id, version }),
   acceptEnhanced: (id: string, text: string) => invoke<void>("accept_enhanced", { id, text }),
   enhanceText: (text: string, preset: Preset, custom?: string, provider?: string) =>
-    invoke<string>("enhance_text", { text, preset, custom: custom ?? null, provider: provider ?? null }),
+    invoke<{ text: string; model: string; ms: number }>("enhance_text", { text, preset, custom: custom ?? null, provider: provider ?? null }),
   exportTranscript: (id: string, format: "txt" | "md" | "srt" | "vtt", path: string) =>
     invoke<void>("export_transcript", { id, format, path }),
 };

@@ -104,9 +104,9 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
   const saveText = async () => {
     setSaving(true);
     try {
-      await api.updateTranscriptText(t.id, version, text);
+      const learned = await api.updateTranscriptText(t.id, version, text);
       setT({ ...t, ...(version === "enhanced" ? { enhancedText: text } : { originalText: text }) });
-      toast("success", "Saved");
+      toast("success", learned ? `Saved. Learned ${learned === 1 ? "1 correction" : `${learned} corrections`} from your edit.` : "Saved");
     } catch (e) {
       toast("error", errorMessage(e));
     } finally {

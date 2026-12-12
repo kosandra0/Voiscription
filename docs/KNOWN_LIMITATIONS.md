@@ -1,22 +1,36 @@
-# Known limitations (v1.1.0)
+# Known limitations (v1.2.0)
 
 ## Not yet verified against the real provider services
 
-- **Verified in real use:** Gemini voice typing (`gemini-transcribe-live-1`).
-- **Not exercised with a real account:** file transcription and text enhancement with any provider, smart formatting, and
-  live voice typing with OpenAI and Qwen. They follow the providers' official documentation and are covered by
+- **Verified in real use:** with Gemini: voice typing, translation while dictating, file transcription, and AI Enhancement of a
+  short text.
+- **Not exercised with a real account:** translation and correction of files, and everything with OpenAI, Qwen, Groq, OpenRouter and Claude. They follow the providers' official documentation and are covered by
   request/response tests with simulated servers.
 
 The app reports provider errors in plain language and never saves a fake result.
 
-## Smart formatting
+## Smart formatting, translation and English letters
 
 - It works with cloud voice typing only when the same provider also has a text model (Gemini and Qwen have one set; for
   OpenAI choose one under AI Providers). Offline models do not use it.
-- Each phrase waits for the text model, usually about a second. After six seconds it is typed as recognised.
-- It uses extra requests, which count towards the provider's limits. If a limit is reached, formatting stops for that
-  session and your words are typed as recognised.
+- Offline models cannot translate. Voice typing then does not start and says why. English letters work offline for Indian
+  scripts only, with simple letter rules, so some spellings differ from what you would type.
+- Each phrase waits for the text model, usually about a second. After 7 seconds (12 when translating) it is typed as
+  recognised. A phrase that could not be translated is typed as you said it, with a message.
+- Each phrase is translated with the text before it, not with what you say next. Long sentences split by a pause can read less
+  smoothly than a translation of the whole text. *Translate* on the AI Enhancement page handles the whole text at once.
+- It uses extra requests, which count towards the provider's limits. If a limit is reached, it pauses for a minute
+  and your words are typed as recognised.
 - A text model can still change a word you did not want changed. The recognised words are kept as *Original* in the Library.
+
+## AI Enhancement
+
+- A line of text should take a few seconds; the provider's speed decides. With Gemini, if your chosen model has not answered
+  after about 3 seconds (a little longer for long texts) or is busy, `gemini-3.5-flash-lite` is asked too and the first answer is
+  used. The page says which model answered. This can use one more request.
+- Long texts are worked on in parts, three at a time, except for notes, emails, summaries, action items and your own
+  instruction, which need the whole text at once.
+- A request ends after 20 seconds to 3 minutes, depending on the length of the text.
 
 ## Languages
 
@@ -24,6 +38,12 @@ The app reports provider errors in plain language and never saves a fake result.
   decides which script it writes; the app cannot force it.
 - Language labels in the Library come from the provider when it names the language, otherwise from an estimate on your PC.
   Very short or mixed texts can be labelled wrongly or not at all.
+
+## Learning
+
+- It learns from words you correct in the Library, and from names and languages that come up in several dictations. It does not
+  train the speech model: what it learned is given to the provider as hints, and *Always* corrections are replaced on your PC.
+- It does not see corrections you make in other apps.
 
 ## Offline transcription
 
@@ -73,6 +93,8 @@ The app reports provider errors in plain language and never saves a fake result.
 
 ## Transcription
 
+- **Time left** for files is an estimate from earlier files with the same model. It is not shown before the first part is done,
+  and it depends on the provider's speed.
 - **Timestamps / subtitles:** SRT and VTT export needs timestamps from the provider. Offline models, Groq and OpenAI
   `whisper-1` return them (`whisper-1` is deprecated by OpenAI, with shutdown scheduled for 2027-02-26). `gpt-transcribe` and Gemini return
   text only, so subtitle export is disabled for those transcripts.

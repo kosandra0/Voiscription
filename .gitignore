@@ -16,3 +16,5 @@ VOISCRPTION_*.md
 *STATUS*.md
 *ROADMAP*.md
 /icons/
+# Local test files
+/tests/

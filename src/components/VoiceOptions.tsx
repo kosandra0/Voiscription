@@ -2,7 +2,7 @@
 import { memo, useState } from "react";
 import { api, errorMessage } from "../lib/tauri";
 import { useStore } from "../store";
-import { Button, Card, Field, Segmented, Toggle } from "./ui";
+import { Button, Card, Field, Segmented, Select, Toggle } from "./ui";
 import { ShortcutInput } from "./ShortcutInput";
 
 const DEFAULT_SHORTCUTS = { toggle: "Ctrl+Shift+Space", pushToTalk: "Ctrl+Alt+Space", widget: "Ctrl+Shift+V" };
@@ -152,12 +152,44 @@ export const TypingCard = memo(function TypingCard() {
         label="Smart formatting"
         hint={
           v.smartFormat && settings.ai.liveProvider === "local"
-            ? "Not used with offline models, which keep everything on this PC. With Gemini or another cloud provider it adds punctuation and quotation marks and fixes small grammar slips."
-            : "Adds punctuation and quotation marks and fixes small grammar slips, phrase by phrase. The words are sent as text to the provider that transcribes your speech, which takes about a second and counts towards its limits. The Library keeps the original too."
+            ? "Not used with offline models, which keep everything on this PC. With Gemini or another cloud provider it adds punctuation and corrects what you say."
+            : "Adds punctuation and corrects your words, phrase by phrase. They are sent as text to the provider that transcribes your speech, which takes about a second and counts towards its limits. The Library keeps the original too."
         }
         checked={v.smartFormat}
         onChange={(x) => update((s) => void (s.voice.smartFormat = x))}
       />
+      {v.smartFormat && (
+        <Field
+          label="How much to correct"
+          hint={
+            v.correction === "full"
+              ? "Writes what you meant in correct sentences, in any language, and replaces misheard words with the likely one. Example: \"yesterday I go to market\" becomes \"Yesterday I went to the market.\""
+              : "Keeps your own wording: punctuation, quotation marks and small slips only."
+          }
+        >
+          <Segmented
+            ariaLabel="How much to correct"
+            value={v.correction}
+            onChange={(x) => update((s) => void (s.voice.correction = x))}
+            options={[
+              { value: "full", label: "Full grammar" },
+              { value: "light", label: "Small fixes" },
+            ]}
+          />
+        </Field>
+      )}
+      <Field label="Stop by itself when I am silent" hint={v.idleStopMinutes ? "Counted from the last recognised word. Your text is kept." : "Voice typing runs until you stop it."}>
+        <Select
+          ariaLabel="Stop by itself when I am silent"
+          value={String(v.idleStopMinutes)}
+          onChange={(x) => update((s) => void (s.voice.idleStopMinutes = Number(x)))}
+          options={[
+            ...[1, 2, 5, 10, 30].map((m) => ({ value: String(m), label: m === 1 ? "After 1 minute" : `After ${m} minutes` })),
+            ...([0, 1, 2, 5, 10, 30].includes(v.idleStopMinutes) ? [] : [{ value: String(v.idleStopMinutes), label: `After ${v.idleStopMinutes} minutes` }]),
+            { value: "0", label: "Never" },
+          ]}
+        />
+      </Field>
       <Toggle
         label="Save everything I dictate to the library"
         hint="Also when a session is cancelled or stops because of a problem."

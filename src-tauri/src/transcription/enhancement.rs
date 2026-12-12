@@ -2,20 +2,34 @@
 //! Claude is a text provider only: it never receives audio in this app.
 //! The result is a preview; the original transcript is only replaced when the user accepts.
 
-use serde::Deserialize;
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use futures_util::{StreamExt, TryStreamExt};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::compat;
-use super::http::{client, send_json, ModelInfo, ANTHROPIC_BASE, GEMINI_BASE, OPENAI_BASE};
+use super::http::{client, send_json, with_retries, ModelInfo, ANTHROPIC_BASE, GEMINI_BASE, OPENAI_BASE};
 use super::types::{ProviderError, ProviderErrorKind};
 
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 const MAX_INPUT_CHARS: usize = 400_000;
+/// Gemini's quick model: used for every dictated phrase, and here when the chosen model is slow or busy.
+pub(super) const GEMINI_QUICK: &str = "gemini-3.5-flash-lite";
+/// Parts of a long text that are worked on at the same time.
+const PARALLEL: usize = 3;
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Preset {
     Cleanup,
+    /// Whole sentences in correct grammar, misheard words fixed from the context.
+    Grammar,
+    /// `custom` is the code of the target language.
+    Translate,
+    EnglishLetters,
+    OwnScript,
     RemoveFillers,
     Formal,
     Casual,
@@ -37,6 +51,30 @@ pub fn instructions(preset: Preset, custom: Option<&str>) -> Result<String, Prov
              homophones. Put the words somebody says, said or thought in quotation marks, for example: He said, \"I am \
              going to swim.\" Keep the wording, meaning, languages and tone. Keep filler words. When a whole clause was \
              written phonetically in the script of another language, write it in its own script."
+        }
+        Preset::Grammar => {
+            "The speaker may not know the language well, and the recogniser may have misheard. Work out what they meant \
+             and write it in correct, natural sentences: fix tense, agreement, word order and missing or wrong words, \
+             and replace misheard words with the similar-sounding word that makes sense. Keep the meaning, facts, names, \
+             tone and every language. Remove stutters and false starts. Do not reword sentences that are already correct."
+        }
+        Preset::Translate => {
+            let (name, _) = custom.and_then(crate::language::target).ok_or_else(|| {
+                ProviderError::new("enhancement", ProviderErrorKind::BadRequest, "Choose the language to translate into.")
+            })?;
+            return Ok(format!(
+                "{base}\nTask: Translate the whole text into {name}, as a native speaker would naturally write it, with the \
+                 same meaning and tone. The text may mix several languages and contain misheard words; translate what the \
+                 speaker meant. Keep names, numbers and paragraph breaks."
+            ));
+        }
+        Preset::EnglishLetters => {
+            "Do not translate. Write every language in English (Latin) letters, the way people type it in a chat, without \
+             special accents: मैं अभी सो रहा हूँ -> Main abhi so raha hun. The words and the languages stay the same."
+        }
+        Preset::OwnScript => {
+            "Do not translate. Write every language in its own normal script: Hindi typed in English letters in \
+             Devanagari, Bengali in Bengali script, English in Latin letters. The words stay the same."
         }
         Preset::RemoveFillers => {
             "Fix punctuation and capitalisation, and remove filler words and false starts \
@@ -68,6 +106,60 @@ pub fn instructions(preset: Preset, custom: Option<&str>) -> Result<String, Prov
     Ok(format!("{base}\nTask: {task}"))
 }
 
+impl Preset {
+    /// The text keeps its length and order, so a long one can be worked on in parts. A summary needs all of it at once.
+    pub fn in_parts(self) -> bool {
+        use Preset::*;
+        !matches!(self, Notes | Email | Summary | ActionItems | Custom)
+    }
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Enhanced {
+    pub text: String,
+    /// The model that answered (the last part, when there were several).
+    pub model: String,
+    pub ms: u64,
+}
+
+/// The longest a request may take: 20 s, and more for long texts.
+fn time_limit(chars: usize) -> Duration {
+    Duration::from_secs((20 + chars as u64 / 100).min(180))
+}
+
+/// Uses `main`. If it is not done after `wait`, or fails in a way that another model may not, `backup` runs too and the
+/// first good answer counts. The flag says whether it came from the backup.
+async fn first_answer<T>(
+    main: impl Future<Output = Result<T, ProviderError>>,
+    backup: impl Future<Output = Result<T, ProviderError>>,
+    wait: Duration,
+) -> Result<(T, bool), ProviderError> {
+    tokio::pin!(main, backup);
+    tokio::select! {
+        r = &mut main => return match r {
+            Ok(v) => Ok((v, false)),
+            Err(e) if other_model_may_help(e.kind) => backup.await.map(|v| (v, true)).map_err(|_| e),
+            Err(e) => Err(e),
+        },
+        _ = tokio::time::sleep(wait) => {}
+    }
+    tokio::select! {
+        r = &mut main => match r {
+            Ok(v) => Ok((v, false)),
+            Err(e) => backup.await.map(|v| (v, true)).map_err(|_| e),
+        },
+        r = &mut backup => match r {
+            Ok(v) => Ok((v, true)),
+            Err(_) => main.await.map(|v| (v, false)),
+        },
+    }
+}
+
+pub(super) fn other_model_may_help(kind: ProviderErrorKind) -> bool {
+    use ProviderErrorKind::*;
+    matches!(kind, RateLimited | Quota | ModelUnavailable | Server | Timeout | Malformed)
+}
+
 fn wrap(text: &str) -> String {
     format!("<transcript>\n{text}\n</transcript>")
 }
@@ -79,7 +171,9 @@ pub async fn enhance(
     system: &str,
     text: &str,
     qwen_region: &str,
-) -> Result<String, ProviderError> {
+    in_parts: bool,
+) -> Result<Enhanced, ProviderError> {
+    let started = Instant::now();
     if text.trim().is_empty() {
         return Err(ProviderError::new(provider, ProviderErrorKind::BadRequest, "There is no text to enhance."));
     }
@@ -97,11 +191,47 @@ pub async fn enhance(
             "Choose a text model for this provider under AI Providers.",
         ));
     }
-    let out = request(provider, key, model, system, &wrap(text), qwen_region, false).await?;
-    if out.is_empty() {
-        return Err(ProviderError::malformed(provider, "no text in the answer"));
+    let parts = if in_parts { super::smart::parts(text) } else { vec![text.to_string()] };
+    let count = parts.len();
+    let jobs: Vec<_> =
+        parts.iter().map(|part| answer(provider, key, model, system, wrap(part.trim()), qwen_region)).collect();
+    let answers: Vec<(String, bool)> = futures_util::stream::iter(jobs).buffered(PARALLEL).try_collect().await?;
+    let quick = answers.last().is_some_and(|(_, quick)| *quick);
+    let mut out = String::new();
+    for (i, (piece, _)) in answers.iter().enumerate() {
+        if i > 0 {
+            out.push_str(if parts[i - 1].ends_with('\n') || parts[i].starts_with('\n') { "\n\n" } else { " " });
+        }
+        out.push_str(piece);
     }
-    Ok(out)
+    let ms = started.elapsed().as_millis() as u64;
+    let model = if quick { GEMINI_QUICK } else { model }.to_string();
+    tracing::info!("enhancement: {count} part(s) in {ms} ms with {model}");
+    Ok(Enhanced { text: out, model, ms })
+}
+
+/// One part of the text. The flag says whether Gemini's quick model answered for the chosen one.
+async fn answer(
+    provider: &str,
+    key: &str,
+    model: &str,
+    system: &str,
+    user: String,
+    region: &str,
+) -> Result<(String, bool), ProviderError> {
+    let user = user.as_str();
+    let ask = |model: String| async move {
+        let out = request(provider, key, &model, system, user, region, true).await?;
+        if out.is_empty() {
+            return Err(ProviderError::malformed(provider, "no text in the answer"));
+        }
+        Ok(out)
+    };
+    if provider == "gemini" && model != GEMINI_QUICK {
+        let wait = Duration::from_millis(3000 + user.chars().count() as u64 * 2);
+        return first_answer(ask(model.to_string()), ask(GEMINI_QUICK.to_string()), wait).await;
+    }
+    with_retries(2, || ask(model.to_string())).await.map(|out| (out, false))
 }
 
 /// One text request. `fast` asks for as little reasoning as the model allows.
@@ -114,15 +244,24 @@ pub(super) async fn request(
     qwen_region: &str,
     fast: bool,
 ) -> Result<String, ProviderError> {
-    match provider {
-        "anthropic" => claude(key, model, system, user).await,
-        "openai" => openai(key, model, system, user).await,
-        "gemini" => gemini(key, model, system, user, fast).await,
-        "groq" => compat::chat(provider, compat::GROQ_BASE, key, model, system, user).await,
-        "openrouter" => compat::chat(provider, compat::OPENROUTER_BASE, key, model, system, user).await,
-        "qwen" => compat::chat(provider, &super::qwen::compat_base(qwen_region), key, model, system, user).await,
-        _ => Err(ProviderError::new(provider, ProviderErrorKind::BadRequest, "Unknown enhancement provider")),
-    }
+    let work = async {
+        match provider {
+            "anthropic" => claude(key, model, system, user).await,
+            "openai" => openai(key, model, system, user).await,
+            "gemini" => gemini(key, model, system, user, fast).await,
+            "groq" => compat::chat(provider, compat::GROQ_BASE, key, model, system, user).await,
+            "openrouter" => compat::chat(provider, compat::OPENROUTER_BASE, key, model, system, user).await,
+            "qwen" => compat::chat(provider, &super::qwen::compat_base(qwen_region), key, model, system, user).await,
+            _ => Err(ProviderError::new(provider, ProviderErrorKind::BadRequest, "Unknown enhancement provider")),
+        }
+    };
+    tokio::time::timeout(time_limit(user.chars().count()), work).await.unwrap_or_else(|_| {
+        Err(ProviderError::new(
+            provider,
+            ProviderErrorKind::Timeout,
+            "The model took too long. Try again, or choose a faster text model under AI Providers.",
+        ))
+    })
 }
 
 fn claude_body(model: &str, system: &str, user: &str) -> Value {
@@ -293,6 +432,39 @@ mod tests {
         assert!(old.get("fallbacks").is_none());
     }
 
+    async fn after(ms: u64, r: Result<&'static str, ProviderErrorKind>) -> Result<&'static str, ProviderError> {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        r.map_err(|k| ProviderError::new("gemini", k, "failed"))
+    }
+
+    #[tokio::test]
+    async fn a_slow_or_busy_model_gets_help_from_the_quick_one() {
+        use ProviderErrorKind::*;
+        let wait = Duration::from_millis(60);
+        let run = |main, backup| first_answer(main, backup, wait);
+        assert_eq!(run(after(5, Ok("chosen")), after(0, Ok("quick"))).await.unwrap(), ("chosen", false));
+        let t = Instant::now();
+        assert_eq!(run(after(5000, Ok("chosen")), after(5, Ok("quick"))).await.unwrap(), ("quick", true));
+        assert!(t.elapsed() < Duration::from_millis(2000), "does not wait for the slow one");
+        assert_eq!(run(after(1, Err(Server)), after(1, Ok("quick"))).await.unwrap(), ("quick", true));
+        // The quick one failing does not spoil the chosen one's answer.
+        assert_eq!(run(after(150, Ok("chosen")), after(1, Err(Quota))).await.unwrap(), ("chosen", false));
+        assert_eq!(
+            run(after(1, Err(Auth)), after(1, Ok("quick"))).await.unwrap_err().kind,
+            Auth,
+            "a wrong key is final"
+        );
+        assert_eq!(run(after(1, Err(Server)), after(1, Err(Quota))).await.unwrap_err().kind, Server);
+    }
+
+    #[test]
+    fn waiting_has_a_limit_and_only_some_tasks_are_split() {
+        assert_eq!(time_limit(80).as_secs(), 20);
+        assert_eq!(time_limit(400_000).as_secs(), 180);
+        assert!(Preset::Grammar.in_parts() && Preset::Translate.in_parts());
+        assert!(!Preset::Summary.in_parts() && !Preset::Custom.in_parts());
+    }
+
     #[test]
     fn gemini_request_shape() {
         let b = gemini_body("gemini-3.6-flash", "sys", "hello", false, true);
@@ -333,6 +505,10 @@ mod tests {
     fn custom_preset_requires_instruction() {
         assert!(instructions(Preset::Custom, Some("  ")).is_err());
         assert!(instructions(Preset::Custom, Some("Translate to French")).unwrap().contains("Translate to French"));
+        assert!(instructions(Preset::Translate, Some("zh-Hans")).unwrap().contains("into Chinese (Simplified)"));
+        assert!(
+            instructions(Preset::Translate, Some("klingon")).is_err() && instructions(Preset::Translate, None).is_err()
+        );
         assert!(instructions(Preset::Cleanup, None).unwrap().contains("<transcript>"));
     }
 }

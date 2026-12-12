@@ -93,15 +93,21 @@ pub async fn transcribe_file(
     }
     let mut instruction = String::from(
         "Transcribe the speech in this audio verbatim. Output only the transcript text with natural punctuation and \
-         paragraph breaks. Do not add commentary, headings, timestamps, translations or speaker names. If there is no \
-         speech, output nothing.",
+         paragraph breaks. Do not add commentary, headings, timestamps, translations or speaker names. Where a word is \
+         unclear, write the word that sounds like it and makes sense in the sentence and the conversation. If there is \
+         no speech, output nothing.",
     );
+    instruction.push_str(if opts.latin {
+        " Write every language in English (Latin) letters, the way people type it in a chat, for example \"main abhi so \
+         raha hun\" for Hindi. Do not translate."
+    } else {
+        " Write each language in its own script, for example Hindi in Devanagari and English in Latin letters."
+    });
     if let Some(l) = &opts.language {
         instruction.push_str(&format!(" The expected language is {l}."));
     } else if !opts.languages.is_empty() {
         instruction.push_str(&format!(
-            " The speaker switches between these languages: {}. Write each part in the language that is spoken, in that \
-             language's own script. Never write English words in another script.",
+            " The speaker switches between these languages: {}. Write each part in the language that is spoken.",
             opts.languages.join(", ")
         ));
     }

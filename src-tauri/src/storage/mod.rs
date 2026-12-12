@@ -1,4 +1,6 @@
 pub mod db;
+pub mod job_speed;
+pub mod learned;
 pub mod provider_tests;
 pub mod recordings;
 pub mod settings;

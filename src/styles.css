@@ -634,3 +634,11 @@ button.model-row[aria-pressed="true"] { border-color: var(--accent); background:
 .radius-sample { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
 .radius-sample .btn { cursor: default; pointer-events: none; }
 .radius-field { width: 150px; display: inline-flex; align-items: center; color: var(--muted); }
+
+/* ---------- what becomes of the words ---------- */
+.output-row { border-top: 1px solid var(--border); padding-top: 16px; align-items: start; }
+.learned-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.learned-list li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--border); }
+.learned-list li:first-child { border-top: 0; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.86rem; color: var(--text-2); cursor: pointer; }
+.check input { accent-color: var(--accent); }

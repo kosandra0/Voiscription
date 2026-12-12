@@ -196,12 +196,20 @@ pub static PROVIDERS: &[Provider] = &[
         pricing_url: Some("https://ai.google.dev/gemini-api/docs/pricing"),
         terms_url: Some("https://ai.google.dev/gemini-api/terms"),
         privacy_url: Some("https://policies.google.com/privacy"),
-        models: &[live(
-            "gemini-transcribe-live-1",
-            "Gemini Transcribe Live 1",
-            PricingClass::FreeTier,
-            "Streaming transcription over the Live API.",
-        )],
+        models: &[
+            live(
+                "gemini-transcribe-live-1",
+                "Gemini Transcribe Live 1",
+                PricingClass::FreeTier,
+                "Google's current model for live transcription, and the one it recommends.",
+            ),
+            live(
+                "gemini-3.5-transcribe-live",
+                "Gemini 3.5 Transcribe Live",
+                PricingClass::FreeTier,
+                "The model before it. Works the same way; costs more on a paid account.",
+            ),
+        ],
     },
     Provider {
         id: "openai",

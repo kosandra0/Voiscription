@@ -5,6 +5,7 @@ import { api, errorMessage, type Accent, type AppSettings, type FfmpegStatus, ty
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Field, LevelMeter, PageHeader, Segmented, Select, Toggle } from "../components/ui";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
+import { LearnedCard } from "../components/Output";
 
 const ACCENTS: Array<{ value: Accent; label: string; color: string }> = [
   { value: "slate", label: "Calm blue", color: "#82a6cf" },
@@ -20,6 +21,7 @@ const SECTIONS = [
   ["appearance", "Appearance"],
   ["shortcuts", "Shortcuts"],
   ["voice-typing", "Voice typing"],
+  ["learning", "Learning"],
   ["microphone", "Microphone"],
   ["recordings", "Recordings"],
   ["media", "Media"],
@@ -273,6 +275,8 @@ export default function Settings() {
       <ShortcutsCard />
 
       <TypingCard />
+
+      <LearnedCard />
 
       <AudioCard />
 

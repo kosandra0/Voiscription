@@ -149,20 +149,33 @@ pub struct ListFilter {
     pub offset: i64,
 }
 
+/// Gemini names no language for files, so what was saved with those transcripts was worked out from the text. Build 8
+/// and 9 took Hindi in English letters for Spanish or Indonesian; working it out again corrects the label.
+fn language_is_estimate(provider: &str, source_type: &str) -> bool {
+    provider == "gemini" && source_type != "dictation"
+}
+
 fn summary_from_row(r: &Row) -> rusqlite::Result<TranscriptSummary> {
     let selected: String = r.get("selected_text_version")?;
     let original: String = r.get("original_text")?;
     let enhanced: Option<String> = r.get("enhanced_text")?;
     let text = if selected == "enhanced" { enhanced.clone().unwrap_or(original) } else { original };
     let language: Option<String> = r.get("detected_language")?;
-    let languages = crate::language::of_transcript(language.as_deref(), &text);
+    let source_type: String = r.get("source_type")?;
+    let provider: String = r.get("provider")?;
+    let sample: Option<String> = r.get("language_sample")?;
+    let languages = crate::language::of_transcript(
+        language.as_deref(),
+        sample.as_deref().unwrap_or(&text),
+        language_is_estimate(&provider, &source_type),
+    );
     let preview: String = text.chars().take(220).collect();
     Ok(TranscriptSummary {
         id: r.get("id")?,
         title: r.get("title")?,
-        source_type: r.get("source_type")?,
+        source_type,
         preview,
-        provider: r.get("provider")?,
+        provider,
         model: r.get("model")?,
         duration_ms: r.get("duration_ms")?,
         status: r.get("status")?,
@@ -187,7 +200,9 @@ pub fn list(db: &Db, f: &ListFilter) -> AppResult<Vec<TranscriptSummary>> {
     let sql = format!(
         "SELECT id, title, source_type, provider, model, duration_ms, status, created_at, updated_at, is_favorite,
                 folder, selected_text_version, detected_language, substr(original_text, 1, 600) AS original_text,
-                substr(enhanced_text, 1, 600) AS enhanced_text
+                substr(enhanced_text, 1, 600) AS enhanced_text,
+                CASE WHEN provider = 'gemini' AND source_type <> 'dictation' THEN substr(original_text, 1, 4000) END
+                  AS language_sample
          FROM transcripts
          WHERE (?1 = '' OR title LIKE ?1 ESCAPE '\\' OR original_text LIKE ?1 ESCAPE '\\' OR enhanced_text LIKE ?1 ESCAPE '\\')
            AND (?2 = '' OR source_type = ?2)
@@ -250,7 +265,11 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
         })
     })?;
     detail.segments = segs.collect::<Result<Vec<_>, _>>()?;
-    detail.languages = crate::language::of_transcript(detail.detected_language.as_deref(), detail.selected_text());
+    detail.languages = crate::language::of_transcript(
+        detail.detected_language.as_deref(),
+        &detail.original_text,
+        language_is_estimate(&detail.provider, &detail.source_type),
+    );
     detail.has_timestamps =
         !detail.segments.is_empty() && detail.segments.iter().all(|s| s.start_ms.is_some() && s.end_ms.is_some());
     Ok(detail)

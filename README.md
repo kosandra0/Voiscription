@@ -18,8 +18,15 @@ G3240 with 8 GB RAM).
   - **Preview only:** nothing is typed into other apps.
 
   `Esc` cancels while dictating. A small floating widget (`Ctrl+Shift+V`) shows the live text without taking focus.
-- **Smart formatting** (cloud voice typing): punctuation, quotation marks around what somebody says and small grammar
-  fixes, phrase by phrase, before the text is typed. The recognised words are kept too. It can be turned off.
+- **Translator:** speak in one language and get the text in another, for voice typing and for files. 58 languages. Needs a
+  cloud provider with a text model.
+- **Smart formatting** (cloud): punctuation, full grammar correction and misheard words corrected from the context, phrase by
+  phrase, before the text is typed. Choose *Small fixes* to keep your own wording, or turn it off. The recognised words are
+  always kept.
+- **Your choice of letters:** the language's own script, or English letters ("Main abhi so raha hun").
+- **Learns from you, on your PC:** words you correct in the Library, and the names and languages you use often. You can see and
+  delete everything it learned.
+- **Stops by itself** after 2 minutes without speech (adjustable).
 - **Types into administrator apps** as well, if you allow Voiscrption to start as administrator.
 - **Recording Studio:** lossless WAV recording with pause/resume, live level meter, playback, rename, favourites and
   one-click transcription. FFmpeg is not included; WAV works without it. A recording interrupted by a crash or power
@@ -28,7 +35,7 @@ G3240 with 8 GB RAM).
   processed part by part. Failed jobs resume from the failed part.
 - **Library and editor:** language labels, search, filter, favourites and folders; edit transcripts; export TXT and Markdown. SRT and
   VTT export is available when the provider returned real timestamps.
-- **AI enhancement:** clean-up, filler removal, tone changes, notes, email, summary, action items or a custom
+- **AI enhancement:** grammar correction, translation, clean-up, filler removal, tone changes, notes, email, summary, action items or a custom
   instruction. The result appears side by side with the original. The original is always kept.
 - **Offline transcription, no API key:** voice typing and files on your own PC with the Vosk speech engine. Download one
   small model when you need it (most are 30 to 60 MB, plus a 14 MB engine once): English (India), English (US), Hindi and 25
@@ -66,7 +73,7 @@ G3240 with 8 GB RAM).
 The installer is not code-signed, so Windows SmartScreen may show a warning the first time. Choose **More info**, then **Run
 anyway**. The SHA-256 checksums are on the release page.
 
-1. Download `Voiscrption_1.1.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
+1. Download `Voiscrption_1.2.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
 2. Open **AI Providers**. Either download a speech model under **Speech models on this PC**, or choose **Connect** on a
    provider, paste your API key and save it. **Test live session** checks voice typing without sending audio.
 3. Under **Models in use**, choose what **Voice typing** and **Files and recordings** use.

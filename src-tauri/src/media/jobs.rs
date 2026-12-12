@@ -20,9 +20,13 @@ use crate::events::{self, emit};
 use crate::insertion::join_piece;
 use crate::security::{self, SecretProvider};
 use crate::state::AppState;
+use crate::storage::learned;
+use crate::storage::settings::AppSettings;
 use crate::storage::transcripts::{self, NewSegment, NewTranscript};
+use crate::storage::{job_speed, Db};
 use crate::transcription::http::with_retries;
 use crate::transcription::local::{self, SpeechDir};
+use crate::transcription::smart::{self, Style, TextModel};
 use crate::transcription::types::{FileTranscription, TranscriptionOptions};
 use crate::transcription::{compat, gemini, openai, qwen};
 
@@ -44,6 +48,10 @@ pub struct JobInfo {
     pub error: Option<String>,
     pub transcript_id: Option<String>,
     pub duration_ms: Option<i64>,
+    /// Unix time in ms when the current part started.
+    pub part_started_at: Option<i64>,
+    /// Expected ms from then until all parts are done, from how long this model took before.
+    pub expected_ms: Option<i64>,
 }
 
 /// What to transcribe and with which provider/model.
@@ -170,6 +178,8 @@ impl JobManager {
             error: None,
             transcript_id: None,
             duration_ms: None,
+            part_started_at: None,
+            expected_ms: None,
         };
         let entry = JobEntry {
             info: info.clone(),
@@ -430,16 +440,27 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
         });
     }
 
-    let opts = TranscriptionOptions::new(&settings.voice.language, settings.voice.vocabulary.clone());
+    let style = file_style(&state.db, &settings);
+    let mut opts =
+        TranscriptionOptions::new(&settings.voice.language, style.learned.vocabulary(&settings.voice.vocabulary));
+    opts.latin = style.latin && style.translate.is_none();
+    let speed_key = format!("{provider}/{}", info.model);
     loop {
         let next = {
             let jobs = mgr.jobs.lock().unwrap_or_else(|e| e.into_inner());
             let j = jobs.get(id).ok_or_else(|| AppError::NotFound("Job not found".into()))?;
-            (j.results.len() < j.chunks.len())
-                .then(|| (j.results.len(), j.chunks.len(), j.chunks[j.results.len()].clone()))
+            (j.results.len() < j.chunks.len()).then(|| {
+                let idx = j.results.len();
+                let audio_left: i64 = j.chunks[idx..].iter().map(|c| c.end_ms - c.start_ms).sum();
+                (idx, j.chunks.len(), j.chunks[idx].clone(), audio_left)
+            })
         };
-        let Some((idx, total, chunk)) = next else { break };
+        let Some((idx, total, chunk, audio_left)) = next else { break };
+        let part_started = std::time::Instant::now();
+        let expected = job_speed::expected_ms(&state.db, &speed_key, audio_left);
         mgr.update(app, id, |i| {
+            i.part_started_at = Some(chrono::Utc::now().timestamp_millis());
+            i.expected_ms = expected;
             i.status = "transcribing".into();
             i.stage = format!(
                 "Transcribing part {} of {total} with {}",
@@ -455,6 +476,7 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
                     j.results.push(res);
                 }
             }
+            job_speed::record(&state.db, &speed_key, chunk.end_ms - chunk.start_ms, part_started.elapsed());
             mgr.update(app, id, |i| i.chunks_done = idx + 1);
             continue;
         }
@@ -482,8 +504,13 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
                 j.results.push(res);
             }
         }
+        job_speed::record(&state.db, &speed_key, chunk.end_ms - chunk.start_ms, part_started.elapsed());
         mgr.update(app, id, |i| i.chunks_done = idx + 1);
     }
+    mgr.update(app, id, |i| {
+        i.part_started_at = None;
+        i.expected_ms = None;
+    });
 
     // Join chunk results in order; shift provider timestamps by each chunk's offset.
     let (chunks, results) = {
@@ -497,6 +524,7 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
         let found = crate::language::detect(&combined.text, &opts.languages);
         (!found.is_empty()).then(|| found.join(", "))
     });
+    let text = combined.text.clone();
     let tid = transcripts::insert_completed(
         &state.db,
         &NewTranscript {
@@ -512,7 +540,91 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
             segments: combined.segments,
         },
     )?;
+    // The transcript is safe from here on: what follows only adds a second version.
+    match second_version(app, id, &provider, &key, &settings, &style, &text, cancel).await {
+        Ok(Some(better)) => transcripts::accept_enhanced(&state.db, &tid, &better)?,
+        Ok(None) => {}
+        Err(message) => {
+            events::notice(app, "warning", format!("\"{}\" was transcribed and saved. {message}", info.title))
+        }
+    }
     Ok(tid)
+}
+
+fn file_style(db: &Db, settings: &AppSettings) -> Style {
+    let m = &settings.media;
+    Style::new(
+        m.correct.then_some("full"),
+        &m.translate_to,
+        &m.script,
+        learned::load(db).unwrap_or_default(),
+        &crate::transcription::types::split_languages(&settings.voice.language),
+        &settings.voice.vocabulary,
+    )
+}
+
+/// The corrected, translated or respelled version of a finished transcript. `Ok(None)`: nothing to add. An error is a
+/// message for the user; the transcript itself is already saved.
+#[allow(clippy::too_many_arguments)]
+async fn second_version(
+    app: &AppHandle,
+    id: &str,
+    provider: &str,
+    key: &str,
+    settings: &AppSettings,
+    style: &Style,
+    text: &str,
+    cancel: &CancellationToken,
+) -> Result<Option<String>, String> {
+    let here = style.on_this_pc(text);
+    let changed_here = || Ok((here != text).then(|| here.clone()));
+    // Gemini was already asked for English letters while transcribing.
+    let letters_left = style.latin && crate::language::latin_share(&here) < 0.98;
+    let correct = style.level != smart::Level::Keep;
+    if text.trim().is_empty() || !(correct || style.translate.is_some() || letters_left) {
+        return changed_here();
+    }
+    let keep_here = |why: &str| -> Result<Option<String>, String> {
+        // The part done on this PC is still worth having when nothing was to be translated.
+        if style.translate.is_none() && here != text {
+            return Ok(Some(here.clone()));
+        }
+        Err(why.to_string())
+    };
+    if provider == "local" {
+        return keep_here(
+            "Offline models cannot translate or correct it. Choose a cloud provider for files to do that.",
+        );
+    }
+    if !settings.ai.enhancement_enabled {
+        return keep_here("It was not changed further, because AI text enhancement is turned off under AI Providers.");
+    }
+    let model = settings.ai.model_for(provider, "text");
+    let Some(model) = TextModel::new(provider, key, model, &settings.ai.qwen_region) else {
+        return keep_here("Choose a text model for this provider under AI Providers to translate or correct files.");
+    };
+    let mgr = &app.state::<AppState>().jobs;
+    let doing = match style.translate.as_deref().and_then(crate::language::target) {
+        Some((name, _)) => format!("Translating into {name}"),
+        None if correct => "Correcting the text".to_string(),
+        None => "Writing it in English letters".to_string(),
+    };
+    let progress = |done: usize, total: usize| {
+        mgr.update(app, id, |i| i.stage = format!("{doing}: part {} of {total}", done + 1));
+    };
+    let heard = style.learned.apply(text);
+    let result = tokio::select! {
+        r = smart::rewrite(&model, style, &heard, progress) => r,
+        _ = cancel.cancelled() => return Err("The rest was cancelled.".into()),
+    };
+    match result {
+        Ok((better, 0)) => Ok((better != text).then_some(better)),
+        Ok((better, kept)) => {
+            events::notice(app, "warning", format!("{kept} part(s) of a transcript stayed as they were recognised."));
+            Ok((better != text).then_some(better))
+        }
+        Err(e) => Err(format!("{doing} did not work, so it has the original text only. {e}")),
+    }
 }
 
 pub struct Combined {

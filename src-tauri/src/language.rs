@@ -27,17 +27,57 @@ const COMMON: &[(&str, &str)] = &[
     (
         "en",
         "the is are am i you he she it we they and to of what this that was my have not with for how can will do be \
-         your hello",
+         your hello don't doesn't didn't want now please where when there here been was were would could should",
     ),
     (
         "es",
-        "el los las es está estoy yo tú y por qué cómo muy hola gracias una con pero mi se del quiero soy para hoy tengo",
+        "el los las es está estoy yo tú y por qué cómo muy hola gracias una con pero mi se del quiero soy para hoy tengo \
+         hablo habla hablas español buenos días noches puedo tienes ella nosotros usted también aquí",
     ),
     ("fr", "le les est je tu il et une des vous nous avec pas bonjour que"),
     ("de", "der die das ist ich du und nicht ein eine mit wir hallo zu"),
     ("pt", "os é eu você não uma com muito obrigado olá em para estou"),
     ("it", "il è io sono che non una con ciao grazie molto di per"),
+    ("id", "saya kamu anda dan yang tidak adalah dengan untuk sudah akan bisa apa selamat terima kasih kami mereka"),
 ];
+
+/// Indian languages written in English letters. Letter statistics know nothing of them and answer Indonesian, French
+/// or Spanish instead. Only words that are not common in other languages are listed.
+const ROMANISED: &[(&str, &str)] = &[
+    (
+        "hi",
+        "hai hain hoon hun tha thi thay mera meri mere tera teri tere tumhara hamara aap aapka aapko kya kyu kyun kyon \
+         kaise kaisa kaisi kahan kahaan nahi nahin nai haan bhai yaar accha acha achha theek thik karo karna karne karke \
+         karta karti karte raha rahi rahe hua hui gaya gayi gaye abhi aur lekin phir bhi yeh woh isko usko iska uska \
+         uske iske matlab kuch kuchh sab bolo bolna bola dekho dekh chalo chal mujhe tujhe tumhe hum humko apna apni \
+         apne wala wali wale baat kaam ghar paisa paise kitna kitne kab kal aaj sirf bahut bohot jab tab agar magar \
+         liye saath pata chahiye hoga hogi honge diya liya kiya jaana jao aao batao suno arre achcha zyada thoda",
+    ),
+    (
+        "bn",
+        "ami tumi apni amar tomar apnar kemon achho acho achen bhalo korchi korchhi korbo korte kore hobe jabo jacchi \
+         jachhi khabo bolchi bolchhi kothay keno ekhon ebong kintu amra tomra tara ache achhe nei bhalobashi dhonnobad",
+    ),
+    (
+        "or",
+        "mun mu tume apana mora tora kana kahinki kemiti karuchi karuchhi jauchi jauchhi khauchi kahuchi kahuchhi \
+         heuchi heuchhi achhi bhala nuhen aame semane dhanyabad",
+    ),
+    ("mr", "aahe ahe aahet ahet nahi kay kasa kashi mala tula majha majhi tujha karto karte ani aani hoto ghari tumhi"),
+    ("pa", "tusi tussi assi sada tuhada kiddan haiga haan vich nahi kivein sat sri akal"),
+    ("gu", "tame kem chho nathi maru taru shu hato hati tamne mane saru"),
+    ("ta", "naan neenga enna epdi eppadi irukku irukken illa vanakkam romba nalla seri unga enga"),
+    ("te", "nenu meeru enti ela unnaru unnara undi ledu bagunnara cheppu namaskaram naaku"),
+];
+
+/// Letters and signs that give a language away.
+fn telltale(words: &[&str]) -> Option<&'static str> {
+    let has = |set: &str| words.iter().any(|w| w.chars().any(|c| set.contains(c)));
+    [("es", "ñ¿¡"), ("pt", "ãõ"), ("de", "ß"), ("pl", "łżś"), ("tr", "ğı"), ("vi", "đơưạ"), ("sv", "å")]
+        .into_iter()
+        .find(|(_, set)| has(set))
+        .map(|(code, _)| code)
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Script {
@@ -89,28 +129,40 @@ fn by_statistics(text: &str, among: &[(Lang, &'static str)]) -> Option<&'static 
     among.iter().find(|(l, _)| *l == info.lang()).map(|(_, code)| *code)
 }
 
-fn latin(words: &[&str]) -> Option<&'static str> {
-    let plain: Vec<String> = words
-        .iter()
-        .map(|w| {
-            let w = w.trim_matches(|c: char| !c.is_alphabetic()).to_lowercase();
-            w.split(['\'', '’']).next().unwrap_or("").to_string()
-        })
-        .collect();
-    let mut scores: Vec<(usize, &'static str)> = COMMON
-        .iter()
-        .map(|(code, list)| {
-            let common: Vec<&str> = list.split_whitespace().collect();
-            (plain.iter().filter(|w| common.contains(&w.as_str())).count(), *code)
-        })
-        .collect();
-    scores.sort_by_key(|s| std::cmp::Reverse(s.0));
+/// The language of a Latin-letter clause, and whether words prove it (letter statistics alone are a guess).
+fn latin(words: &[&str]) -> Option<(&'static str, bool)> {
+    let plain: Vec<String> =
+        words.iter().map(|w| w.trim_matches(|c: char| !c.is_alphabetic()).to_lowercase()).collect();
+    let count = |list: &str| {
+        let common: Vec<&str> = list.split_whitespace().collect();
+        let stem = |w: &String| w.split(['\'', '’']).next().unwrap_or("").to_string();
+        plain.iter().filter(|w| common.contains(&w.as_str()) || common.contains(&stem(w).as_str())).count()
+    };
+    let best = |lists: &[(&'static str, &str)]| {
+        let mut scores: Vec<(usize, &'static str)> = lists.iter().map(|(code, list)| (count(list), *code)).collect();
+        scores.sort_by_key(|s| std::cmp::Reverse(s.0));
+        (scores[0], scores[1].0)
+    };
+    let ((n, code), _) = best(ROMANISED);
+    let (mut top, mut second) = best(COMMON);
+    if let Some(t) = telltale(words) {
+        if top.1 == t {
+            top.0 += 2;
+        } else if top.0 < 3 {
+            second = 0;
+            top = (2, t);
+        }
+    }
+    // English words are common inside Hindi speech ("file download karo"), Hindi words are rare inside English.
+    if n >= 1 && n * 6 >= words.len() && n * 3 >= top.0 {
+        return Some((code, n >= 2 || words.len() <= 4));
+    }
     // Clearly more common words of one language decide; otherwise letter statistics, which need a few words.
-    if scores[0].0 >= 1 && scores[0].0 >= scores[1].0 * 2 && (words.len() < 12 || scores[0].0 * 5 >= words.len()) {
-        return Some(scores[0].1);
+    if top.0 >= 1 && top.0 >= second * 2 && (words.len() < 12 || top.0 * 5 >= words.len()) {
+        return Some((top.1, top.0 >= 2 || top.1 == "en"));
     }
     if words.len() >= 5 {
-        return by_statistics(&words.join(" "), LATIN);
+        return by_statistics(&words.join(" "), LATIN).map(|code| (code, false));
     }
     None
 }
@@ -120,6 +172,8 @@ fn latin(words: &[&str]) -> Option<&'static str> {
 pub fn detect(text: &str, expected: &[String]) -> Vec<String> {
     let expects = |code: &str| expected.iter().any(|e| short(e) == code);
     let mut found: Vec<(String, usize)> = Vec::new();
+    let mut guesses: Vec<(&'static str, usize)> = Vec::new();
+    let mut proven: Vec<&'static str> = Vec::new();
     let mut add = |code: &str, words: usize| match found.iter_mut().find(|(c, _)| c == code) {
         Some((_, n)) => *n += words,
         None => found.push((code.to_string(), words)),
@@ -143,8 +197,11 @@ pub fn detect(text: &str, expected: &[String]) -> Vec<String> {
                 // One or two English words inside another language are names or loanwords.
                 Script::Latin if mixed && n < 3 => {}
                 Script::Latin => {
-                    if let Some(code) = latin(&words) {
-                        add(code, n);
+                    if let Some((code, sure)) = latin(&words) {
+                        if sure {
+                            proven.push(code);
+                        }
+                        guesses.push((code, n));
                     }
                 }
                 Script::Cyrillic => add(by_statistics(&words.join(" "), CYRILLIC).unwrap_or("ru"), n),
@@ -178,11 +235,127 @@ pub fn detect(text: &str, expected: &[String]) -> Vec<String> {
             }
         }
     }
+    // A guess from letter statistics counts when words of that language were seen too, or when it is the bulk of a text
+    // without any Indian language: speech in Hindi written in English letters looks like many other languages.
+    let indian = |code: &str| ROMANISED.iter().any(|(c, _)| *c == code);
+    let all: usize = guesses.iter().map(|(_, n)| n).sum();
+    let mixed_indian = proven.iter().any(|c| indian(c));
+    for (code, n) in &guesses {
+        let same: usize = guesses.iter().filter(|(c, _)| c == code).map(|(_, n)| n).sum();
+        if proven.contains(code) || (!mixed_indian && same * 2 >= all) {
+            add(code, *n);
+        }
+    }
     let total: usize = found.iter().map(|(_, n)| n).sum();
     found.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     // A stray word is not a language of the text. Words in another script are a clearer sign than foreign Latin words.
-    let enough = |c: &str| if LATIN.iter().any(|(_, l)| *l == c) { 3 } else { 2 };
+    // In a long text a few words are a quotation or a misheard phrase.
+    let enough = |c: &str| if LATIN.iter().any(|(_, l)| *l == c) { 3.max(total / 50) } else { 2.max(total / 100) };
     found.into_iter().filter(|(c, n)| *n >= enough(c) || *n * 4 >= total).take(5).map(|(c, _)| c).collect()
+}
+
+/// Languages the translator offers: code, English name for the instruction, and whether it is written in Latin letters.
+pub const TARGETS: &[(&str, &str, bool)] = &[
+    ("ar", "Arabic", false),
+    ("as", "Assamese", false),
+    ("bn", "Bengali", false),
+    ("bg", "Bulgarian", false),
+    ("my", "Burmese", false),
+    ("ca", "Catalan", true),
+    ("zh-Hans", "Chinese (Simplified)", false),
+    ("zh-Hant", "Chinese (Traditional)", false),
+    ("hr", "Croatian", true),
+    ("cs", "Czech", true),
+    ("da", "Danish", true),
+    ("nl", "Dutch", true),
+    ("en", "English", true),
+    ("et", "Estonian", true),
+    ("fil", "Filipino", true),
+    ("fi", "Finnish", true),
+    ("fr", "French", true),
+    ("de", "German", true),
+    ("el", "Greek", false),
+    ("gu", "Gujarati", false),
+    ("he", "Hebrew", false),
+    ("hi", "Hindi", false),
+    ("hu", "Hungarian", true),
+    ("id", "Indonesian", true),
+    ("it", "Italian", true),
+    ("ja", "Japanese", false),
+    ("jv", "Javanese", true),
+    ("kn", "Kannada", false),
+    ("kk", "Kazakh", false),
+    ("km", "Khmer", false),
+    ("ko", "Korean", false),
+    ("lo", "Lao", false),
+    ("ms", "Malay", true),
+    ("ml", "Malayalam", false),
+    ("mr", "Marathi", false),
+    ("ne", "Nepali", false),
+    ("no", "Norwegian", true),
+    ("or", "Odia", false),
+    ("fa", "Persian", false),
+    ("pl", "Polish", true),
+    ("pt", "Portuguese", true),
+    ("pa", "Punjabi", false),
+    ("ro", "Romanian", true),
+    ("ru", "Russian", false),
+    ("sa", "Sanskrit", false),
+    ("sr", "Serbian", false),
+    ("si", "Sinhala", false),
+    ("sk", "Slovak", true),
+    ("es", "Spanish", true),
+    ("sw", "Swahili", true),
+    ("sv", "Swedish", true),
+    ("ta", "Tamil", false),
+    ("te", "Telugu", false),
+    ("th", "Thai", false),
+    ("tr", "Turkish", true),
+    ("uk", "Ukrainian", false),
+    ("ur", "Urdu", false),
+    ("vi", "Vietnamese", true),
+];
+
+/// Name and "written in Latin letters" of a translation target.
+pub fn target(code: &str) -> Option<(&'static str, bool)> {
+    TARGETS.iter().find(|(c, _, _)| *c == code).map(|(_, name, latin)| (*name, *latin))
+}
+
+/// English name of a detected language, for instructions.
+pub fn name(code: &str) -> Option<&'static str> {
+    if code == "zh" {
+        return Some("Chinese");
+    }
+    target(code).map(|(name, _)| name)
+}
+
+/// Share of the letters that are Latin, 0 to 1. Vowel signs of Indian scripts count as letters.
+pub fn latin_share(text: &str) -> f64 {
+    let (mut latin, mut all) = (0usize, 0usize);
+    for s in text.chars().filter_map(script) {
+        all += 1;
+        latin += usize::from(s == Script::Latin);
+    }
+    if all == 0 {
+        1.0
+    } else {
+        latin as f64 / all as f64
+    }
+}
+
+/// Whether both texts are mainly in the same script.
+pub fn same_script(a: &str, b: &str) -> bool {
+    let main = |t: &str| {
+        let mut counts: Vec<(Script, usize)> = Vec::new();
+        for s in t.chars().filter_map(script) {
+            match counts.iter_mut().find(|(x, _)| *x == s) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((s, 1)),
+            }
+        }
+        counts.into_iter().max_by_key(|(_, n)| *n).map(|(s, _)| s)
+    };
+    main(a) == main(b)
 }
 
 /// "en-IN" → "en"; Whisper's English names ("hindi") → codes.
@@ -213,10 +386,11 @@ pub fn short(code: &str) -> String {
     .to_string()
 }
 
-/// The languages of a stored transcript: what was saved with it, otherwise an estimate from its text.
-pub fn of_transcript(saved: Option<&str>, text: &str) -> Vec<String> {
+/// The languages of a stored transcript: what was saved with it, otherwise an estimate from its text. `estimated`: the
+/// saved value was an estimate too, so it is worked out again with the current rules.
+pub fn of_transcript(saved: Option<&str>, text: &str, estimated: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for c in saved.unwrap_or("").split(',').map(short).filter(|c| !c.is_empty()) {
+    for c in saved.filter(|_| !estimated).unwrap_or("").split(',').map(short).filter(|c| !c.is_empty()) {
         if !out.contains(&c) {
             out.push(c);
         }
@@ -265,10 +439,39 @@ mod tests {
     }
 
     #[test]
+    fn hindi_in_english_letters_is_hindi() {
+        let l = d("Haan bhai, kya kar raha hai? Main abhi ghar pe hun. Kal office jana hai na, to subah jaldi uthna \
+                   padega. Usne bola ki paisa baad me dega. Theek hai, koi baat nahi. Okay see you tomorrow then.");
+        assert_eq!(l[0], "hi", "{l:?}");
+        assert!(l.iter().all(|c| c == "hi" || c == "en"), "{l:?}");
+        assert_eq!(d("main abhi sora hu yaar"), ["hi"]);
+        assert_eq!(d("file download karo phir mujhe bolo"), ["hi"]);
+        assert_eq!(d("ami bhalo achi tumi kemon acho"), ["bn"]);
+        assert_eq!(d("mun odia re kahuchi"), ["or"]);
+        // English stays English.
+        assert_eq!(d("Please download the file and tell me when it is ready"), ["en"]);
+    }
+
+    #[test]
+    fn a_short_spanish_phrase_is_found() {
+        let l = d("I am now speaking in English. मैं अब हिंदी में बोल रहा हूँ। You habla español. আমি বাংলায় কথা বলছি।");
+        for code in ["en", "hi", "es", "bn"] {
+            assert!(l.contains(&code.to_string()), "{code} in {l:?}");
+        }
+    }
+
+    #[test]
+    fn other_latin_languages_are_still_told_apart() {
+        assert_eq!(d("Saya tidak bisa datang hari ini karena sedang sakit"), ["id"]);
+        assert_eq!(d("Je suis très content de vous voir avec nous"), ["fr"]);
+        assert_eq!(d("Bugün hava çok güzel ve dışarı çıkmak istiyorum"), ["tr"]);
+    }
+
+    #[test]
     fn saved_codes_win_and_names_are_understood() {
-        assert_eq!(of_transcript(Some("en-IN, hi-IN, en-US"), "x"), ["en", "hi"]);
-        assert_eq!(of_transcript(Some("english"), ""), ["en"]);
-        assert_eq!(of_transcript(None, "This is the text"), ["en"]);
+        assert_eq!(of_transcript(Some("en-IN, hi-IN, en-US"), "x", false), ["en", "hi"]);
+        assert_eq!(of_transcript(Some("english"), "", false), ["en"]);
+        assert_eq!(of_transcript(None, "This is the text", false), ["en"]);
         assert_eq!(detect("मी घरी जात आहे", &["mr-IN".into()]), ["mr"]);
     }
 }

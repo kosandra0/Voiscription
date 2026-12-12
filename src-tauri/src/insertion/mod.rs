@@ -287,6 +287,10 @@ pub fn focus(_t: WindowTarget) -> bool {
     false
 }
 
+fn unspaced(c: char) -> bool {
+    matches!(c as u32, 0x3000..=0x30FF | 0x3400..=0x9FFF | 0xFF00..=0xFFEF)
+}
+
 /// Adds a separating space between consecutive inserted utterances when needed.
 pub fn join_piece(previous_tail: Option<char>, piece: &str) -> String {
     let piece = piece.trim();
@@ -296,6 +300,8 @@ pub fn join_piece(previous_tail: Option<char>, piece: &str) -> String {
     match previous_tail {
         None => piece.to_string(),
         Some(c) if c.is_whitespace() => piece.to_string(),
+        // Chinese and Japanese are written without spaces between sentences.
+        Some(c) if unspaced(c) && piece.starts_with(unspaced) => piece.to_string(),
         Some(_) => format!(" {piece}"),
     }
 }
@@ -316,6 +322,13 @@ mod tests {
         assert_eq!(destination(true, Focus::Other, "original"), KeepHere);
         assert_eq!(destination(true, Focus::Voiscrption, "original"), BackToStart);
         assert_eq!(destination(true, Focus::None, "current"), KeepHere);
+    }
+
+    #[test]
+    fn chinese_sentences_are_joined_without_a_space() {
+        assert_eq!(join_piece(Some('。'), "我很好"), "我很好");
+        assert_eq!(join_piece(Some('.'), "我很好"), " 我很好");
+        assert_eq!(join_piece(Some('।'), "मैं"), " मैं");
     }
 
     #[test]

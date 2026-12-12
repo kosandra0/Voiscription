@@ -27,7 +27,7 @@ use super::openai::OpenAiLive;
 use super::protocol::{LiveEvent, LiveProtocol};
 use super::qwen::QwenLive;
 use super::session::{self, Incoming, LiveDiagnostics, LiveStage, Timeouts};
-use super::smart::Formatter;
+use super::smart::{Formatter, Style, TextModel};
 use super::types::{split_languages, ProviderError, ProviderErrorKind, TranscriptionOptions};
 use crate::audio::capture::{self, AudioMsg, CaptureConfig, CaptureHandle, StreamTarget};
 use crate::error::{AppError, AppResult};
@@ -35,6 +35,7 @@ use crate::events::{self, emit, notice};
 use crate::insertion::{self, Destination, Focus, InsertOutcome, WindowTarget};
 use crate::security::{self, SecretProvider};
 use crate::state::AppState;
+use crate::storage::learned::{self, Learned};
 use crate::storage::provider_tests;
 use crate::storage::settings::AppSettings;
 use crate::storage::transcripts::{self, NewSegment, NewTranscript};
@@ -102,6 +103,10 @@ pub struct DictationController {
     snapshot: Mutex<DictationSnapshot>,
     /// Secret-free facts about the last live session or session test, for "Copy diagnostics".
     last_diagnostics: Mutex<Option<LiveDiagnostics>>,
+    /// When words last arrived (or the session became ready), for the automatic stop.
+    last_words: Mutex<Option<Instant>>,
+    /// The current session was stopped because nobody spoke.
+    idle_stopped: AtomicBool,
 }
 
 /// Maximum characters of finalized text kept for the snapshot (display only).
@@ -169,6 +174,12 @@ impl DictationController {
         }
     }
 
+    fn words_arrived(&self) {
+        if let Ok(mut t) = self.last_words.lock() {
+            *t = Some(Instant::now());
+        }
+    }
+
     pub fn diagnostics(&self) -> Option<LiveDiagnostics> {
         self.last_diagnostics.lock().ok().and_then(|d| d.clone())
     }
@@ -220,9 +231,13 @@ struct SessionCtx {
     hold: bool,
     started: Instant,
     device: String,
+    style: Style,
     smart: Option<Formatter>,
-    /// The languages named in the settings.
+    /// The languages named in the settings, then those the user usually speaks.
     expected: Vec<String>,
+    /// Stop after this long without words.
+    idle: Option<Duration>,
+    learn: bool,
 }
 
 /// Records the state in the snapshot, then emits it to all windows.
@@ -274,7 +289,7 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
     let t0 = Instant::now();
     // Capture the target before any of our windows can change focus.
     let target = insertion::foreground();
-    let settings = state.settings();
+    let mut settings = state.settings();
     let provider = settings.ai.live_provider.clone();
     if provider.is_empty() {
         return Err(AppError::Validation(
@@ -290,6 +305,35 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
                 .into(),
         ));
     }
+    let lessons = learned::load(&state.db).unwrap_or_else(|e| {
+        tracing::warn!("could not read what was learned: {e}");
+        Learned::default()
+    });
+    let mut expected = split_languages(&settings.voice.language);
+    expected.extend(lessons.usual_languages());
+    let v = &settings.voice;
+    let style = Style::new(
+        (v.smart_format && settings.ai.enhancement_enabled).then_some(v.correction.as_str()),
+        &v.translate_to,
+        &v.script,
+        lessons,
+        &split_languages(&v.language),
+        &v.vocabulary,
+    );
+    // Words in the wrong language must not be typed into somebody's chat: say what is missing instead.
+    if style.translate.is_some() && (provider == "local" || !settings.ai.enhancement_enabled) {
+        return Err(AppError::Validation(
+            if provider == "local" {
+                "Offline models cannot translate. On the Voice Typing page, choose a cloud provider or set the \
+                 translation to \"Do not translate\"."
+            } else {
+                "Translation needs \"Enable AI text enhancement\" under AI Providers. Turn it on, or set the translation \
+                 to \"Do not translate\"."
+            }
+            .into(),
+        ));
+    }
+    settings.voice.vocabulary = style.learned.vocabulary(&settings.voice.vocabulary);
     let mut smart = None;
     let engine = if provider == "local" {
         let model_id = settings.ai.local_model.clone();
@@ -303,9 +347,16 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
         Engine::Local(LocalLive { dir, model_id })
     } else {
         let key = security::require_key(SecretProvider::parse(&provider)?)?;
-        if settings.voice.smart_format && settings.ai.enhancement_enabled {
+        if style.wanted() && settings.ai.enhancement_enabled {
             let model = settings.ai.model_for(&provider, "text");
-            smart = Formatter::new(app, &provider, &key, model, &settings.ai.qwen_region);
+            smart = TextModel::new(&provider, &key, model, &settings.ai.qwen_region)
+                .map(|m| Formatter::new(app, m, style.clone()));
+            if smart.is_none() && style.translate.is_some() {
+                return Err(AppError::Validation(format!(
+                    "To translate with {}, choose its text model under AI Providers > Text enhancement first.",
+                    super::types::display_name(&provider)
+                )));
+            }
         }
         Engine::Cloud(build_protocol(&settings, &provider, key)?)
     };
@@ -378,8 +429,14 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
         hold: origin == PUSH_TO_TALK,
         started: t0,
         device: capture.info.device_name.clone(),
+        style,
         smart,
-        expected: split_languages(&settings.voice.language),
+        expected,
+        idle: match settings.voice.idle_stop_minutes {
+            0 => None,
+            m => Some(Duration::from_secs(u64::from(m) * 60)),
+        },
+        learn: settings.voice.learn && settings.voice.save_history,
     };
     tracing::info!(
         "dictation started via {origin} (provider {provider}, mode {}), microphone open after {capture_ms} ms",
@@ -446,7 +503,7 @@ pub async fn toggle(app: &AppHandle, origin: &str) -> AppResult<()> {
 struct Outgoing {
     item_id: String,
     text: String,
-    /// Being formatted; until then `text` is what the provider recognised.
+    /// Being worked on; until then `text` is what was recognised.
     formatting: Option<tokio::task::JoinHandle<Option<String>>>,
 }
 
@@ -457,7 +514,7 @@ struct Transcript {
     inserted_upto: usize,
     full_text: String,
     outgoing: VecDeque<Outgoing>,
-    /// What was shown and typed: `full_text` after smart formatting.
+    /// What was shown and typed: `full_text` after the text step.
     out_text: String,
     /// Languages the provider named.
     languages: Vec<String>,
@@ -607,6 +664,10 @@ async fn run_session(
     };
     let mut diag = LiveDiagnostics::new(&ctx.provider, &ctx.model, "dictation", rate);
     let host = AppHost { app: &app, ctx: &ctx };
+    let dictation = &app.state::<AppState>().dictation;
+    dictation.words_arrived();
+    dictation.idle_stopped.store(false, Ordering::SeqCst);
+    let idle_watch = ctx.idle.map(|limit| tauri::async_runtime::spawn(stop_when_idle(app.clone(), limit)));
     let outcome = match engine {
         Engine::Cloud(mut p) => {
             let timeouts = Timeouts::default();
@@ -616,6 +677,9 @@ async fn run_session(
         Engine::Local(l) => local_loop(&host, l, &mut audio_rx, &mut control_rx, &mut metrics, &mut t, &mut diag).await,
     };
 
+    if let Some(w) = idle_watch {
+        w.abort();
+    }
     // Drain any audio still queued so the capture worker can never block on a full channel.
     audio_rx.close();
     let state = app.state::<AppState>();
@@ -659,7 +723,7 @@ async fn run_session(
     let mut untyped_finals = !t.untyped.is_empty();
     if !matches!(outcome, Ok(true)) {
         for (item_id, piece) in t.take_ready(true) {
-            t.outgoing.push_back(Outgoing { item_id, text: piece.trim().to_string(), formatting: None });
+            t.outgoing.push_back(Outgoing { item_id, text: ctx.style.on_this_pc(piece.trim()), formatting: None });
         }
         while let Some((item_id, text, _)) = t.next_out(true) {
             untyped_finals = true;
@@ -681,7 +745,9 @@ async fn run_session(
     }
     if ctx.save_history && !text.is_empty() {
         let when = chrono::Local::now().format("%Y-%m-%d %H:%M");
-        let title = format!("Dictation {when}{}", if ending == Ending::Cancelled { " (cancelled)" } else { "" });
+        let into = ctx.style.translate.as_deref().and_then(crate::language::target);
+        let into = into.map(|(name, _)| format!(" in {name}")).unwrap_or_default();
+        let title = format!("Dictation {when}{into}{}", if ending == Ending::Cancelled { " (cancelled)" } else { "" });
         let segments: Vec<NewSegment> = t
             .order
             .iter()
@@ -690,13 +756,18 @@ async fn run_session(
             .map(|s| NewSegment { text: s.trim().to_string(), start_ms: None, end_ms: None, speaker: None })
             .collect();
         let mut languages: Vec<String> = Vec::new();
-        for l in t.languages.iter().map(|l| crate::language::short(l)) {
-            if !languages.contains(&l) {
+        // Those the provider named, then any other found in the words: it does not name one for every phrase.
+        let found = crate::language::detect(&recognised, &ctx.expected);
+        for l in t.languages.iter().map(|l| crate::language::short(l)).chain(found) {
+            if !l.is_empty() && !languages.contains(&l) {
                 languages.push(l);
             }
         }
-        if languages.is_empty() {
-            languages = crate::language::detect(&text, &ctx.expected);
+        if ctx.learn {
+            let own_words = if ctx.style.translate.is_some() { &recognised } else { &text };
+            if let Err(e) = learned::from_session(&state.db, own_words, &languages) {
+                tracing::warn!("learning from the session failed: {e}");
+            }
         }
         let res = transcripts::insert_completed(
             &state.db,
@@ -754,7 +825,7 @@ async fn run_session(
     crate::hotkeys::set_cancel_shortcut(&app, false);
     let app2 = app.clone();
     let session_id = ctx.session_id.clone();
-    let delay = widget_hide_delay(final_state, no_words);
+    let delay = widget_hide_delay(final_state, no_words || state.dictation.idle_stopped.load(Ordering::SeqCst));
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(delay).await;
         let dictation = &app2.state::<AppState>().dictation;
@@ -768,14 +839,40 @@ async fn run_session(
 
 /// How long the widget stays up after a session ends. An error must stay readable while the main window may be
 /// hidden (the widget's own Hide button dismisses it earlier); a normal end clears quickly.
-fn widget_hide_delay(final_state: &str, no_words: bool) -> Duration {
+fn widget_hide_delay(final_state: &str, has_message: bool) -> Duration {
     if final_state == "error" {
         Duration::from_secs(8)
-    } else if final_state == "idle" && no_words {
-        // "No words were recognised" has to be readable too.
+    } else if final_state == "idle" && has_message {
+        // "No words were recognised" and the automatic stop have to be readable too.
         Duration::from_secs(4)
     } else {
         Duration::from_millis(1400)
+    }
+}
+
+/// Stops the session, as the stop button does, once no words have arrived for `limit`. The microphone never stays open
+/// because somebody forgot it.
+async fn stop_when_idle(app: AppHandle, limit: Duration) {
+    let dictation = &app.state::<AppState>().dictation;
+    loop {
+        let quiet = dictation.last_words.lock().ok().and_then(|t| *t).map(|t| t.elapsed()).unwrap_or_default();
+        if quiet < limit {
+            tokio::time::sleep(limit - quiet).await;
+            continue;
+        }
+        // While it connects or finishes there is nothing to stop.
+        if dictation.snapshot().state.is_some_and(|s| s.state == "listening") {
+            break;
+        }
+        dictation.words_arrived();
+    }
+    let minutes = limit.as_secs() / 60;
+    tracing::info!("no words for {minutes} min: stopping voice typing");
+    dictation.idle_stopped.store(true, Ordering::SeqCst);
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    notice(&app, "warning", format!("Voice typing stopped after {minutes} {unit} without speech. Your text is kept."));
+    if let Err(e) = stop(&app).await {
+        tracing::warn!("automatic stop failed: {e}");
     }
 }
 
@@ -817,6 +914,9 @@ impl Host for AppHost<'_> {
         notice(self.app, level, message);
     }
     fn partial(&self, item_id: &str, text: &str) {
+        if !text.trim().is_empty() {
+            self.app.state::<AppState>().dictation.words_arrived();
+        }
         events::emit_visible(
             self.app,
             events::TRANSCRIPTION_PARTIAL,
@@ -825,6 +925,7 @@ impl Host for AppHost<'_> {
         self.app.state::<AppState>().dictation.update_snapshot(|s| s.apply_partial(text));
     }
     fn listening(&self) {
+        self.app.state::<AppState>().dictation.words_arrived();
         crate::hotkeys::set_cancel_shortcut(self.app, true);
     }
     fn elapsed_ms(&self) -> u64 {
@@ -1379,10 +1480,11 @@ async fn handle_event<H: Host>(host: &H, metrics: &mut LatencyMetrics, t: &mut T
 async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, finishing: bool) {
     let mut before = t.full_text.clone();
     for (item_id, piece) in t.take_ready(finishing) {
-        let text = piece.trim().to_string();
-        let formatting = ctx.smart.as_ref().and_then(|s| s.start(&before, &text));
+        app.state::<AppState>().dictation.words_arrived();
+        let heard = ctx.style.learned.apply(piece.trim());
+        let formatting = ctx.smart.as_ref().and_then(|s| s.start(&before, &heard));
         before.push_str(&piece);
-        t.outgoing.push_back(Outgoing { item_id, text, formatting });
+        t.outgoing.push_back(Outgoing { item_id, text: ctx.style.on_this_pc(&heard), formatting });
     }
     loop {
         let Some((item_id, text, piece)) = t.next_out(false) else {

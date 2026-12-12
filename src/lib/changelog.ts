@@ -15,6 +15,38 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.2.0",
+    build: 10,
+    date: "2026-12-12",
+    title: "Translator, full grammar correction, and an app that learns from you",
+    added: [
+      "Translator: speak in your own language and have the text written in another one. Choose from 58 languages under \"Translate into\" on the Voice Typing page, or for files on the Transcribe Files page. The Library keeps the original too.",
+      "Write in English letters: choose \"English letters\" to get \"Main abhi so raha hun\" instead of Devanagari. It works for Hindi, Bengali, Odia, Marathi and every other language.",
+      "Full grammar correction: Voiscrption writes what you meant in correct sentences, in any language. Choose \"Small fixes\" to keep your own wording.",
+      "Misheard words are corrected from the sentence around them.",
+      "Voiscrption learns from you. Correct a misheard word in the Library and it remembers it. It also learns the names and languages you use often. You can see, change and forget everything it learned.",
+      "Voice typing stops by itself after 2 minutes without speech. You can change the time or turn this off.",
+      "Files show about how much time is left, once a model has finished its first part. Files in the queue are now at the top of the page.",
+      "AI Enhancement: correct grammar and misheard words, translate, write in English letters or in the original script.",
+      "Gemini 3.5 Transcribe Live can be chosen for voice typing.",
+    ],
+    improved: [
+      "AI Enhancement is built to answer in seconds: less waiting for the model to think, and long texts are worked on in parts side by side. It shows the time while you wait and how long it took.",
+      "\"Transcribe with\" on the Voice Typing and Transcribe Files pages switches between offline and cloud. You do not need to remove the offline model.",
+      "File transcripts can be corrected or translated automatically when they are ready.",
+      "Chinese and Japanese sentences are joined without a space between them.",
+    ],
+    fixed: [
+      "Language labels: Hindi written in English letters is no longer taken for Spanish, French or Indonesian, and short Spanish sentences are found. Older file transcripts get the corrected labels too.",
+      "AI Enhancement could take minutes for one sentence. If the chosen Gemini model is slow or busy, the quick Gemini model now helps out, and no request waits without a limit.",
+    ],
+    known: [
+      "Translation and grammar correction need a cloud provider with a text model. Offline models cannot do them.",
+      "Translation, full correction and English letters were tested with simulated answers only, not yet with a real account.",
+      "A text model can still get a word wrong. The recognised words are always kept in the Library.",
+    ],
+  },
+  {
     version: "1.1.0",
     build: 9,
     date: "2026-12-12",
