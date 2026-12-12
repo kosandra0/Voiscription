@@ -1,0 +1,94 @@
+// Pure formatting helpers (unit tested).
+
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "–";
+  const total = Math.floor(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "–";
+  const units = ["B", "KB", "MB", "GB"];
+  let v = bytes;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? v : v.toFixed(v >= 10 ? 0 : 1)} ${units[i]}`;
+}
+
+export function formatDate(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const sameDay = d.toDateString() === now.toDateString();
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return `Today ${time}`;
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `Yesterday ${time}`;
+  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" })} ${time}`;
+}
+
+export function wordCount(text: string): number {
+  const t = text.trim();
+  return t ? t.split(/\s+/).length : 0;
+}
+
+export const PROVIDER_NAMES: Record<string, string> = {
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  anthropic: "Anthropic Claude",
+};
+
+export function providerName(id: string): string {
+  return PROVIDER_NAMES[id] ?? (id || "Not set");
+}
+
+export const SOURCE_LABELS: Record<string, string> = {
+  dictation: "Dictation",
+  recording: "Recording",
+  file: "Imported file",
+};
+
+/** Level meter scale: maps linear RMS (0..1) to 0..1 using a -60 dBFS floor. */
+export function levelToUnit(rms: number): number {
+  if (!(rms > 0)) return 0;
+  const db = 20 * Math.log10(rms);
+  return Math.min(1, Math.max(0, (db + 60) / 60));
+}
+
+/** Suggests an export file name from a transcript title. */
+export function exportFileName(title: string, ext: string): string {
+  const stem = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim().replace(/\.+$/, "").slice(0, 80) || "transcript";
+  return `${stem}.${ext}`;
+}
+
+/** Finds all match ranges of `query` in `text` (case-insensitive). */
+export function findMatches(text: string, query: string): Array<[number, number]> {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const hay = text.toLowerCase();
+  const out: Array<[number, number]> = [];
+  let i = hay.indexOf(q);
+  while (i !== -1 && out.length < 1000) {
+    out.push([i, i + q.length]);
+    i = hay.indexOf(q, i + q.length);
+  }
+  return out;
+}
+
+/** The last `max` characters of `s`, starting at a word boundary and marked with "…" when cut. */
+export function tailText(s: string, max: number): string {
+  const t = s.trim();
+  if (t.length <= max) return t;
+  if (max <= 1) return "";
+  const cut = t.slice(t.length - (max - 1));
+  const space = cut.indexOf(" ");
+  const start = space >= 0 && space < cut.length - 1 && space < 20 ? cut.slice(space + 1) : cut;
+  return `…${start}`;
+}

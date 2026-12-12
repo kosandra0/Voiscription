@@ -1,0 +1,544 @@
+//! Transcripts and their segments. The original text is always preserved; enhanced text is a
+//! separate version the user explicitly selects or reverts.
+
+use rusqlite::{params, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+
+use super::db::{new_id, now_iso, Db};
+use super::recordings::{escape_like, validate_title};
+use crate::error::{AppError, AppResult};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    pub id: String,
+    pub sequence: i64,
+    pub text: String,
+    pub start_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+    pub speaker: Option<String>,
+    pub is_final: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptSummary {
+    pub id: String,
+    pub title: String,
+    pub source_type: String,
+    pub preview: String,
+    pub provider: String,
+    pub model: String,
+    pub duration_ms: Option<i64>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub is_favorite: bool,
+    pub has_enhanced: bool,
+    pub folder: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptDetail {
+    pub id: String,
+    pub title: String,
+    pub source_type: String,
+    pub source_id: Option<String>,
+    pub source_path: Option<String>,
+    pub original_text: String,
+    pub enhanced_text: Option<String>,
+    pub selected_text_version: String,
+    pub detected_language: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub duration_ms: Option<i64>,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub is_favorite: bool,
+    pub folder: Option<String>,
+    pub segments: Vec<Segment>,
+    /// True when at least one segment carries real provider timestamps (enables SRT/VTT).
+    pub has_timestamps: bool,
+}
+
+impl TranscriptDetail {
+    pub fn selected_text(&self) -> &str {
+        match (&*self.selected_text_version, &self.enhanced_text) {
+            ("enhanced", Some(e)) => e,
+            _ => &self.original_text,
+        }
+    }
+}
+
+pub struct NewTranscript {
+    pub title: String,
+    pub source_type: String,
+    pub source_id: Option<String>,
+    pub source_path: Option<String>,
+    pub text: String,
+    pub detected_language: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub duration_ms: Option<i64>,
+    pub segments: Vec<NewSegment>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NewSegment {
+    pub text: String,
+    pub start_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+    pub speaker: Option<String>,
+}
+
+/// Inserts a completed transcript and its segments in one transaction.
+pub fn insert_completed(db: &Db, t: &NewTranscript) -> AppResult<String> {
+    let id = new_id();
+    let now = now_iso();
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO transcripts (id, title, source_type, source_id, source_path, original_text, detected_language,
+            provider, model, duration_ms, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'completed', ?11, ?11)",
+        params![
+            id,
+            t.title,
+            t.source_type,
+            t.source_id,
+            t.source_path,
+            t.text,
+            t.detected_language,
+            t.provider,
+            t.model,
+            t.duration_ms,
+            now
+        ],
+    )?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO transcript_segments (id, transcript_id, sequence, text, start_ms, end_ms, speaker_label, is_final)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1)",
+        )?;
+        for (i, s) in t.segments.iter().enumerate() {
+            stmt.execute(params![new_id(), id, i as i64, s.text, s.start_ms, s.end_ms, s.speaker])?;
+        }
+    }
+    tx.commit()?;
+    Ok(id)
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListFilter {
+    pub query: String,
+    /// "" | "dictation" | "recording" | "file"
+    pub source_type: String,
+    /// "" | "openai" | "gemini"
+    pub provider: String,
+    pub favorites_only: bool,
+    pub folder: Option<String>,
+    /// "newest" | "oldest" | "title"
+    pub sort: String,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+fn summary_from_row(r: &Row) -> rusqlite::Result<TranscriptSummary> {
+    let selected: String = r.get("selected_text_version")?;
+    let original: String = r.get("original_text")?;
+    let enhanced: Option<String> = r.get("enhanced_text")?;
+    let text = if selected == "enhanced" { enhanced.clone().unwrap_or(original) } else { original };
+    let preview: String = text.chars().take(220).collect();
+    Ok(TranscriptSummary {
+        id: r.get("id")?,
+        title: r.get("title")?,
+        source_type: r.get("source_type")?,
+        preview,
+        provider: r.get("provider")?,
+        model: r.get("model")?,
+        duration_ms: r.get("duration_ms")?,
+        status: r.get("status")?,
+        created_at: r.get("created_at")?,
+        updated_at: r.get("updated_at")?,
+        is_favorite: r.get::<_, i64>("is_favorite")? != 0,
+        has_enhanced: enhanced.is_some(),
+        folder: r.get("folder")?,
+    })
+}
+
+pub fn list(db: &Db, f: &ListFilter) -> AppResult<Vec<TranscriptSummary>> {
+    let conn = db.conn()?;
+    let order = match f.sort.as_str() {
+        "oldest" => "created_at ASC",
+        "title" => "title COLLATE NOCASE ASC",
+        _ => "created_at DESC",
+    };
+    let q = f.query.trim();
+    let pattern = if q.is_empty() { String::new() } else { format!("%{}%", escape_like(q)) };
+    let sql = format!(
+        "SELECT id, title, source_type, provider, model, duration_ms, status, created_at, updated_at, is_favorite,
+                folder, selected_text_version, substr(original_text, 1, 600) AS original_text,
+                substr(enhanced_text, 1, 600) AS enhanced_text
+         FROM transcripts
+         WHERE (?1 = '' OR title LIKE ?1 ESCAPE '\\' OR original_text LIKE ?1 ESCAPE '\\' OR enhanced_text LIKE ?1 ESCAPE '\\')
+           AND (?2 = '' OR source_type = ?2)
+           AND (?3 = '' OR provider = ?3)
+           AND (?4 = 0 OR is_favorite = 1)
+           AND (?5 IS NULL OR folder = ?5)
+         ORDER BY {order} LIMIT ?6 OFFSET ?7"
+    );
+    let limit = if f.limit <= 0 { 50 } else { f.limit.min(200) };
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        params![pattern, f.source_type, f.provider, f.favorites_only as i64, f.folder, limit, f.offset.max(0)],
+        summary_from_row,
+    )?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
+    let conn = db.conn()?;
+    let mut detail = conn
+        .query_row("SELECT * FROM transcripts WHERE id = ?1", params![id], |r| {
+            Ok(TranscriptDetail {
+                id: r.get("id")?,
+                title: r.get("title")?,
+                source_type: r.get("source_type")?,
+                source_id: r.get("source_id")?,
+                source_path: r.get("source_path")?,
+                original_text: r.get("original_text")?,
+                enhanced_text: r.get("enhanced_text")?,
+                selected_text_version: r.get("selected_text_version")?,
+                detected_language: r.get("detected_language")?,
+                provider: r.get("provider")?,
+                model: r.get("model")?,
+                duration_ms: r.get("duration_ms")?,
+                status: r.get("status")?,
+                created_at: r.get("created_at")?,
+                updated_at: r.get("updated_at")?,
+                is_favorite: r.get::<_, i64>("is_favorite")? != 0,
+                folder: r.get("folder")?,
+                segments: Vec::new(),
+                has_timestamps: false,
+            })
+        })
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Transcript not found".into()))?;
+    let mut stmt = conn.prepare(
+        "SELECT id, sequence, text, start_ms, end_ms, speaker_label, is_final FROM transcript_segments
+         WHERE transcript_id = ?1 ORDER BY sequence ASC",
+    )?;
+    let segs = stmt.query_map(params![id], |r| {
+        Ok(Segment {
+            id: r.get(0)?,
+            sequence: r.get(1)?,
+            text: r.get(2)?,
+            start_ms: r.get(3)?,
+            end_ms: r.get(4)?,
+            speaker: r.get(5)?,
+            is_final: r.get::<_, i64>(6)? != 0,
+        })
+    })?;
+    detail.segments = segs.collect::<Result<Vec<_>, _>>()?;
+    detail.has_timestamps =
+        !detail.segments.is_empty() && detail.segments.iter().all(|s| s.start_ms.is_some() && s.end_ms.is_some());
+    Ok(detail)
+}
+
+const MAX_TEXT_CHARS: usize = 5_000_000;
+
+/// Autosave of the editor. `version` is "original" or "enhanced".
+pub fn update_text(db: &Db, id: &str, version: &str, text: &str) -> AppResult<()> {
+    if text.len() > MAX_TEXT_CHARS {
+        return Err(AppError::Validation("Transcript is too large".into()));
+    }
+    let col = match version {
+        "original" => "original_text",
+        "enhanced" => "enhanced_text",
+        _ => return Err(AppError::Validation("Unknown text version".into())),
+    };
+    let n = db.conn()?.execute(
+        &format!("UPDATE transcripts SET {col} = ?2, updated_at = ?3 WHERE id = ?1"),
+        params![id, text, now_iso()],
+    )?;
+    if n == 0 {
+        return Err(AppError::NotFound("Transcript not found".into()));
+    }
+    Ok(())
+}
+
+/// Stores an accepted enhancement and selects it. The original text is untouched.
+pub fn accept_enhanced(db: &Db, id: &str, text: &str) -> AppResult<()> {
+    if text.len() > MAX_TEXT_CHARS {
+        return Err(AppError::Validation("Text is too large".into()));
+    }
+    let n = db.conn()?.execute(
+        "UPDATE transcripts SET enhanced_text = ?2, selected_text_version = 'enhanced', updated_at = ?3 WHERE id = ?1",
+        params![id, text, now_iso()],
+    )?;
+    if n == 0 {
+        return Err(AppError::NotFound("Transcript not found".into()));
+    }
+    Ok(())
+}
+
+pub fn select_version(db: &Db, id: &str, version: &str) -> AppResult<()> {
+    if version != "original" && version != "enhanced" {
+        return Err(AppError::Validation("Unknown text version".into()));
+    }
+    let conn = db.conn()?;
+    if version == "enhanced" {
+        let has: Option<Option<String>> = conn
+            .query_row("SELECT enhanced_text FROM transcripts WHERE id = ?1", params![id], |r| r.get(0))
+            .optional()?;
+        match has {
+            None => return Err(AppError::NotFound("Transcript not found".into())),
+            Some(None) => return Err(AppError::Validation("This transcript has no enhanced version".into())),
+            _ => {}
+        }
+    }
+    conn.execute(
+        "UPDATE transcripts SET selected_text_version = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, version, now_iso()],
+    )?;
+    Ok(())
+}
+
+pub fn rename(db: &Db, id: &str, title: &str) -> AppResult<()> {
+    let title = validate_title(title)?;
+    let n = db
+        .conn()?
+        .execute("UPDATE transcripts SET title = ?2, updated_at = ?3 WHERE id = ?1", params![id, title, now_iso()])?;
+    if n == 0 {
+        return Err(AppError::NotFound("Transcript not found".into()));
+    }
+    Ok(())
+}
+
+pub fn set_favorite(db: &Db, id: &str, fav: bool) -> AppResult<()> {
+    db.conn()?.execute("UPDATE transcripts SET is_favorite = ?2 WHERE id = ?1", params![id, fav as i64])?;
+    Ok(())
+}
+
+pub fn set_folder(db: &Db, id: &str, folder: Option<&str>) -> AppResult<()> {
+    let folder = folder.map(|f| f.trim()).filter(|f| !f.is_empty()).map(|f| f.chars().take(60).collect::<String>());
+    db.conn()?
+        .execute("UPDATE transcripts SET folder = ?2, updated_at = ?3 WHERE id = ?1", params![id, folder, now_iso()])?;
+    Ok(())
+}
+
+pub fn folders(db: &Db) -> AppResult<Vec<String>> {
+    let conn = db.conn()?;
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT folder FROM transcripts WHERE folder IS NOT NULL ORDER BY folder COLLATE NOCASE")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn delete(db: &Db, id: &str) -> AppResult<()> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM transcript_segments WHERE transcript_id = ?1", params![id])?;
+    let n = tx.execute("DELETE FROM transcripts WHERE id = ?1", params![id])?;
+    tx.commit()?;
+    if n == 0 {
+        return Err(AppError::NotFound("Transcript not found".into()));
+    }
+    Ok(())
+}
+
+/// "Clear history": removes all transcripts (recordings are managed separately).
+pub fn delete_all(db: &Db) -> AppResult<usize> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM transcript_segments", [])?;
+    let n = tx.execute("DELETE FROM transcripts", [])?;
+    tx.commit()?;
+    Ok(n)
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryStats {
+    pub transcripts: i64,
+    pub dictations: i64,
+    pub recordings: i64,
+    pub total_words: i64,
+}
+
+pub fn stats(db: &Db) -> AppResult<LibraryStats> {
+    let conn = db.conn()?;
+    let transcripts: i64 = conn.query_row("SELECT COUNT(*) FROM transcripts", [], |r| r.get(0))?;
+    let dictations: i64 =
+        conn.query_row("SELECT COUNT(*) FROM transcripts WHERE source_type = 'dictation'", [], |r| r.get(0))?;
+    let recordings: i64 = conn.query_row("SELECT COUNT(*) FROM recordings", [], |r| r.get(0))?;
+    // Approximate word count: spaces + 1 per non-empty transcript.
+    let total_words: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(CASE WHEN length(trim(original_text)) = 0 THEN 0
+            ELSE length(trim(original_text)) - length(replace(trim(original_text), ' ', '')) + 1 END), 0)
+         FROM transcripts",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(LibraryStats { transcripts, dictations, recordings, total_words })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(db: &Db, title: &str, segs: Vec<NewSegment>) -> String {
+        insert_completed(
+            db,
+            &NewTranscript {
+                title: title.into(),
+                source_type: "file".into(),
+                source_id: None,
+                source_path: Some("C:/media/a.mp3".into()),
+                text: "hello world. second line".into(),
+                detected_language: Some("en".into()),
+                provider: "openai".into(),
+                model: "gpt-transcribe".into(),
+                duration_ms: Some(4000),
+                segments: segs,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn insert_get_and_versions() {
+        let db = Db::open_in_memory().unwrap();
+        let id = sample(
+            &db,
+            "Interview",
+            vec![
+                NewSegment { text: "hello world.".into(), start_ms: Some(0), end_ms: Some(1500), speaker: None },
+                NewSegment { text: "second line".into(), start_ms: Some(1500), end_ms: Some(4000), speaker: None },
+            ],
+        );
+        let t = get(&db, &id).unwrap();
+        assert_eq!(t.segments.len(), 2);
+        assert!(t.has_timestamps);
+        assert_eq!(t.selected_text(), "hello world. second line");
+
+        assert!(select_version(&db, &id, "enhanced").is_err());
+        accept_enhanced(&db, &id, "Hello, world. Second line.").unwrap();
+        let t = get(&db, &id).unwrap();
+        assert_eq!(t.selected_text(), "Hello, world. Second line.");
+        assert_eq!(t.original_text, "hello world. second line");
+        select_version(&db, &id, "original").unwrap();
+        assert_eq!(get(&db, &id).unwrap().selected_text(), "hello world. second line");
+
+        update_text(&db, &id, "original", "edited").unwrap();
+        assert_eq!(get(&db, &id).unwrap().original_text, "edited");
+        assert!(update_text(&db, &id, "bogus", "x").is_err());
+    }
+
+    /// Timing check for a large library, on an in-memory database (never the user's).
+    /// Run with: `cargo test --lib large_library -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing measurement; run explicitly"]
+    fn large_library_timings() {
+        use std::time::Instant;
+        let db = Db::open_in_memory().unwrap();
+        let words = "the quick brown fox jumps over the lazy dog while the meeting notes keep going ";
+        let t0 = Instant::now();
+        for i in 0..3000 {
+            let text = format!("{} item{i} {}", words.repeat(25), if i % 100 == 0 { "zebracode" } else { "" });
+            insert_completed(
+                &db,
+                &NewTranscript {
+                    title: format!("Transcript {i}"),
+                    source_type: "dictation".into(),
+                    source_id: None,
+                    source_path: None,
+                    text,
+                    detected_language: None,
+                    provider: "openai".into(),
+                    model: "m".into(),
+                    duration_ms: Some(60_000),
+                    segments: vec![],
+                },
+            )
+            .unwrap();
+        }
+        // One two-hour file transcript with 2,400 timed segments (about 3 s each).
+        let segs: Vec<NewSegment> = (0..2400)
+            .map(|i| NewSegment {
+                text: format!("segment {i} {}", &words[..60]),
+                start_ms: Some(i * 3000),
+                end_ms: Some(i * 3000 + 3000),
+                speaker: None,
+            })
+            .collect();
+        let big_text = segs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+        let big = insert_completed(
+            &db,
+            &NewTranscript {
+                title: "Two hour lecture".into(),
+                source_type: "file".into(),
+                source_id: None,
+                source_path: Some("C:/media/lecture.mp3".into()),
+                text: big_text.clone(),
+                detected_language: None,
+                provider: "gemini".into(),
+                model: "m".into(),
+                duration_ms: Some(7_200_000),
+                segments: segs,
+            },
+        )
+        .unwrap();
+        let seeded = t0.elapsed();
+
+        let time = |label: &str, f: &dyn Fn() -> usize| {
+            let t = Instant::now();
+            let n = f();
+            println!("{label}: {n} rows in {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+        };
+        println!("seeded 3,001 transcripts ({} KB of text in the big one) in {seeded:?}", big_text.len() / 1024);
+        time("list newest 200", &|| list(&db, &ListFilter { limit: 200, ..Default::default() }).unwrap().len());
+        time("search rare word", &|| {
+            list(&db, &ListFilter { query: "zebracode".into(), limit: 200, ..Default::default() }).unwrap().len()
+        });
+        time("search no match", &|| {
+            list(&db, &ListFilter { query: "nothing-like-this".into(), limit: 200, ..Default::default() })
+                .unwrap()
+                .len()
+        });
+        time("sort by title", &|| {
+            list(&db, &ListFilter { sort: "title".into(), limit: 200, ..Default::default() }).unwrap().len()
+        });
+        time("open big transcript", &|| get(&db, &big).unwrap().segments.len());
+        time("stats", &|| stats(&db).unwrap().transcripts as usize);
+        assert_eq!(
+            list(&db, &ListFilter { query: "zebracode".into(), limit: 200, ..Default::default() }).unwrap().len(),
+            30
+        );
+        assert_eq!(get(&db, &big).unwrap().segments.len(), 2400);
+    }
+
+    #[test]
+    fn list_filters_and_delete() {
+        let db = Db::open_in_memory().unwrap();
+        let a = sample(&db, "Alpha meeting", vec![]);
+        let _b = sample(&db, "Beta call", vec![]);
+        assert!(!get(&db, &a).unwrap().has_timestamps);
+        let all = list(&db, &ListFilter::default()).unwrap();
+        assert_eq!(all.len(), 2);
+        let f = ListFilter { query: "alpha".into(), ..Default::default() };
+        assert_eq!(list(&db, &f).unwrap().len(), 1);
+        set_favorite(&db, &a, true).unwrap();
+        let f = ListFilter { favorites_only: true, ..Default::default() };
+        assert_eq!(list(&db, &f).unwrap().len(), 1);
+        set_folder(&db, &a, Some("Work")).unwrap();
+        assert_eq!(folders(&db).unwrap(), vec!["Work".to_string()]);
+        delete(&db, &a).unwrap();
+        assert!(get(&db, &a).is_err());
+        assert_eq!(stats(&db).unwrap().transcripts, 1);
+        assert_eq!(delete_all(&db).unwrap(), 1);
+    }
+}

@@ -1,0 +1,236 @@
+import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { CircleCheck, CircleX, FileAudio, RotateCcw, TriangleAlert, Upload, X } from "lucide-react";
+import { api, errorMessage, type FfmpegStatus, type JobInfo } from "../lib/tauri";
+import { formatDuration, providerName } from "../lib/formatting";
+import { hasKey, useStore } from "../store";
+import { Badge, Button, Card, Empty, PageHeader, Progress } from "../components/ui";
+
+const AUDIO = ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
+const VIDEO = ["mp4", "mov", "mkv", "avi", "webm", "m4v"];
+
+const STATUS: Record<string, { label: string; tone: "neutral" | "good" | "warn" | "bad" | "accent" }> = {
+  queued: { label: "Queued", tone: "neutral" },
+  preparing: { label: "Preparing", tone: "accent" },
+  transcribing: { label: "Transcribing", tone: "accent" },
+  completed: { label: "Done", tone: "good" },
+  failed: { label: "Failed", tone: "bad" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
+};
+
+function JobRow({ job }: { job: JobInfo }) {
+  const go = useStore((s) => s.go);
+  const toast = useStore((s) => s.toast);
+  const running = ["queued", "preparing", "transcribing"].includes(job.status);
+  const fraction = job.chunksTotal > 0 ? job.chunksDone / job.chunksTotal : null;
+  return (
+    <div className="list-item" style={{ alignItems: "flex-start" }}>
+      <div style={{ paddingTop: 2 }}>
+        {job.status === "completed" ? (
+          <CircleCheck size={18} color="var(--good)" aria-hidden />
+        ) : job.status === "failed" ? (
+          <CircleX size={18} color="var(--bad)" aria-hidden />
+        ) : (
+          <FileAudio size={18} className="muted" aria-hidden />
+        )}
+      </div>
+      <div className="list-main" style={{ gap: 6 }}>
+        <span className="list-title">
+          {job.title} <Badge tone={STATUS[job.status]?.tone ?? "neutral"}>{STATUS[job.status]?.label ?? job.status}</Badge>
+        </span>
+        <span className="list-sub">
+          <span>{job.stage}</span>
+          {job.chunksTotal > 1 && (
+            <span>
+              {job.chunksDone}/{job.chunksTotal} parts
+            </span>
+          )}
+          {job.durationMs != null && <span>{formatDuration(job.durationMs)}</span>}
+          <span>
+            {providerName(job.provider)} · {job.model}
+          </span>
+        </span>
+        {running && <Progress value={job.status === "transcribing" ? fraction : null} label={`Progress for ${job.title}`} />}
+        {job.error && <p className="field-error">{job.error}</p>}
+        {job.status === "failed" && job.chunksDone > 0 && <p className="hint">Retry continues from part {job.chunksDone + 1}; finished parts are kept.</p>}
+      </div>
+      <div className="row">
+        {job.status === "completed" && job.transcriptId && (
+          <Button size="sm" variant="primary" onClick={() => go("library", job.transcriptId)}>
+            Open transcript
+          </Button>
+        )}
+        {job.status === "failed" && (
+          <Button size="sm" icon={<RotateCcw size={14} />} onClick={() => api.retryJob(job.id).catch((e) => toast("error", errorMessage(e)))}>
+            Retry
+          </Button>
+        )}
+        {(running || job.status === "failed") && (
+          <Button size="sm" variant="ghost" icon={<X size={14} />} onClick={() => api.cancelJob(job.id).catch((e) => toast("error", errorMessage(e)))}>
+            {running ? "Cancel" : "Discard"}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function TranscribeFiles() {
+  const settings = useStore((s) => s.settings)!;
+  const providers = useStore((s) => s.providers);
+  const jobs = useStore((s) => s.jobs);
+  const toast = useStore((s) => s.toast);
+  const go = useStore((s) => s.go);
+  const [ffmpeg, setFfmpeg] = useState<FfmpegStatus | null>(null);
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const provider = settings.ai.fileProvider;
+  const model = provider === "openai" ? settings.ai.models.openaiFile : provider === "gemini" ? settings.ai.models.geminiFile : "";
+  const ready = provider !== "" && hasKey(providers, provider) && model !== "";
+
+  useEffect(() => {
+    api.ffmpegStatus().then(setFfmpeg).catch(() => {});
+    api.listJobs().then((j) => useStore.setState({ jobs: j })).catch(() => {});
+  }, [settings.media.ffmpegDir]);
+
+  const submit = async (paths: string[]) => {
+    if (!paths.length) return;
+    setBusy(true);
+    try {
+      const created = await api.importFiles(paths);
+      toast("info", `${created.length} file(s) added to the queue.`);
+    } catch (e) {
+      toast("error", errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Native drag-and-drop gives real file paths.
+  useEffect(() => {
+    const un = getCurrentWebview().onDragDropEvent((e) => {
+      const p = e.payload;
+      if (p.type === "enter" || p.type === "over") setOver(true);
+      else if (p.type === "leave") setOver(false);
+      else if (p.type === "drop") {
+        setOver(false);
+        if (ready) submit(p.paths);
+        else toast("warning", "Set up a file transcription provider first.");
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pick = async () => {
+    const sel = await open({
+      multiple: true,
+      directory: false,
+      filters: [
+        { name: "Audio and video", extensions: [...new Set([...AUDIO, ...VIDEO])] },
+        { name: "Audio", extensions: AUDIO },
+        { name: "Video", extensions: VIDEO },
+      ],
+    });
+    if (!sel) return;
+    submit(Array.isArray(sel) ? sel : [sel]);
+  };
+
+  const finished = jobs.some((j) => ["completed", "failed", "cancelled"].includes(j.status));
+
+  return (
+    <div className="page">
+      <PageHeader
+        title="Transcribe Files"
+        subtitle="Audio and video files are converted to speech-only audio on this PC, split into parts and sent to your provider."
+        actions={ready ? <Badge tone="good">{providerName(provider)} · {model}</Badge> : null}
+      />
+
+      {!ready && (
+        <div className="notice warn">
+          <TriangleAlert size={18} />
+          <div>
+            <strong>Choose a file transcription provider and model.</strong>
+            <p className="muted">OpenAI or Gemini, under AI Providers.</p>
+            <div className="row">
+              <Button size="sm" variant="primary" onClick={() => go("providers")}>
+                Set up AI providers
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {ffmpeg && !ffmpeg.found && (
+        <div className="notice warn">
+          <TriangleAlert size={18} />
+          <div>
+            <strong>FFmpeg not found.</strong>
+            <p className="muted">
+              WAV files and your own recordings work without it. For MP3, M4A, MP4 and other formats, install FFmpeg (it includes ffmpeg.exe and ffprobe.exe) and select its folder in Settings &gt; Media, or add it to PATH.
+            </p>
+            <div className="row">
+              <Button size="sm" onClick={() => go("settings")}>
+                Open settings
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className={`dropzone ${over ? "over" : ""}`}>
+        <Upload size={28} className="muted" aria-hidden />
+        <strong>Drop audio or video files here</strong>
+        <div className="formats" aria-label="Supported formats">
+          <Badge tone="good">WAV · no FFmpeg needed</Badge>
+          {[...new Set([...AUDIO, ...VIDEO])]
+            .filter((e) => e !== "wav")
+            .map((e) => (
+              <Badge key={e} tone={ffmpeg?.found ? "neutral" : "outline"}>
+                {e.toUpperCase()}
+              </Badge>
+            ))}
+        </div>
+        {ffmpeg && !ffmpeg.found && <span className="hint">Formats other than WAV need FFmpeg.</span>}
+        <Button variant="primary" busy={busy} disabled={!ready} onClick={pick}>
+          Choose files
+        </Button>
+        {ffmpeg?.found && <span className="hint">FFmpeg {ffmpeg.version ?? ""} ({ffmpeg.source})</span>}
+      </div>
+
+      <Card
+        title="Queue"
+        className="flush"
+        actions={
+          finished ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                await api.clearFinishedJobs();
+                useStore.setState({ jobs: await api.listJobs() });
+              }}
+            >
+              Clear finished
+            </Button>
+          ) : null
+        }
+      >
+        {jobs.length === 0 ? (
+          <Empty icon={<FileAudio size={26} />} title="No files in the queue">
+            Long files are split into parts and sent one part at a time. Finished transcripts are saved to the Library.
+          </Empty>
+        ) : (
+          <div className="list">
+            {jobs.map((j) => (
+              <JobRow key={j.id} job={j} />
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

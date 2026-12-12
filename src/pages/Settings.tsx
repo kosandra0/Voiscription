@@ -1,0 +1,383 @@
+import { useEffect, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Mic, RefreshCw, Square } from "lucide-react";
+import { api, errorMessage, type Accent, type AppSettings, type FfmpegStatus, type InputDevice } from "../lib/tauri";
+import { useLevel, useStore } from "../store";
+import { Badge, Button, Card, Field, LevelMeter, PageHeader, Segmented, Select, Toggle } from "../components/ui";
+import { ShortcutInput } from "../components/ShortcutInput";
+
+const ACCENTS: Array<{ value: Accent; label: string; color: string }> = [
+  { value: "slate", label: "Calm blue", color: "#82a6cf" },
+  { value: "sage", label: "Sage", color: "#86b897" },
+  { value: "amber", label: "Amber", color: "#d6aa60" },
+  { value: "rose", label: "Rose", color: "#cf919b" },
+  { value: "violet", label: "Violet", color: "#a69ad6" },
+];
+
+const APPEARANCE_DEFAULTS = { theme: "dark", accent: "slate", cornerRadius: 10, density: "comfortable", fontScale: 1, animations: true, animationSpeed: "normal" } as const;
+
+const SECTIONS = [
+  ["appearance", "Appearance"],
+  ["shortcuts", "Shortcuts"],
+  ["microphone", "Microphone"],
+  ["recordings", "Recordings"],
+  ["media", "Media"],
+  ["performance", "Performance"],
+  ["general", "General and privacy"],
+] as const;
+
+const DEFAULT_SHORTCUTS = { toggle: "Ctrl+Shift+Space", pushToTalk: "Ctrl+Alt+Space", widget: "Ctrl+Shift+V" };
+
+function MonitorMeter({ active }: { active: boolean }) {
+  const { rms, peak, source } = useLevel();
+  return <LevelMeter rms={rms} peak={peak} active={active && source === "monitor"} />;
+}
+
+function AudioCard() {
+  const settings = useStore((s) => s.settings)!;
+  const update = useStore((s) => s.updateSettings);
+  const toast = useStore((s) => s.toast);
+  const [devices, setDevices] = useState<InputDevice[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [testing, setTesting] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      setDevices(await api.listInputDevices());
+    } catch (e) {
+      toast("error", errorMessage(e));
+      setDevices([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    load();
+    return () => {
+      api.stopMicTest().catch(() => {});
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selected = settings.audio.inputDeviceId ?? "";
+  const missing = selected && devices && !devices.some((d) => d.id === selected);
+
+  return (
+    <Card title="Microphone" id="microphone">
+      <Field label="Input device" hint={missing ? "The selected microphone is not connected. The Windows default is used if automatic fallback is on." : undefined}>
+        <div className="row" style={{ flexWrap: "nowrap" }}>
+          <Select
+            ariaLabel="Input device"
+            value={selected}
+            onChange={(v) => update((s) => void (s.audio.inputDeviceId = v || null))}
+            options={[
+              { value: "", label: "Windows default microphone" },
+              ...(missing ? [{ value: selected, label: "Disconnected microphone" }] : []),
+              ...(devices ?? []).map((d) => ({ value: d.id, label: `${d.name}${d.isDefault ? " (default)" : ""}` })),
+            ]}
+          />
+          <Button icon={<RefreshCw size={15} />} busy={loading} aria-label="Refresh microphone list" title="Refresh microphone list" onClick={load} />
+        </div>
+      </Field>
+      {devices && devices.length === 0 && <p className="field-error">No microphones found. Check that one is connected and that Windows microphone privacy settings allow desktop apps.</p>}
+      <Toggle
+        label="Fall back to the default microphone"
+        hint="If the chosen microphone is unplugged, use the Windows default instead of failing."
+        checked={settings.audio.autoFallback}
+        onChange={(v) => update((s) => void (s.audio.autoFallback = v))}
+      />
+      <div className="stack" style={{ gap: 8 }}>
+        <div className="row">
+          {testing ? (
+            <Button
+              icon={<Square size={15} />}
+              onClick={async () => {
+                await api.stopMicTest();
+                setTesting(null);
+              }}
+            >
+              Stop test
+            </Button>
+          ) : (
+            <Button
+              icon={<Mic size={15} />}
+              onClick={async () => {
+                try {
+                  setTesting(await api.startMicTest(settings.audio.inputDeviceId));
+                } catch (e) {
+                  toast("error", errorMessage(e));
+                }
+              }}
+            >
+              Test microphone
+            </Button>
+          )}
+          {testing && <span className="muted">Speak now · {testing}</span>}
+        </div>
+        <MonitorMeter active={!!testing} />
+      </div>
+    </Card>
+  );
+}
+
+function AppearanceCard() {
+  const settings = useStore((s) => s.settings)!;
+  const update = useStore((s) => s.updateSettings);
+  const a = settings.appearance;
+  const [radius, setRadius] = useState(a.cornerRadius);
+  const timer = useRef<number>(0);
+  useEffect(() => setRadius(a.cornerRadius), [a.cornerRadius]);
+  const set = (mut: (x: AppSettings["appearance"]) => void) => update((s) => mut(s.appearance));
+
+  return (
+    <Card title="Appearance" id="appearance" actions={<Button size="sm" variant="ghost" onClick={() => set((x) => Object.assign(x, APPEARANCE_DEFAULTS))}>Reset appearance</Button>}>
+      <Field label="Theme">
+        <Segmented
+          ariaLabel="Theme"
+          value={a.theme}
+          onChange={(v) => set((x) => void (x.theme = v))}
+          options={[
+            { value: "dark", label: "Dark" },
+            { value: "light", label: "Light" },
+            { value: "system", label: "Match Windows" },
+          ]}
+        />
+      </Field>
+      <Field label="Accent colour">
+        <div className="swatches" role="radiogroup" aria-label="Accent colour">
+          {ACCENTS.map((c) => (
+            <button key={c.value} type="button" role="radio" aria-checked={a.accent === c.value} aria-label={c.label} title={c.label} className="swatch" style={{ background: c.color }} onClick={() => set((x) => void (x.accent = c.value))} />
+          ))}
+        </div>
+      </Field>
+      <Field label={`Corner radius · ${radius}px`} hint="0 is square; 24 is very round. Applies to cards, buttons, inputs, dialogs and the widget.">
+        <input
+          className="range"
+          type="range"
+          min={0}
+          max={24}
+          step={1}
+          value={radius}
+          aria-label="Corner radius"
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setRadius(v);
+            document.documentElement.style.setProperty("--radius", `${v}px`);
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => set((x) => void (x.cornerRadius = v)), 400);
+          }}
+        />
+      </Field>
+      <div className="grid-2">
+        <Field label="Density">
+          <Segmented
+            ariaLabel="Density"
+            value={a.density}
+            onChange={(v) => set((x) => void (x.density = v))}
+            options={[
+              { value: "comfortable", label: "Comfortable" },
+              { value: "compact", label: "Compact" },
+            ]}
+          />
+        </Field>
+        <Field label="Text size">
+          <Select
+            ariaLabel="Text size"
+            value={String(a.fontScale)}
+            onChange={(v) => set((x) => void (x.fontScale = Number(v)))}
+            options={[
+              { value: "0.9", label: "Small" },
+              { value: "1", label: "Normal" },
+              { value: "1.1", label: "Large" },
+              { value: "1.2", label: "Larger" },
+            ]}
+          />
+        </Field>
+      </div>
+      <Toggle label="Animations" hint="Windows 'reduce motion' settings are always respected." checked={a.animations} onChange={(v) => set((x) => void (x.animations = v))} />
+      {a.animations && (
+        <Field label="Animation speed">
+          <Segmented
+            ariaLabel="Animation speed"
+            value={a.animationSpeed}
+            onChange={(v) => set((x) => void (x.animationSpeed = v))}
+            options={[
+              { value: "slow", label: "Relaxed" },
+              { value: "normal", label: "Normal" },
+              { value: "fast", label: "Quick" },
+            ]}
+          />
+        </Field>
+      )}
+    </Card>
+  );
+}
+
+export default function Settings() {
+  const settings = useStore((s) => s.settings)!;
+  const appInfo = useStore((s) => s.appInfo);
+  const update = useStore((s) => s.updateSettings);
+  const problems = useStore((s) => s.shortcutProblems);
+  const toast = useStore((s) => s.toast);
+  const [ffmpeg, setFfmpeg] = useState<FfmpegStatus | null>(null);
+
+  useEffect(() => {
+    api.ffmpegStatus().then(setFfmpeg).catch(() => {});
+  }, [settings.media.ffmpegDir]);
+
+  const sc = settings.voice.shortcuts;
+  const setShortcut = (k: keyof typeof sc) => (v: string) => {
+    const others = Object.entries(sc).filter(([key]) => key !== k).map(([, val]) => val.toLowerCase());
+    if (v && others.includes(v.toLowerCase())) return toast("error", `${v} is already used by another Voiscrption shortcut.`);
+    update((s) => void (s.voice.shortcuts[k] = v));
+  };
+  const problemFor = (action: string) => problems.find((p) => p.action === action)?.error;
+
+  return (
+    <div className="page">
+      <PageHeader title="Settings" subtitle="Changes are saved automatically and apply immediately." />
+      <nav className="subnav" aria-label="Settings sections">
+        {SECTIONS.map(([id, label]) => (
+          <a
+            key={id}
+            href={`#${id}`}
+            onClick={(e) => {
+              e.preventDefault();
+              document.getElementById(id)?.scrollIntoView({ block: "start", behavior: document.documentElement.dataset.motion === "off" ? "auto" : "smooth" });
+            }}
+          >
+            {label}
+          </a>
+        ))}
+      </nav>
+      <AppearanceCard />
+
+      <Card title="Shortcuts" id="shortcuts">
+        <p className="hint">These work in every app. While voice typing is active, Esc cancels it (Esc is not captured at other times).</p>
+        <div className="grid-3">
+          <Field label="Start / stop voice typing" error={problemFor("toggle")}>
+            <ShortcutInput ariaLabel="Toggle voice typing shortcut" value={sc.toggle} onChange={setShortcut("toggle")} />
+          </Field>
+          <Field label="Hold to talk" error={problemFor("pushToTalk")}>
+            <ShortcutInput ariaLabel="Push to talk shortcut" value={sc.pushToTalk} onChange={setShortcut("pushToTalk")} />
+          </Field>
+          <Field label="Show / hide widget" error={problemFor("widget")}>
+            <ShortcutInput ariaLabel="Widget shortcut" value={sc.widget} onChange={setShortcut("widget")} />
+          </Field>
+        </div>
+        <Toggle label="Enable hold-to-talk" checked={settings.voice.pushToTalkEnabled} onChange={(v) => update((s) => void (s.voice.pushToTalkEnabled = v))} />
+        <div className="row">
+          <Button size="sm" variant="ghost" onClick={() => update((s) => void (s.voice.shortcuts = { ...DEFAULT_SHORTCUTS }))}>
+            Restore default shortcuts
+          </Button>
+        </div>
+      </Card>
+
+      <AudioCard />
+
+      <Card title="Recordings" id="recordings">
+        <Field label="Save recordings in" hint={settings.recording.folder ? undefined : `Default: ${appInfo?.defaultRecordingsDir ?? ""}`}>
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <input className="input mono" readOnly value={settings.recording.folder ?? appInfo?.defaultRecordingsDir ?? ""} aria-label="Recordings folder" />
+            <Button
+              onClick={async () => {
+                const dir = await open({ directory: true, multiple: false });
+                if (typeof dir === "string") update((s) => void (s.recording.folder = dir));
+              }}
+            >
+              Change
+            </Button>
+            {settings.recording.folder && (
+              <Button variant="ghost" onClick={() => update((s) => void (s.recording.folder = null))}>
+                Reset
+              </Button>
+            )}
+          </div>
+        </Field>
+        <Toggle label="Ask before deleting a recording" checked={settings.recording.confirmDelete} onChange={(v) => update((s) => void (s.recording.confirmDelete = v))} />
+      </Card>
+
+      <Card title="Media (FFmpeg)" id="media" actions={ffmpeg ? ffmpeg.found ? <Badge tone="good">Found</Badge> : <Badge tone="warn">Not found</Badge> : null}>
+        <p className="muted">
+          FFmpeg converts MP3, M4A, MP4 and other formats. It is not included with Voiscrption. WAV files and your own recordings work without it.
+        </p>
+        {ffmpeg?.found && (
+          <p className="hint mono">
+            {ffmpeg.ffmpegPath} · {ffmpeg.version} · from {ffmpeg.source}
+          </p>
+        )}
+        <div className="row">
+          <Button
+            onClick={async () => {
+              const dir = await open({ directory: true, multiple: false, title: "Folder containing ffmpeg.exe and ffprobe.exe" });
+              if (typeof dir === "string") update((s) => void (s.media.ffmpegDir = dir));
+            }}
+          >
+            Choose FFmpeg folder
+          </Button>
+          {settings.media.ffmpegDir && (
+            <Button variant="ghost" onClick={() => update((s) => void (s.media.ffmpegDir = null))}>
+              Use automatic detection
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      <Card title="Performance" id="performance">
+        <Field label="Low-resource mode" hint={`Uses less CPU and memory: 1 FFmpeg thread, one file at a time, slower meter updates, no decorative animation. Detected: ${appInfo ? `${Math.round(appInfo.system.totalMemoryMb / 1024)} GB RAM, ${appInfo.system.logicalCpus} CPU threads` : "…"}. Currently ${appInfo?.lowResourceActive ? "on" : "off"}.`}>
+          <Segmented
+            ariaLabel="Low-resource mode"
+            value={settings.performance.lowResource}
+            onChange={(v) => update((s) => void (s.performance.lowResource = v))}
+            options={[
+              { value: "auto", label: "Automatic" },
+              { value: "on", label: "On" },
+              { value: "off", label: "Off" },
+            ]}
+          />
+        </Field>
+        <div className="grid-2">
+          <Field label="Files transcribed at once" hint="Applies to the next file that starts. Always 1 in low-resource mode.">
+            <Select
+              ariaLabel="Concurrent jobs"
+              value={String(settings.performance.maxConcurrentJobs)}
+              onChange={(v) => update((s) => void (s.performance.maxConcurrentJobs = Number(v)))}
+              options={[
+                { value: "1", label: "1 (recommended)" },
+                { value: "2", label: "2" },
+              ]}
+            />
+          </Field>
+          <Field label="FFmpeg threads">
+            <Select
+              ariaLabel="FFmpeg threads"
+              value={String(settings.performance.ffmpegThreads)}
+              onChange={(v) => update((s) => void (s.performance.ffmpegThreads = Number(v)))}
+              options={[
+                { value: "1", label: "1 (lightest)" },
+                { value: "2", label: "2" },
+                { value: "4", label: "4" },
+              ]}
+            />
+          </Field>
+        </div>
+      </Card>
+
+      <Card title="General and privacy" id="general">
+        <Toggle
+          label="Keep running in the tray when the window is closed"
+          hint="Shortcuts keep working. Quit from the tray icon."
+          checked={settings.general.closeToTray}
+          onChange={(v) => update((s) => void (s.general.closeToTray = v))}
+        />
+        <Toggle label="Save dictations to the library" checked={settings.voice.saveHistory} onChange={(v) => update((s) => void (s.voice.saveHistory = v))} />
+        <p className="hint">
+          Data folder: <span className="mono">{appInfo?.dataDir}</span>
+          <br />
+          Logs (no transcript text, no keys): <span className="mono">{appInfo?.logDir}</span>
+        </p>
+        <p className="hint">Voiscrption {appInfo?.version}</p>
+      </Card>
+    </div>
+  );
+}

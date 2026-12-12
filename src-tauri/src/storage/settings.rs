@@ -1,0 +1,371 @@
+//! Non-secret preferences. Stored as one JSON document in `app_settings` under `settings.v1`.
+//! API keys are NOT part of this struct; they live in Windows Credential Manager.
+
+use rusqlite::{params, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use super::db::{now_iso, Db};
+use crate::error::{AppError, AppResult};
+
+const SETTINGS_KEY: &str = "settings.v1";
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    pub appearance: AppearanceSettings,
+    pub audio: AudioSettings,
+    pub voice: VoiceSettings,
+    pub recording: RecordingSettings,
+    pub ai: AiSettings,
+    pub performance: PerformanceSettings,
+    pub media: MediaSettings,
+    pub general: GeneralSettings,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppearanceSettings {
+    /// "dark" | "light" | "system"
+    pub theme: String,
+    /// "slate" | "sage" | "amber" | "rose" | "violet"
+    pub accent: String,
+    pub corner_radius: u8,
+    /// "comfortable" | "compact"
+    pub density: String,
+    pub animations: bool,
+    /// "slow" | "normal" | "fast"
+    pub animation_speed: String,
+    pub font_scale: f32,
+    pub translucent: bool,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        AppearanceSettings {
+            theme: "dark".into(),
+            accent: "slate".into(),
+            corner_radius: 10,
+            density: "comfortable".into(),
+            animations: true,
+            animation_speed: "normal".into(),
+            font_scale: 1.0,
+            translucent: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AudioSettings {
+    /// Stable CPAL device id; `None` = system default.
+    pub input_device_id: Option<String>,
+    pub auto_fallback: bool,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        AudioSettings { input_device_id: None, auto_fallback: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShortcutSettings {
+    pub toggle: String,
+    pub push_to_talk: String,
+    pub widget: String,
+}
+
+impl Default for ShortcutSettings {
+    fn default() -> Self {
+        ShortcutSettings {
+            toggle: "Ctrl+Shift+Space".into(),
+            push_to_talk: "Ctrl+Alt+Space".into(),
+            widget: "Ctrl+Shift+V".into(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoiceSettings {
+    pub shortcuts: ShortcutSettings,
+    pub push_to_talk_enabled: bool,
+    /// "live" | "onStop" | "preview"
+    pub insertion_mode: String,
+    /// BCP-47 / ISO-639-1 hint, e.g. "en". Empty = automatic.
+    pub language: String,
+    pub vocabulary: Vec<String>,
+    pub sounds: bool,
+    pub widget_enabled: bool,
+    /// What to do when the foreground window changed since dictation started:
+    /// "current" = insert into whatever is focused now; "original" = only insert into the original
+    /// window, otherwise keep text in the app and offer copy.
+    pub target_policy: String,
+    /// Copy the text to the clipboard when native insertion fails (explicit opt-in).
+    pub clipboard_fallback: bool,
+    /// Save each dictation session to the Library.
+    pub save_history: bool,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        VoiceSettings {
+            shortcuts: ShortcutSettings::default(),
+            push_to_talk_enabled: true,
+            insertion_mode: "live".into(),
+            language: String::new(),
+            vocabulary: Vec::new(),
+            sounds: true,
+            widget_enabled: true,
+            target_policy: "current".into(),
+            clipboard_fallback: true,
+            save_history: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecordingSettings {
+    /// Custom recordings folder; `None` = app data folder.
+    pub folder: Option<String>,
+    pub auto_title: bool,
+    pub confirm_delete: bool,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        RecordingSettings { folder: None, auto_title: true, confirm_delete: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelSettings {
+    pub openai_live: String,
+    pub openai_file: String,
+    pub openai_text: String,
+    pub gemini_live: String,
+    pub gemini_file: String,
+    pub gemini_text: String,
+    pub claude_text: String,
+}
+
+impl Default for ModelSettings {
+    fn default() -> Self {
+        ModelSettings {
+            // Current documented IDs (OpenAI transcription guides, Gemini Live transcription guide).
+            openai_live: "gpt-live-transcribe".into(),
+            openai_file: "gpt-transcribe".into(),
+            // No safe universal default: the user picks from the list the provider returns.
+            openai_text: String::new(),
+            gemini_live: "gemini-transcribe-live-1".into(),
+            gemini_file: String::new(),
+            gemini_text: String::new(),
+            claude_text: "claude-opus-5-5".into(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AiSettings {
+    /// "openai" | "gemini" | "" (not chosen)
+    pub live_provider: String,
+    pub file_provider: String,
+    /// "anthropic" | "openai" | "gemini" | ""
+    pub enhance_provider: String,
+    pub models: ModelSettings,
+    pub enhancement_enabled: bool,
+    /// OpenAI live transcription latency/accuracy trade-off: minimal|low|medium|high|xhigh.
+    pub openai_live_delay: String,
+    pub delete_temp_audio: bool,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        AiSettings {
+            live_provider: String::new(),
+            file_provider: String::new(),
+            enhance_provider: String::new(),
+            models: ModelSettings::default(),
+            enhancement_enabled: true,
+            openai_live_delay: "low".into(),
+            delete_temp_audio: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PerformanceSettings {
+    /// "auto" | "on" | "off"
+    pub low_resource: String,
+    pub max_concurrent_jobs: u8,
+    pub ffmpeg_threads: u8,
+    pub pause_when_hidden: bool,
+}
+
+impl Default for PerformanceSettings {
+    fn default() -> Self {
+        PerformanceSettings {
+            low_resource: "auto".into(),
+            max_concurrent_jobs: 1,
+            ffmpeg_threads: 1,
+            pause_when_hidden: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MediaSettings {
+    /// Folder containing ffmpeg.exe and ffprobe.exe; `None` = auto-detect.
+    pub ffmpeg_dir: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GeneralSettings {
+    pub close_to_tray: bool,
+    pub onboarding_done: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        GeneralSettings { close_to_tray: true, onboarding_done: false }
+    }
+}
+
+fn one_of(value: &mut String, allowed: &[&str], fallback: &str) {
+    if !allowed.contains(&value.as_str()) {
+        *value = fallback.to_string();
+    }
+}
+
+impl AppSettings {
+    /// Clamps and normalises every field. Run on load and on save (Rust-side validation).
+    pub fn sanitized(mut self) -> Self {
+        let a = &mut self.appearance;
+        one_of(&mut a.theme, &["dark", "light", "system"], "dark");
+        one_of(&mut a.accent, &["slate", "sage", "amber", "rose", "violet"], "slate");
+        a.corner_radius = a.corner_radius.min(24);
+        one_of(&mut a.density, &["comfortable", "compact"], "comfortable");
+        one_of(&mut a.animation_speed, &["slow", "normal", "fast"], "normal");
+        if !a.font_scale.is_finite() {
+            a.font_scale = 1.0;
+        }
+        a.font_scale = a.font_scale.clamp(0.85, 1.3);
+
+        let v = &mut self.voice;
+        one_of(&mut v.insertion_mode, &["live", "onStop", "preview"], "live");
+        one_of(&mut v.target_policy, &["current", "original"], "current");
+        v.language = v.language.trim().chars().take(16).collect();
+        v.vocabulary = v
+            .vocabulary
+            .iter()
+            .map(|w| w.replace(['\r', '\n', '<', '>'], " ").trim().to_string())
+            .filter(|w| !w.is_empty())
+            .map(|w| w.chars().take(80).collect())
+            .take(200)
+            .collect();
+
+        let ai = &mut self.ai;
+        one_of(&mut ai.live_provider, &["openai", "gemini", ""], "");
+        one_of(&mut ai.file_provider, &["openai", "gemini", ""], "");
+        one_of(&mut ai.enhance_provider, &["anthropic", "openai", "gemini", ""], "");
+        one_of(&mut ai.openai_live_delay, &["minimal", "low", "medium", "high", "xhigh"], "low");
+        for m in [
+            &mut ai.models.openai_live,
+            &mut ai.models.openai_file,
+            &mut ai.models.openai_text,
+            &mut ai.models.gemini_live,
+            &mut ai.models.gemini_file,
+            &mut ai.models.gemini_text,
+            &mut ai.models.claude_text,
+        ] {
+            *m = sanitize_model_id(m);
+        }
+
+        let p = &mut self.performance;
+        one_of(&mut p.low_resource, &["auto", "on", "off"], "auto");
+        p.max_concurrent_jobs = p.max_concurrent_jobs.clamp(1, 2);
+        p.ffmpeg_threads = p.ffmpeg_threads.clamp(1, 4);
+        self
+    }
+}
+
+/// Model IDs end up in URLs: allow only a conservative character set.
+pub fn sanitize_model_id(id: &str) -> String {
+    let trimmed = id.trim().trim_start_matches("models/");
+    trimmed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@'))
+        .take(100)
+        .collect()
+}
+
+pub fn load(db: &Db) -> AppResult<AppSettings> {
+    let conn = db.conn()?;
+    let json: Option<String> = conn
+        .query_row("SELECT value_json FROM app_settings WHERE key = ?1", params![SETTINGS_KEY], |r| r.get(0))
+        .optional()?;
+    Ok(match json {
+        Some(j) => serde_json::from_str::<AppSettings>(&j).unwrap_or_default().sanitized(),
+        None => AppSettings::default(),
+    })
+}
+
+pub fn save(db: &Db, settings: &AppSettings) -> AppResult<()> {
+    let json = serde_json::to_string(settings).map_err(|e| AppError::Internal(e.to_string()))?;
+    let conn = db.conn()?;
+    conn.execute(
+        "INSERT INTO app_settings (key, value_json, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+        params![SETTINGS_KEY, json, now_iso()],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_roundtrip() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(load(&db).unwrap(), AppSettings::default());
+        let mut s = AppSettings::default();
+        s.appearance.corner_radius = 20;
+        s.voice.insertion_mode = "preview".into();
+        save(&db, &s).unwrap();
+        assert_eq!(load(&db).unwrap(), s);
+    }
+
+    #[test]
+    fn sanitize_clamps_values() {
+        let mut s = AppSettings::default();
+        s.appearance.corner_radius = 99;
+        s.appearance.theme = "neon".into();
+        s.appearance.font_scale = 9.0;
+        s.performance.max_concurrent_jobs = 0;
+        s.voice.vocabulary = vec!["  ok ".into(), "".into(), "a\nb".into()];
+        s.ai.models.gemini_file = "models/gemini x/../?".into();
+        let s = s.sanitized();
+        assert_eq!(s.appearance.corner_radius, 24);
+        assert_eq!(s.appearance.theme, "dark");
+        assert_eq!(s.appearance.font_scale, 1.3);
+        assert_eq!(s.performance.max_concurrent_jobs, 1);
+        assert_eq!(s.voice.vocabulary, vec!["ok".to_string(), "a b".to_string()]);
+        assert_eq!(s.ai.models.gemini_file, "geminix..");
+    }
+
+    #[test]
+    fn partial_json_uses_defaults() {
+        let s: AppSettings = serde_json::from_str(r#"{"appearance":{"theme":"light"}}"#).unwrap();
+        assert_eq!(s.appearance.theme, "light");
+        assert_eq!(s.appearance.corner_radius, 10);
+        assert_eq!(s.voice.shortcuts.toggle, "Ctrl+Shift+Space");
+    }
+}

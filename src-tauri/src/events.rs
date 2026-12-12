@@ -1,0 +1,42 @@
+//! Typed events emitted to the frontend. Payloads carry state, progress and text only:
+//! never audio buffers, never secrets.
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+pub const AUDIO_LEVEL: &str = "audio-level";
+pub const RECORDING_STATE: &str = "recording-state";
+pub const DICTATION_STATE: &str = "dictation-state";
+pub const TRANSCRIPTION_PARTIAL: &str = "transcription-partial";
+pub const TRANSCRIPTION_FINAL: &str = "transcription-final";
+pub const DICTATION_METRICS: &str = "dictation-metrics";
+pub const JOB_PROGRESS: &str = "job-progress";
+pub const PROVIDER_ERROR: &str = "provider-error";
+pub const NOTICE: &str = "app-notice";
+pub const LIBRARY_CHANGED: &str = "library-changed";
+pub const CLOSE_REQUESTED: &str = "close-requested";
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelPayload {
+    pub source: &'static str,
+    pub rms: f32,
+    pub peak: f32,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticePayload {
+    pub level: &'static str,
+    pub message: String,
+}
+
+pub fn emit<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
+    if let Err(e) = app.emit(event, payload) {
+        tracing::warn!("failed to emit {event}: {e}");
+    }
+}
+
+pub fn notice(app: &AppHandle, level: &'static str, message: impl Into<String>) {
+    emit(app, NOTICE, NoticePayload { level, message: message.into() });
+}

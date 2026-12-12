@@ -1,0 +1,400 @@
+//! Google Gemini adapter (Gemini Developer API with a standard API key).
+//! * Live: Live API WebSocket `BidiGenerateContent`, dedicated model `gemini-transcribe-live-1`,
+//!   setup with `inputAudioTranscription`, wait for `setupComplete`, then
+//!   `realtimeInput.audio` (PCM16 mono 16 kHz, ~100 ms chunks). Interim text arrives in
+//!   `serverContent.interimInputTranscription`, finalized text in `serverContent.inputTranscription`.
+//!   Connections last up to ~10 minutes; `goAway` + `sessionResumption` handles are used to resume.
+//! * File: `models/{model}:generateContent` with inline audio. The model must be one the user's
+//!   key can access (picked from the provider-returned list); no model is silently substituted.
+//!   `gemini-transcribe-1` is documented for Google Cloud project/region credentials, which this
+//!   release does not support (see docs/KNOWN_LIMITATIONS.md).
+
+use base64::Engine;
+use serde_json::{json, Value};
+
+use super::http::{client, send_json, ModelInfo, GEMINI_BASE};
+use super::protocol::{build_request, LiveEvent, LiveProtocol};
+use super::types::{FileTranscription, ProviderError, ProviderErrorKind, TranscriptionOptions};
+
+const P: &str = "gemini";
+pub const LIVE_RATE: u32 = 16_000;
+/// Inline requests are limited to 20 MB total; 5 min of 16 kHz PCM16 is ~9.6 MB (~12.8 MB base64).
+pub const FILE_CHUNK_SECS: u32 = 300;
+
+pub async fn list_models(key: &str) -> Result<Vec<ModelInfo>, ProviderError> {
+    let req = client()
+        .get(format!("{GEMINI_BASE}/models?pageSize=1000"))
+        .header("x-goog-api-key", key)
+        .timeout(std::time::Duration::from_secs(20));
+    let v = send_json(P, req).await?;
+    let models =
+        v.get("models").and_then(|m| m.as_array()).ok_or_else(|| ProviderError::malformed(P, "models list"))?;
+    let mut out: Vec<ModelInfo> = models
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("name")?.as_str()?.trim_start_matches("models/").to_string();
+            let methods: Vec<&str> = m
+                .get("supportedGenerationMethods")
+                .and_then(|x| x.as_array())
+                .map(|a| a.iter().filter_map(|s| s.as_str()).collect())
+                .unwrap_or_default();
+            let mut uses = Vec::new();
+            let l = id.to_lowercase();
+            if methods.contains(&"bidiGenerateContent") && l.contains("transcribe") {
+                uses.push("live");
+            }
+            if methods.contains(&"generateContent")
+                && !["embedding", "imagen", "tts", "image", "aqa", "veo"].iter().any(|x| l.contains(x))
+            {
+                uses.push("file");
+                uses.push("text");
+            }
+            if uses.is_empty() {
+                None
+            } else {
+                Some(ModelInfo { id, uses })
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(out)
+}
+
+pub async fn transcribe_file(
+    key: &str,
+    model: &str,
+    wav: Vec<u8>,
+    opts: &TranscriptionOptions,
+) -> Result<FileTranscription, ProviderError> {
+    if model.is_empty() {
+        return Err(ProviderError::new(
+            P,
+            ProviderErrorKind::ModelUnavailable,
+            "Choose a Gemini file transcription model under AI Providers (test the key to load the list).",
+        ));
+    }
+    let mut instruction = String::from(
+        "Transcribe the speech in this audio verbatim. Output only the transcript text with natural punctuation and \
+         paragraph breaks. Do not add commentary, headings, timestamps, translations or speaker names. If there is no \
+         speech, output nothing.",
+    );
+    if let Some(l) = opts.language.as_ref().filter(|l| !l.is_empty()) {
+        instruction.push_str(&format!(" The expected language is {l}."));
+    }
+    if !opts.vocabulary.is_empty() {
+        instruction.push_str(&format!(" Spell these terms exactly when they occur: {}.", opts.vocabulary.join(", ")));
+    }
+    let body = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                { "text": instruction },
+                { "inlineData": { "mimeType": "audio/wav", "data": base64::engine::general_purpose::STANDARD.encode(&wav) } }
+            ]
+        }]
+    });
+    drop(wav);
+    let req = client()
+        .post(format!("{GEMINI_BASE}/models/{model}:generateContent"))
+        .header("x-goog-api-key", key)
+        .timeout(std::time::Duration::from_secs(600))
+        .json(&body);
+    let v = send_json(P, req).await?;
+    let text = extract_text(&v)?;
+    Ok(FileTranscription { text, segments: Vec::new(), language: None })
+}
+
+/// Reads `candidates[0].content.parts[].text`; maps safety blocks to a clear error.
+pub fn extract_text(v: &Value) -> Result<String, ProviderError> {
+    if let Some(reason) = v.get("promptFeedback").and_then(|p| p.get("blockReason")).and_then(|r| r.as_str()) {
+        return Err(ProviderError::new(P, ProviderErrorKind::Refused, format!("The request was blocked ({reason}).")));
+    }
+    let cand = v
+        .get("candidates")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .ok_or_else(|| ProviderError::malformed(P, "no candidates"))?;
+    let finish = cand.get("finishReason").and_then(|f| f.as_str()).unwrap_or("");
+    let text: String = cand
+        .get("content")
+        .and_then(|c| c.get("parts"))
+        .and_then(|p| p.as_array())
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|p| !p.get("thought").and_then(|t| t.as_bool()).unwrap_or(false))
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default();
+    if text.trim().is_empty() && matches!(finish, "SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "RECITATION") {
+        return Err(ProviderError::new(
+            P,
+            ProviderErrorKind::Refused,
+            format!("The provider declined to respond ({finish})."),
+        ));
+    }
+    if finish == "MAX_TOKENS" {
+        tracing::warn!("gemini response hit MAX_TOKENS; transcript may be truncated");
+    }
+    Ok(text.trim().to_string())
+}
+
+pub struct GeminiLive {
+    key: String,
+    model: String,
+    language: Option<String>,
+    vocabulary: Vec<String>,
+    resume_handle: Option<String>,
+    turn: u64,
+    interim: String,
+}
+
+impl GeminiLive {
+    pub fn new(key: String, model: String, opts: &TranscriptionOptions) -> Self {
+        GeminiLive {
+            key,
+            model,
+            language: opts.language.clone().filter(|l| !l.is_empty()),
+            vocabulary: opts.vocabulary.clone(),
+            resume_handle: None,
+            turn: 0,
+            interim: String::new(),
+        }
+    }
+    fn item_id(&self) -> String {
+        format!("g{}", self.turn)
+    }
+}
+
+impl LiveProtocol for GeminiLive {
+    fn provider(&self) -> &'static str {
+        P
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn sample_rate(&self) -> u32 {
+        LIVE_RATE
+    }
+    fn frame_ms(&self) -> u32 {
+        100
+    }
+    fn client_commits(&self) -> bool {
+        false
+    }
+    fn request(&self) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ProviderError> {
+        // The documented API-key flow passes the key as a query parameter. The URL is never logged.
+        let url = format!(
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={}",
+            url::form_urlencoded::byte_serialize(self.key.as_bytes()).collect::<String>()
+        );
+        build_request(P, &url, &[])
+    }
+    fn setup_messages(&self) -> Vec<String> {
+        let mut transcription = json!({ "mode": "VERBATIM" });
+        transcription["languageCodes"] = match &self.language {
+            Some(l) => json!([l]),
+            None => json!([]),
+        };
+        if !self.vocabulary.is_empty() {
+            transcription["customVocabulary"] = json!(self.vocabulary);
+        }
+        let mut resumption = json!({});
+        if let Some(h) = &self.resume_handle {
+            resumption["handle"] = json!(h);
+        }
+        let msg = json!({
+            "setup": {
+                "model": format!("models/{}", self.model),
+                "generationConfig": { "responseModalities": ["TEXT"] },
+                "inputAudioTranscription": transcription,
+                "sessionResumption": resumption
+            }
+        });
+        vec![msg.to_string()]
+    }
+    fn audio_message(&self, pcm16: &[u8]) -> String {
+        json!({
+            "realtimeInput": {
+                "audio": {
+                    "data": base64::engine::general_purpose::STANDARD.encode(pcm16),
+                    "mimeType": format!("audio/pcm;rate={LIVE_RATE}")
+                }
+            }
+        })
+        .to_string()
+    }
+    fn commit_message(&self) -> Option<String> {
+        None
+    }
+    fn end_messages(&self, _pending_speech: bool) -> Vec<String> {
+        vec![json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()]
+    }
+    fn can_resume(&self) -> bool {
+        self.resume_handle.is_some()
+    }
+    fn parse(&mut self, text: &str) -> Vec<LiveEvent> {
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            return vec![];
+        };
+        let mut ev = Vec::new();
+        if v.get("setupComplete").is_some() {
+            ev.push(LiveEvent::Ready);
+        }
+        if let Some(upd) = v.get("sessionResumptionUpdate") {
+            let resumable = upd.get("resumable").and_then(|r| r.as_bool()).unwrap_or(false);
+            if let (true, Some(h)) = (resumable, upd.get("newHandle").and_then(|h| h.as_str())) {
+                self.resume_handle = Some(h.to_string());
+            }
+        }
+        if v.get("goAway").is_some() {
+            ev.push(LiveEvent::GoAway);
+        }
+        if let Some(sc) = v.get("serverContent") {
+            if let Some(t) = sc.get("interimInputTranscription").and_then(|t| t.get("text")).and_then(|t| t.as_str()) {
+                self.interim = t.to_string();
+                ev.push(LiveEvent::Partial { item_id: self.item_id(), text: self.interim.clone() });
+            }
+            if let Some(t) = sc.get("inputTranscription").and_then(|t| t.get("text")).and_then(|t| t.as_str()) {
+                let id = self.item_id();
+                ev.push(LiveEvent::Committed { item_id: id.clone() });
+                ev.push(LiveEvent::Final { item_id: id, text: t.to_string() });
+                self.turn += 1;
+                self.interim.clear();
+            }
+        }
+        if let Some(err) = v.get("error") {
+            let msg = err.get("message").and_then(|m| m.as_str()).unwrap_or("unknown error");
+            let status = err.get("status").and_then(|s| s.as_str()).unwrap_or("");
+            let lower = format!("{status} {msg}").to_lowercase();
+            let kind = if lower.contains("api key") || lower.contains("api_key") || lower.contains("unauthenticated") {
+                ProviderErrorKind::Auth
+            } else if lower.contains("permission_denied") || lower.contains("permission denied") {
+                ProviderErrorKind::Forbidden
+            } else if lower.contains("quota") {
+                ProviderErrorKind::Quota
+            } else if lower.contains("resource_exhausted") || lower.contains("rate limit") {
+                ProviderErrorKind::RateLimited
+            } else if lower.contains("not_found") || lower.contains("not found") {
+                ProviderErrorKind::ModelUnavailable
+            } else {
+                ProviderErrorKind::BadRequest
+            };
+            ev.push(LiveEvent::Error(ProviderError::new(P, kind, super::types::scrub(msg))));
+        }
+        ev
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_and_audio_shapes() {
+        let opts = TranscriptionOptions { language: Some("en-US".into()), vocabulary: vec!["Tauri".into()] };
+        let p = GeminiLive::new("AIza-not-a-real-key-000".into(), "gemini-transcribe-live-1".into(), &opts);
+        let setup: Value = serde_json::from_str(&p.setup_messages()[0]).unwrap();
+        assert_eq!(setup["setup"]["model"], "models/gemini-transcribe-live-1");
+        assert_eq!(setup["setup"]["generationConfig"]["responseModalities"][0], "TEXT");
+        assert_eq!(setup["setup"]["inputAudioTranscription"]["languageCodes"][0], "en-US");
+        assert_eq!(setup["setup"]["inputAudioTranscription"]["customVocabulary"][0], "Tauri");
+        let audio: Value = serde_json::from_str(&p.audio_message(&[0, 0, 1, 0])).unwrap();
+        assert_eq!(audio["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
+        assert_eq!(audio["realtimeInput"]["audio"]["data"], "AAABAA==");
+        let end: Value = serde_json::from_str(&p.end_messages(true)[0]).unwrap();
+        assert_eq!(end["realtimeInput"]["audioStreamEnd"], true);
+        assert!(p.request().unwrap().uri().to_string().starts_with("wss://generativelanguage.googleapis.com/ws/"));
+    }
+
+    #[test]
+    fn parses_interim_final_and_resumption() {
+        let mut p = GeminiLive::new("k".repeat(20), "gemini-transcribe-live-1".into(), &Default::default());
+        assert_eq!(p.parse(r#"{"setupComplete":{}}"#), vec![LiveEvent::Ready]);
+        assert_eq!(
+            p.parse(r#"{"serverContent":{"interimInputTranscription":{"text":"hello wor"}}}"#),
+            vec![LiveEvent::Partial { item_id: "g0".into(), text: "hello wor".into() }]
+        );
+        assert_eq!(
+            p.parse(r#"{"serverContent":{"inputTranscription":{"text":"Hello world."}}}"#),
+            vec![
+                LiveEvent::Committed { item_id: "g0".into() },
+                LiveEvent::Final { item_id: "g0".into(), text: "Hello world.".into() }
+            ]
+        );
+        assert!(!p.can_resume());
+        p.parse(r#"{"sessionResumptionUpdate":{"newHandle":"h1","resumable":true}}"#);
+        assert!(p.can_resume());
+        let setup: Value = serde_json::from_str(&p.setup_messages()[0]).unwrap();
+        assert_eq!(setup["setup"]["sessionResumption"]["handle"], "h1");
+        assert_eq!(p.parse(r#"{"goAway":{"timeLeft":"5s"}}"#), vec![LiveEvent::GoAway]);
+    }
+
+    #[test]
+    fn live_parse_handles_odd_event_sequences() {
+        let mut p = GeminiLive::new("k".repeat(20), "gemini-transcribe-live-1".into(), &Default::default());
+        assert!(p.parse("{").is_empty());
+        assert!(p.parse(r#"{"usageMetadata":{"totalTokenCount":3}}"#).is_empty());
+        // A handle marked not resumable is not used.
+        p.parse(r#"{"sessionResumptionUpdate":{"newHandle":"h0","resumable":false}}"#);
+        assert!(!p.can_resume());
+        // Each finished turn gets a new item id, so two identical sentences are both kept.
+        let fin = r#"{"serverContent":{"inputTranscription":{"text":"Yes."}}}"#;
+        let a = p.parse(fin);
+        let b = p.parse(fin);
+        assert_eq!(a[0], LiveEvent::Committed { item_id: "g0".into() });
+        assert_eq!(b[0], LiveEvent::Committed { item_id: "g1".into() });
+        // The interim of the next turn uses the next id.
+        assert_eq!(
+            p.parse(r#"{"serverContent":{"interimInputTranscription":{"text":"and"}}}"#),
+            vec![LiveEvent::Partial { item_id: "g2".into(), text: "and".into() }]
+        );
+        // goAway and a resumption handle in one message are both seen.
+        let ev =
+            p.parse(r#"{"goAway":{"timeLeft":"1s"},"sessionResumptionUpdate":{"newHandle":"h2","resumable":true}}"#);
+        assert_eq!(ev, vec![LiveEvent::GoAway]);
+        assert!(p.can_resume());
+        // Error text is scrubbed of anything that looks like a key.
+        let ev = p.parse(r#"{"error":{"message":"bad key AIzaSyA-not-a-real-key-1234567890"}}"#);
+        assert!(matches!(&ev[0], LiveEvent::Error(e) if !e.message.contains("AIza")));
+        // Error kinds follow the status or message, as for HTTP errors.
+        let kind = |p: &mut GeminiLive, body: &str| match p.parse(body).pop() {
+            Some(LiveEvent::Error(e)) => e.kind,
+            other => panic!("expected an error, got {other:?}"),
+        };
+        assert_eq!(
+            kind(&mut p, r#"{"error":{"message":"API key not valid. Please pass a valid API key."}}"#),
+            ProviderErrorKind::Auth
+        );
+        assert_eq!(
+            kind(&mut p, r#"{"error":{"status":"PERMISSION_DENIED","message":"denied"}}"#),
+            ProviderErrorKind::Forbidden
+        );
+        assert_eq!(
+            kind(&mut p, r#"{"error":{"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota"}}"#),
+            ProviderErrorKind::Quota
+        );
+        assert_eq!(
+            kind(&mut p, r#"{"error":{"status":"RESOURCE_EXHAUSTED","message":"Too many requests"}}"#),
+            ProviderErrorKind::RateLimited
+        );
+        assert_eq!(
+            kind(&mut p, r#"{"error":{"status":"NOT_FOUND","message":"models/x is not found"}}"#),
+            ProviderErrorKind::ModelUnavailable
+        );
+        assert_eq!(kind(&mut p, r#"{"error":{"message":"Invalid value at setup"}}"#), ProviderErrorKind::BadRequest);
+    }
+
+    #[test]
+    fn extracts_generate_content_text() {
+        let v: Value = serde_json::from_str(
+            r#"{"candidates":[{"content":{"parts":[{"text":"Hello "},{"text":"there."}]},"finishReason":"STOP"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(extract_text(&v).unwrap(), "Hello there.");
+        let blocked: Value = serde_json::from_str(r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#).unwrap();
+        assert_eq!(extract_text(&blocked).unwrap_err().kind, ProviderErrorKind::Refused);
+    }
+}

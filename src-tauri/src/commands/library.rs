@@ -1,0 +1,398 @@
+//! Recording, media import, library/editor, enhancement and export commands.
+
+use std::path::{Path, PathBuf};
+
+use tauri::{AppHandle, State};
+
+use crate::error::{AppError, AppResult};
+use crate::events::{self, emit};
+use crate::media::ffmpeg::{self, FfmpegStatus};
+use crate::media::jobs::{JobInfo, NewJob};
+use crate::paths::atomic_write;
+use crate::recording::{self, RecordingStatus};
+use crate::security::{self, SecretProvider};
+use crate::state::AppState;
+use crate::storage::recordings::{self, Recording};
+use crate::storage::transcripts::{self, LibraryStats, ListFilter, TranscriptDetail, TranscriptSummary};
+use crate::transcription::enhancement::{self, Preset};
+
+pub const AUDIO_EXTS: &[&str] = &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
+pub const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "avi", "webm", "m4v"];
+const MAX_IMPORT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+// ---------- recording ----------
+
+#[tauri::command]
+pub async fn recording_status(state: State<'_, AppState>) -> AppResult<RecordingStatus> {
+    Ok(recording::status(&state))
+}
+
+#[tauri::command]
+pub async fn start_recording(app: AppHandle, title: Option<String>) -> AppResult<RecordingStatus> {
+    tauri::async_runtime::spawn_blocking(move || recording::start(&app, title))
+        .await
+        .map_err(|_| AppError::Internal("recording start crashed".into()))?
+}
+
+#[tauri::command]
+pub async fn pause_recording(app: AppHandle, paused: bool) -> AppResult<RecordingStatus> {
+    recording::set_paused(&app, paused)
+}
+
+#[tauri::command]
+pub async fn stop_recording(app: AppHandle) -> AppResult<Option<Recording>> {
+    tauri::async_runtime::spawn_blocking(move || recording::stop(&app))
+        .await
+        .map_err(|_| AppError::Internal("recording stop crashed".into()))?
+}
+
+#[tauri::command]
+pub async fn discard_recording(app: AppHandle) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || recording::discard(&app))
+        .await
+        .map_err(|_| AppError::Internal("recording discard crashed".into()))?
+}
+
+#[tauri::command]
+pub async fn list_recordings(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    favorites_only: Option<bool>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> AppResult<Vec<Recording>> {
+    recordings::list(
+        &state.db,
+        query.as_deref().unwrap_or(""),
+        favorites_only.unwrap_or(false),
+        limit.unwrap_or(100),
+        offset.unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+pub async fn rename_recording(app: AppHandle, state: State<'_, AppState>, id: String, title: String) -> AppResult<()> {
+    recordings::rename(&state.db, &id, &title)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn favorite_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    favorite: bool,
+) -> AppResult<()> {
+    recordings::set_favorite(&state.db, &id, favorite)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let path = recordings::delete(&state.db, &id)?;
+    if let Err(e) = std::fs::remove_file(&path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!("could not delete recording file: {e}");
+        }
+    }
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_recording_external(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    reveal: bool,
+) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let r = recordings::get(&state.db, &id)?;
+    if !Path::new(&r.file_path).is_file() {
+        return Err(AppError::NotFound("The recording file is missing on disk.".into()));
+    }
+    let res = if reveal {
+        app.opener().reveal_item_in_dir(&r.file_path)
+    } else {
+        app.opener().open_path(&r.file_path, None::<&str>)
+    };
+    res.map_err(|e| AppError::Io(format!("could not open the file: {e}")))
+}
+
+fn file_provider(state: &AppState) -> AppResult<(String, String)> {
+    let s = state.settings();
+    let provider = s.ai.file_provider.clone();
+    let model = match provider.as_str() {
+        "openai" => s.ai.models.openai_file.clone(),
+        "gemini" => s.ai.models.gemini_file.clone(),
+        _ => {
+            return Err(AppError::Validation(
+                "Choose a file transcription provider under AI Providers (OpenAI or Gemini) first.".into(),
+            ))
+        }
+    };
+    if model.is_empty() {
+        return Err(AppError::Validation("Choose a file transcription model under AI Providers.".into()));
+    }
+    security::require_key(SecretProvider::parse(&provider)?)?;
+    Ok((provider, model))
+}
+
+#[tauri::command]
+pub async fn transcribe_recording(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<JobInfo> {
+    let r = recordings::get(&state.db, &id)?;
+    let (provider, model) = file_provider(&state)?;
+    state.jobs.enqueue(
+        &app,
+        NewJob {
+            source: Path::new(&r.file_path),
+            title: r.title.clone(),
+            source_type: "recording",
+            source_id: Some(r.id.clone()),
+            provider,
+            model,
+        },
+    )
+}
+
+/// Removes the `\\?\` verbatim prefix that `canonicalize` adds, keeping UNC paths valid.
+pub fn strip_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
+}
+
+/// Checks one import candidate and returns its cleaned path and title.
+fn validate_import(p: &str) -> AppResult<(PathBuf, String)> {
+    let path = std::fs::canonicalize(p).map_err(|_| AppError::Validation(format!("File not found: {p}")))?;
+    let meta = std::fs::metadata(&path)?;
+    if !meta.is_file() {
+        return Err(AppError::Validation(format!("Not a file: {p}")));
+    }
+    if meta.len() == 0 {
+        return Err(AppError::Validation(format!("The file is empty: {p}")));
+    }
+    if meta.len() > MAX_IMPORT_BYTES {
+        return Err(AppError::Validation(format!("The file is larger than 8 GB: {p}")));
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !AUDIO_EXTS.contains(&ext.as_str()) && !VIDEO_EXTS.contains(&ext.as_str()) {
+        return Err(AppError::Validation(format!("Unsupported file type '.{ext}': {p}")));
+    }
+    let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported file").to_string();
+    Ok((PathBuf::from(strip_verbatim(&path.to_string_lossy())), title))
+}
+
+// ---------- media import ----------
+
+#[tauri::command]
+pub async fn ffmpeg_status(state: State<'_, AppState>) -> AppResult<FfmpegStatus> {
+    Ok(ffmpeg::status(state.settings().media.ffmpeg_dir.as_deref()).await)
+}
+
+#[tauri::command]
+pub async fn import_files(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>) -> AppResult<Vec<JobInfo>> {
+    if paths.is_empty() || paths.len() > 50 {
+        return Err(AppError::Validation("Select between 1 and 50 files.".into()));
+    }
+    let (provider, model) = file_provider(&state)?;
+    // Validate every file first, so one bad file does not leave half of a selection queued.
+    let checked = paths.iter().map(|p| validate_import(p)).collect::<AppResult<Vec<_>>>()?;
+    let mut jobs = Vec::new();
+    for (clean, title) in checked {
+        jobs.push(state.jobs.enqueue(
+            &app,
+            NewJob {
+                source: &clean,
+                title,
+                source_type: "file",
+                source_id: None,
+                provider: provider.clone(),
+                model: model.clone(),
+            },
+        )?);
+    }
+    Ok(jobs)
+}
+
+#[tauri::command]
+pub async fn list_jobs(state: State<'_, AppState>) -> AppResult<Vec<JobInfo>> {
+    Ok(state.jobs.list())
+}
+
+#[tauri::command]
+pub async fn cancel_job(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    state.jobs.cancel(&app, &id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn retry_job(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    state.jobs.retry(&app, &id)
+}
+
+#[tauri::command]
+pub async fn clear_finished_jobs(state: State<'_, AppState>) -> AppResult<()> {
+    state.jobs.clear_finished();
+    Ok(())
+}
+
+// ---------- library / editor ----------
+
+#[tauri::command]
+pub async fn list_transcripts(state: State<'_, AppState>, filter: ListFilter) -> AppResult<Vec<TranscriptSummary>> {
+    transcripts::list(&state.db, &filter)
+}
+
+#[tauri::command]
+pub async fn get_transcript(state: State<'_, AppState>, id: String) -> AppResult<TranscriptDetail> {
+    transcripts::get(&state.db, &id)
+}
+
+#[tauri::command]
+pub async fn update_transcript_text(
+    state: State<'_, AppState>,
+    id: String,
+    version: String,
+    text: String,
+) -> AppResult<()> {
+    transcripts::update_text(&state.db, &id, &version, &text)
+}
+
+#[tauri::command]
+pub async fn rename_transcript(app: AppHandle, state: State<'_, AppState>, id: String, title: String) -> AppResult<()> {
+    transcripts::rename(&state.db, &id, &title)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn favorite_transcript(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    favorite: bool,
+) -> AppResult<()> {
+    transcripts::set_favorite(&state.db, &id, favorite)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_transcript_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    folder: Option<String>,
+) -> AppResult<()> {
+    transcripts::set_folder(&state.db, &id, folder.as_deref())?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_folders(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    transcripts::folders(&state.db)
+}
+
+#[tauri::command]
+pub async fn delete_transcript(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    transcripts::delete(&state.db, &id)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn clear_history(app: AppHandle, state: State<'_, AppState>) -> AppResult<usize> {
+    let n = transcripts::delete_all(&state.db)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(n)
+}
+
+#[tauri::command]
+pub async fn library_stats(state: State<'_, AppState>) -> AppResult<LibraryStats> {
+    transcripts::stats(&state.db)
+}
+
+#[tauri::command]
+pub async fn select_text_version(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    version: String,
+) -> AppResult<()> {
+    transcripts::select_version(&state.db, &id, &version)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn accept_enhanced(app: AppHandle, state: State<'_, AppState>, id: String, text: String) -> AppResult<()> {
+    transcripts::accept_enhanced(&state.db, &id, &text)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+/// Returns a preview only. Nothing is saved until the user accepts.
+#[tauri::command]
+pub async fn enhance_text(
+    state: State<'_, AppState>,
+    text: String,
+    preset: Preset,
+    custom: Option<String>,
+    provider: Option<String>,
+) -> AppResult<String> {
+    let s = state.settings();
+    if !s.ai.enhancement_enabled {
+        return Err(AppError::Validation("AI enhancement is turned off in Settings.".into()));
+    }
+    let provider = provider.filter(|p| !p.is_empty()).unwrap_or(s.ai.enhance_provider.clone());
+    let model = match provider.as_str() {
+        "anthropic" => s.ai.models.claude_text.clone(),
+        "openai" => s.ai.models.openai_text.clone(),
+        "gemini" => s.ai.models.gemini_text.clone(),
+        _ => return Err(AppError::Validation("Choose an enhancement provider under AI Providers first.".into())),
+    };
+    let key = security::require_key(SecretProvider::parse(&provider)?)?;
+    let system = enhancement::instructions(preset, custom.as_deref())?;
+    Ok(enhancement::enhance(&provider, &key, &model, &system, &text).await?)
+}
+
+#[tauri::command]
+pub async fn export_transcript(state: State<'_, AppState>, id: String, format: String, path: String) -> AppResult<()> {
+    let t = transcripts::get(&state.db, &id)?;
+    let body = crate::media::export::render(&t, &format)?;
+    let target = PathBuf::from(&path);
+    if !target.is_absolute() {
+        return Err(AppError::Validation("Choose a full output path.".into()));
+    }
+    let ext = target.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext != format {
+        return Err(AppError::Validation(format!("The file name must end with .{format}")));
+    }
+    let bytes = if format == "txt" || format == "md" {
+        // UTF-8 BOM helps Windows Notepad versions detect the encoding.
+        let mut b = vec![0xEF, 0xBB, 0xBF];
+        b.extend_from_slice(body.replace('\n', "\r\n").as_bytes());
+        b
+    } else {
+        body.into_bytes()
+    };
+    atomic_write(&target, &bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_verbatim;
+
+    #[test]
+    fn strips_verbatim_prefix_and_keeps_unc_valid() {
+        assert_eq!(strip_verbatim(r"\\?\C:\media\a.mp3"), r"C:\media\a.mp3");
+        assert_eq!(strip_verbatim(r"\\?\UNC\server\share\a.mp3"), r"\\server\share\a.mp3");
+        assert_eq!(strip_verbatim(r"C:\plain.wav"), r"C:\plain.wav");
+    }
+}
