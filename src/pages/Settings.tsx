@@ -4,7 +4,7 @@ import { Mic, RefreshCw, Square } from "lucide-react";
 import { api, errorMessage, type Accent, type AppSettings, type FfmpegStatus, type InputDevice } from "../lib/tauri";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Field, LevelMeter, PageHeader, Segmented, Select, Toggle } from "../components/ui";
-import { ShortcutInput } from "../components/ShortcutInput";
+import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
 
 const ACCENTS: Array<{ value: Accent; label: string; color: string }> = [
   { value: "slate", label: "Calm blue", color: "#82a6cf" },
@@ -14,19 +14,18 @@ const ACCENTS: Array<{ value: Accent; label: string; color: string }> = [
   { value: "violet", label: "Violet", color: "#a69ad6" },
 ];
 
-const APPEARANCE_DEFAULTS = { theme: "dark", accent: "slate", cornerRadius: 10, density: "comfortable", fontScale: 1, animations: true, animationSpeed: "normal" } as const;
+const APPEARANCE_DEFAULTS = { theme: "dark", accent: "violet", cornerRadius: 10, density: "comfortable", fontScale: 1, animations: true, animationSpeed: "normal" } as const;
 
 const SECTIONS = [
   ["appearance", "Appearance"],
   ["shortcuts", "Shortcuts"],
+  ["voice-typing", "Voice typing"],
   ["microphone", "Microphone"],
   ["recordings", "Recordings"],
   ["media", "Media"],
   ["performance", "Performance"],
   ["general", "General and privacy"],
 ] as const;
-
-const DEFAULT_SHORTCUTS = { toggle: "Ctrl+Shift+Space", pushToTalk: "Ctrl+Alt+Space", widget: "Ctrl+Shift+V" };
 
 function MonitorMeter({ active }: { active: boolean }) {
   const { rms, peak, source } = useLevel();
@@ -128,6 +127,13 @@ function AppearanceCard() {
   const timer = useRef<number>(0);
   useEffect(() => setRadius(a.cornerRadius), [a.cornerRadius]);
   const set = (mut: (x: AppSettings["appearance"]) => void) => update((s) => mut(s.appearance));
+  // The whole app follows the slider at once; the value is saved when the slider rests.
+  const changeRadius = (v: number) => {
+    setRadius(v);
+    document.documentElement.style.setProperty("--radius", `${v}px`);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => set((x) => void (x.cornerRadius = v)), 400);
+  };
 
   return (
     <Card title="Appearance" id="appearance" actions={<Button size="sm" variant="ghost" onClick={() => set((x) => Object.assign(x, APPEARANCE_DEFAULTS))}>Reset appearance</Button>}>
@@ -150,24 +156,46 @@ function AppearanceCard() {
           ))}
         </div>
       </Field>
-      <Field label={`Corner radius · ${radius}px`} hint="0 is square; 24 is very round. Applies to cards, buttons, inputs, dialogs and the widget.">
-        <input
-          className="range"
-          type="range"
-          min={0}
-          max={24}
-          step={1}
-          value={radius}
-          aria-label="Corner radius"
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            setRadius(v);
-            document.documentElement.style.setProperty("--radius", `${v}px`);
-            window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => set((x) => void (x.cornerRadius = v)), 400);
-          }}
-        />
-      </Field>
+      <div className="field">
+        <label className="field-label" htmlFor="corner-radius">
+          Corner radius
+        </label>
+        <div className="radius-row">
+          <span className="hint" aria-hidden>
+            0 px
+          </span>
+          <input
+            id="corner-radius"
+            className="range"
+            type="range"
+            min={0}
+            max={24}
+            step={1}
+            value={radius}
+            aria-valuetext={`${radius} pixels`}
+            aria-describedby="corner-radius-hint"
+            onChange={(e) => changeRadius(Number(e.target.value))}
+          />
+          <span className="hint" aria-hidden>
+            24 px
+          </span>
+          <output className="radius-value" htmlFor="corner-radius">
+            {radius} px
+          </output>
+          <Button size="sm" aria-label="Reset corner radius" disabled={radius === APPEARANCE_DEFAULTS.cornerRadius} onClick={() => changeRadius(APPEARANCE_DEFAULTS.cornerRadius)}>
+            Reset
+          </Button>
+        </div>
+        <div className="radius-sample" aria-hidden="true">
+          <span className="btn btn-primary">Button</span>
+          <span className="btn btn-secondary">Button</span>
+          <span className="input radius-field">Text field</span>
+          <Badge tone="accent">Badge</Badge>
+        </div>
+        <p className="hint" id="corner-radius-hint">
+          0 is square, 24 is very round, {APPEARANCE_DEFAULTS.cornerRadius} is the default. The whole app follows at once, including the widget.
+        </p>
+      </div>
       <div className="grid-2">
         <Field label="Density">
           <Segmented
@@ -217,21 +245,11 @@ export default function Settings() {
   const settings = useStore((s) => s.settings)!;
   const appInfo = useStore((s) => s.appInfo);
   const update = useStore((s) => s.updateSettings);
-  const problems = useStore((s) => s.shortcutProblems);
-  const toast = useStore((s) => s.toast);
   const [ffmpeg, setFfmpeg] = useState<FfmpegStatus | null>(null);
 
   useEffect(() => {
     api.ffmpegStatus().then(setFfmpeg).catch(() => {});
   }, [settings.media.ffmpegDir]);
-
-  const sc = settings.voice.shortcuts;
-  const setShortcut = (k: keyof typeof sc) => (v: string) => {
-    const others = Object.entries(sc).filter(([key]) => key !== k).map(([, val]) => val.toLowerCase());
-    if (v && others.includes(v.toLowerCase())) return toast("error", `${v} is already used by another Voiscrption shortcut.`);
-    update((s) => void (s.voice.shortcuts[k] = v));
-  };
-  const problemFor = (action: string) => problems.find((p) => p.action === action)?.error;
 
   return (
     <div className="page">
@@ -252,26 +270,9 @@ export default function Settings() {
       </nav>
       <AppearanceCard />
 
-      <Card title="Shortcuts" id="shortcuts">
-        <p className="hint">These work in every app. While voice typing is active, Esc cancels it (Esc is not captured at other times).</p>
-        <div className="grid-3">
-          <Field label="Start / stop voice typing" error={problemFor("toggle")}>
-            <ShortcutInput ariaLabel="Toggle voice typing shortcut" value={sc.toggle} onChange={setShortcut("toggle")} />
-          </Field>
-          <Field label="Hold to talk" error={problemFor("pushToTalk")}>
-            <ShortcutInput ariaLabel="Push to talk shortcut" value={sc.pushToTalk} onChange={setShortcut("pushToTalk")} />
-          </Field>
-          <Field label="Show / hide widget" error={problemFor("widget")}>
-            <ShortcutInput ariaLabel="Widget shortcut" value={sc.widget} onChange={setShortcut("widget")} />
-          </Field>
-        </div>
-        <Toggle label="Enable hold-to-talk" checked={settings.voice.pushToTalkEnabled} onChange={(v) => update((s) => void (s.voice.pushToTalkEnabled = v))} />
-        <div className="row">
-          <Button size="sm" variant="ghost" onClick={() => update((s) => void (s.voice.shortcuts = { ...DEFAULT_SHORTCUTS }))}>
-            Restore default shortcuts
-          </Button>
-        </div>
-      </Card>
+      <ShortcutsCard />
+
+      <TypingCard />
 
       <AudioCard />
 
@@ -370,7 +371,6 @@ export default function Settings() {
           checked={settings.general.closeToTray}
           onChange={(v) => update((s) => void (s.general.closeToTray = v))}
         />
-        <Toggle label="Save dictations to the library" checked={settings.voice.saveHistory} onChange={(v) => update((s) => void (s.voice.saveHistory = v))} />
         <p className="hint">
           Data folder: <span className="mono">{appInfo?.dataDir}</span>
           <br />

@@ -34,15 +34,35 @@ export function formatDate(iso: string, now: Date = new Date()): string {
   return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" })} ${time}`;
 }
 
+/** A calendar day such as "12 December 2026" from "2026-12-12". */
+export function formatDay(day: string): string {
+  const d = new Date(`${day}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+}
+
 export function wordCount(text: string): number {
   const t = text.trim();
   return t ? t.split(/\s+/).length : 0;
+}
+
+/** "hi" → "Hindi". */
+export function languageName(code: string): string {
+  if (code === "bn") return "Bengali";
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
 }
 
 export const PROVIDER_NAMES: Record<string, string> = {
   openai: "OpenAI",
   gemini: "Google Gemini",
   anthropic: "Anthropic Claude",
+  groq: "Groq",
+  openrouter: "OpenRouter",
+  qwen: "Qwen Cloud",
+  local: "On this PC (Vosk)",
 };
 
 export function providerName(id: string): string {

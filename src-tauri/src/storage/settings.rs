@@ -29,6 +29,8 @@ pub struct AppearanceSettings {
     pub theme: String,
     /// "slate" | "sage" | "amber" | "rose" | "violet"
     pub accent: String,
+    /// 0 to 24 px. A damaged stored value is corrected instead of resetting every setting.
+    #[serde(deserialize_with = "lenient_radius")]
     pub corner_radius: u8,
     /// "comfortable" | "compact"
     pub density: String,
@@ -39,12 +41,19 @@ pub struct AppearanceSettings {
     pub translucent: bool,
 }
 
+const DEFAULT_RADIUS: u8 = 10;
+
+fn lenient_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_f64().map(|r| r.round().clamp(0.0, 24.0) as u8).unwrap_or(DEFAULT_RADIUS))
+}
+
 impl Default for AppearanceSettings {
     fn default() -> Self {
         AppearanceSettings {
             theme: "dark".into(),
-            accent: "slate".into(),
-            corner_radius: 10,
+            accent: "violet".into(),
+            corner_radius: DEFAULT_RADIUS,
             density: "comfortable".into(),
             animations: true,
             animation_speed: "normal".into(),
@@ -93,7 +102,7 @@ pub struct VoiceSettings {
     pub push_to_talk_enabled: bool,
     /// "live" | "onStop" | "preview"
     pub insertion_mode: String,
-    /// BCP-47 / ISO-639-1 hint, e.g. "en". Empty = automatic.
+    /// Expected languages as BCP-47 / ISO-639-1 codes, e.g. "en" or "hi-IN, en-IN". Empty = automatic.
     pub language: String,
     pub vocabulary: Vec<String>,
     pub sounds: bool,
@@ -106,6 +115,8 @@ pub struct VoiceSettings {
     pub clipboard_fallback: bool,
     /// Save each dictation session to the Library.
     pub save_history: bool,
+    /// Punctuation, quotation marks and small grammar fixes by the live provider's text model, phrase by phrase.
+    pub smart_format: bool,
 }
 
 impl Default for VoiceSettings {
@@ -121,6 +132,7 @@ impl Default for VoiceSettings {
             target_policy: "current".into(),
             clipboard_fallback: true,
             save_history: true,
+            smart_format: true,
         }
     }
 }
@@ -150,7 +162,16 @@ pub struct ModelSettings {
     pub gemini_file: String,
     pub gemini_text: String,
     pub claude_text: String,
+    pub qwen_live: String,
+    pub qwen_file: String,
+    pub qwen_text: String,
+    pub groq_file: String,
+    pub groq_text: String,
+    pub openrouter_text: String,
 }
+
+/// Takes audio and text, and has a free tier (Google's model and pricing pages, 2026-12-12).
+const GEMINI_GENERAL: &str = "gemini-3.6-flash";
 
 impl Default for ModelSettings {
     fn default() -> Self {
@@ -161,9 +182,15 @@ impl Default for ModelSettings {
             // No safe universal default: the user picks from the list the provider returns.
             openai_text: String::new(),
             gemini_live: "gemini-transcribe-live-1".into(),
-            gemini_file: String::new(),
-            gemini_text: String::new(),
+            gemini_file: GEMINI_GENERAL.into(),
+            gemini_text: GEMINI_GENERAL.into(),
             claude_text: "claude-opus-5-5".into(),
+            qwen_live: "qwen-audio-3.1-asr-flash-streaming".into(),
+            qwen_file: "qwen3-asr-flash".into(),
+            qwen_text: "qwen3.7-plus".into(),
+            groq_file: "whisper-large-v3-turbo".into(),
+            groq_text: "llama-3.3-70b-versatile".into(),
+            openrouter_text: "openrouter/free".into(),
         }
     }
 }
@@ -171,15 +198,18 @@ impl Default for ModelSettings {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AiSettings {
-    /// "openai" | "gemini" | "" (not chosen)
+    /// A provider id from the registry that supports the use, "local", or "" (not chosen).
     pub live_provider: String,
     pub file_provider: String,
-    /// "anthropic" | "openai" | "gemini" | ""
     pub enhance_provider: String,
     pub models: ModelSettings,
     pub enhancement_enabled: bool,
     /// OpenAI live transcription latency/accuracy trade-off: minimal|low|medium|high|xhigh.
     pub openai_live_delay: String,
+    /// Region the Qwen key belongs to: intl|cn|eu|us.
+    pub qwen_region: String,
+    /// Selected on-device model, "" until one is downloaded.
+    pub local_model: String,
     pub delete_temp_audio: bool,
 }
 
@@ -192,7 +222,42 @@ impl Default for AiSettings {
             models: ModelSettings::default(),
             enhancement_enabled: true,
             openai_live_delay: "low".into(),
+            qwen_region: "intl".into(),
+            local_model: String::new(),
             delete_temp_audio: true,
+        }
+    }
+}
+
+impl AiSettings {
+    /// After a speech model was downloaded: use it for voice typing and files where nothing is chosen yet.
+    pub fn fill_unset_with_local(&mut self) {
+        for p in [&mut self.live_provider, &mut self.file_provider] {
+            if p.is_empty() {
+                *p = "local".into();
+            }
+        }
+    }
+
+    /// The selected model of a provider for "live", "file" or "text"; "" when there is none.
+    pub fn model_for(&self, provider: &str, use_for: &str) -> &str {
+        let m = &self.models;
+        match (provider, use_for) {
+            ("local", "live" | "file") => &self.local_model,
+            ("openai", "live") => &m.openai_live,
+            ("openai", "file") => &m.openai_file,
+            ("openai", "text") => &m.openai_text,
+            ("gemini", "live") => &m.gemini_live,
+            ("gemini", "file") => &m.gemini_file,
+            ("gemini", "text") => &m.gemini_text,
+            ("anthropic", "text") => &m.claude_text,
+            ("qwen", "live") => &m.qwen_live,
+            ("qwen", "file") => &m.qwen_file,
+            ("qwen", "text") => &m.qwen_text,
+            ("groq", "file") => &m.groq_file,
+            ("groq", "text") => &m.groq_text,
+            ("openrouter", "text") => &m.openrouter_text,
+            _ => "",
         }
     }
 }
@@ -230,11 +295,13 @@ pub struct MediaSettings {
 pub struct GeneralSettings {
     pub close_to_tray: bool,
     pub onboarding_done: bool,
+    /// Start as administrator (Windows asks each time), so that text can be typed into administrator windows.
+    pub run_as_admin: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        GeneralSettings { close_to_tray: true, onboarding_done: false }
+        GeneralSettings { close_to_tray: true, onboarding_done: false, run_as_admin: false }
     }
 }
 
@@ -247,9 +314,15 @@ fn one_of(value: &mut String, allowed: &[&str], fallback: &str) {
 impl AppSettings {
     /// Clamps and normalises every field. Run on load and on save (Rust-side validation).
     pub fn sanitized(mut self) -> Self {
+        // Earlier versions offered agent models here; they refuse every request of this app.
+        for m in [&mut self.ai.models.gemini_file, &mut self.ai.models.gemini_text] {
+            if m.trim().is_empty() || crate::transcription::gemini::unsuitable(m) {
+                *m = GEMINI_GENERAL.into();
+            }
+        }
         let a = &mut self.appearance;
         one_of(&mut a.theme, &["dark", "light", "system"], "dark");
-        one_of(&mut a.accent, &["slate", "sage", "amber", "rose", "violet"], "slate");
+        one_of(&mut a.accent, &["slate", "sage", "amber", "rose", "violet"], "violet");
         a.corner_radius = a.corner_radius.min(24);
         one_of(&mut a.density, &["comfortable", "compact"], "comfortable");
         one_of(&mut a.animation_speed, &["slow", "normal", "fast"], "normal");
@@ -261,7 +334,7 @@ impl AppSettings {
         let v = &mut self.voice;
         one_of(&mut v.insertion_mode, &["live", "onStop", "preview"], "live");
         one_of(&mut v.target_policy, &["current", "original"], "current");
-        v.language = v.language.trim().chars().take(16).collect();
+        v.language = crate::transcription::types::split_languages(&v.language).join(", ");
         v.vocabulary = v
             .vocabulary
             .iter()
@@ -272,9 +345,17 @@ impl AppSettings {
             .collect();
 
         let ai = &mut self.ai;
-        one_of(&mut ai.live_provider, &["openai", "gemini", ""], "");
-        one_of(&mut ai.file_provider, &["openai", "gemini", ""], "");
-        one_of(&mut ai.enhance_provider, &["anthropic", "openai", "gemini", ""], "");
+        for (value, use_for) in
+            [(&mut ai.live_provider, "live"), (&mut ai.file_provider, "file"), (&mut ai.enhance_provider, "text")]
+        {
+            if !crate::transcription::registry::supports(value, use_for) {
+                value.clear();
+            }
+        }
+        one_of(&mut ai.qwen_region, &["intl", "cn", "eu", "us"], "intl");
+        if crate::transcription::local::model(&ai.local_model).is_err() {
+            ai.local_model.clear();
+        }
         one_of(&mut ai.openai_live_delay, &["minimal", "low", "medium", "high", "xhigh"], "low");
         for m in [
             &mut ai.models.openai_live,
@@ -286,6 +367,16 @@ impl AppSettings {
             &mut ai.models.claude_text,
         ] {
             *m = sanitize_model_id(m);
+        }
+        for m in [
+            &mut ai.models.qwen_live,
+            &mut ai.models.qwen_file,
+            &mut ai.models.qwen_text,
+            &mut ai.models.groq_file,
+            &mut ai.models.groq_text,
+            &mut ai.models.openrouter_text,
+        ] {
+            *m = sanitize_body_model_id(m);
         }
 
         let p = &mut self.performance;
@@ -303,6 +394,15 @@ pub fn sanitize_model_id(id: &str) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@'))
         .take(100)
+        .collect()
+}
+
+/// For providers that take the model only inside the JSON or form body, where IDs such as `openai/gpt-oss-20b` are valid.
+pub fn sanitize_body_model_id(id: &str) -> String {
+    id.trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '@' | '/' | '~'))
+        .take(120)
         .collect()
 }
 
@@ -359,6 +459,73 @@ mod tests {
         assert_eq!(s.performance.max_concurrent_jobs, 1);
         assert_eq!(s.voice.vocabulary, vec!["ok".to_string(), "a b".to_string()]);
         assert_eq!(s.ai.models.gemini_file, "geminix..");
+    }
+
+    #[test]
+    fn corner_radius_survives_bad_stored_values() {
+        let load = |v: &str| {
+            let j = format!(r#"{{"appearance":{{"theme":"light","cornerRadius":{v}}}}}"#);
+            serde_json::from_str::<AppSettings>(&j).unwrap().sanitized().appearance
+        };
+        for (stored, want) in [
+            ("0", 0),
+            ("1", 1),
+            ("12", 12),
+            ("23", 23),
+            ("24", 24),
+            ("25", 24),
+            ("-3", 0),
+            ("9999", 24),
+            ("12.4", 12),
+            ("\"x\"", 10),
+            ("null", 10),
+        ] {
+            let a = load(stored);
+            assert_eq!(a.corner_radius, want, "stored {stored}");
+            assert_eq!(a.theme, "light", "the other settings are kept");
+        }
+    }
+
+    #[test]
+    fn providers_are_limited_to_what_they_support() {
+        let mut s = AppSettings::default();
+        s.ai.live_provider = "groq".into();
+        s.ai.file_provider = "groq".into();
+        s.ai.enhance_provider = "local".into();
+        s.ai.local_model = "../evil".into();
+        s.ai.qwen_region = "mars".into();
+        s.ai.models.groq_text = " openai/gpt-oss-20b\n".into();
+        let s = s.sanitized();
+        assert_eq!(s.ai.live_provider, "", "Groq has no live transcription");
+        assert_eq!(s.ai.file_provider, "groq");
+        assert_eq!(s.ai.enhance_provider, "");
+        assert_eq!((s.ai.local_model.as_str(), s.ai.qwen_region.as_str()), ("", "intl"));
+        assert_eq!(s.ai.model_for("groq", "text"), "openai/gpt-oss-20b");
+        assert_eq!(s.ai.model_for("groq", "live"), "");
+    }
+
+    #[test]
+    fn agent_models_chosen_in_earlier_versions_are_replaced() {
+        let mut s = AppSettings::default();
+        s.ai.models.gemini_text = "antigravity-preview-09-2026".into();
+        s.ai.models.gemini_file = "gemini-3.8-flash".into();
+        s.voice.language = " hi-IN , en-IN ".into();
+        let s = s.sanitized();
+        assert_eq!(s.ai.models.gemini_text, GEMINI_GENERAL);
+        assert_eq!(s.ai.models.gemini_file, "gemini-3.8-flash", "a usable choice stays");
+        assert_eq!(s.voice.language, "hi-IN, en-IN");
+        // Settings saved before these options existed.
+        let old: AppSettings =
+            serde_json::from_str(r#"{"voice":{"saveHistory":true},"general":{"closeToTray":true}}"#).unwrap();
+        assert!(old.voice.smart_format && !old.general.run_as_admin);
+    }
+
+    #[test]
+    fn a_downloaded_model_never_replaces_a_chosen_provider() {
+        let mut ai = AiSettings { live_provider: "gemini".into(), ..Default::default() };
+        ai.fill_unset_with_local();
+        assert_eq!((ai.live_provider.as_str(), ai.file_provider.as_str()), ("gemini", "local"));
+        assert_eq!(ai.enhance_provider, "", "offline models cannot edit text");
     }
 
     #[test]

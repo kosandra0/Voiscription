@@ -15,6 +15,8 @@ use crate::state::AppState;
 use crate::storage::recordings::{self, Recording};
 use crate::storage::transcripts::{self, LibraryStats, ListFilter, TranscriptDetail, TranscriptSummary};
 use crate::transcription::enhancement::{self, Preset};
+use crate::transcription::local::SpeechDir;
+use crate::transcription::registry;
 
 pub const AUDIO_EXTS: &[&str] = &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
 pub const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "avi", "webm", "m4v"];
@@ -113,6 +115,9 @@ pub async fn open_recording_external(
     if !Path::new(&r.file_path).is_file() {
         return Err(AppError::NotFound("The recording file is missing on disk.".into()));
     }
+    if !reveal && crate::system::open_unelevated(&r.file_path) {
+        return Ok(());
+    }
     let res = if reveal {
         app.opener().reveal_item_in_dir(&r.file_path)
     } else {
@@ -124,15 +129,21 @@ pub async fn open_recording_external(
 fn file_provider(state: &AppState) -> AppResult<(String, String)> {
     let s = state.settings();
     let provider = s.ai.file_provider.clone();
-    let model = match provider.as_str() {
-        "openai" => s.ai.models.openai_file.clone(),
-        "gemini" => s.ai.models.gemini_file.clone(),
-        _ => {
+    if provider.is_empty() {
+        return Err(AppError::Validation(
+            "Choose how to transcribe files under AI Providers first: the local engine (no key) or a cloud provider."
+                .into(),
+        ));
+    }
+    let model = s.ai.model_for(&provider, "file").to_string();
+    if provider == "local" {
+        if !SpeechDir(state.paths.speech_dir.clone()).ready(&model) {
             return Err(AppError::Validation(
-                "Choose a file transcription provider under AI Providers (OpenAI or Gemini) first.".into(),
-            ))
+                "Download a local speech model under AI Providers > Local models first.".into(),
+            ));
         }
-    };
+        return Ok((provider, model));
+    }
     if model.is_empty() {
         return Err(AppError::Validation("Choose a file transcription model under AI Providers.".into()));
     }
@@ -351,15 +362,13 @@ pub async fn enhance_text(
         return Err(AppError::Validation("AI enhancement is turned off in Settings.".into()));
     }
     let provider = provider.filter(|p| !p.is_empty()).unwrap_or(s.ai.enhance_provider.clone());
-    let model = match provider.as_str() {
-        "anthropic" => s.ai.models.claude_text.clone(),
-        "openai" => s.ai.models.openai_text.clone(),
-        "gemini" => s.ai.models.gemini_text.clone(),
-        _ => return Err(AppError::Validation("Choose an enhancement provider under AI Providers first.".into())),
-    };
+    if !registry::supports(&provider, "text") {
+        return Err(AppError::Validation("Choose an enhancement provider under AI Providers first.".into()));
+    }
+    let model = s.ai.model_for(&provider, "text").to_string();
     let key = security::require_key(SecretProvider::parse(&provider)?)?;
     let system = enhancement::instructions(preset, custom.as_deref())?;
-    Ok(enhancement::enhance(&provider, &key, &model, &system, &text).await?)
+    Ok(enhancement::enhance(&provider, &key, &model, &system, &text, &s.ai.qwen_region).await?)
 }
 
 #[tauri::command]

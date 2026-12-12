@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Check, Copy, Sparkles } from "lucide-react";
 import { api, errorMessage, type Preset, type TranscriptSummary } from "../lib/tauri";
 import { providerName, wordCount } from "../lib/formatting";
-import { hasKey, useStore } from "../store";
+import { modelFor, taskState, usable } from "../lib/providerState";
+import { useStore } from "../store";
 import { Badge, Button, Card, Field, PageHeader, Select } from "../components/ui";
 
 const PRESETS: Array<{ value: Preset; label: string }> = [
@@ -35,7 +36,8 @@ export default function Enhance() {
   const [accepted, setAccepted] = useState(false);
 
   const provider = settings.ai.enhanceProvider;
-  const ready = settings.ai.enhancementEnabled && provider !== "" && hasKey(providers, provider);
+  const model = modelFor(settings.ai, provider, "text");
+  const ready = settings.ai.enhancementEnabled && usable(taskState(providers, null, settings.ai, "text"));
 
   useEffect(() => {
     api.listTranscripts({ limit: 100, sort: "newest" }).then(setTranscripts).catch(() => {});
@@ -68,13 +70,24 @@ export default function Enhance() {
       <PageHeader
         title="AI Enhancement"
         subtitle="Clean up or reshape a transcript with an AI model. The original is always kept; nothing is saved until you accept."
-        actions={ready ? <Badge tone="good">{providerName(provider)}</Badge> : null}
+        actions={
+          ready ? (
+            <>
+              <Badge tone="outline">
+                {providerName(provider)} · {model}
+              </Badge>
+              <Button size="sm" variant="ghost" onClick={() => go("providers")}>
+                Change
+              </Button>
+            </>
+          ) : null
+        }
       />
       {!ready && (
         <div className="notice warn">
           <Sparkles size={18} />
           <div>
-            <strong>{settings.ai.enhancementEnabled ? "Choose an enhancement provider with a saved key." : "AI enhancement is turned off."}</strong>
+            <strong>{settings.ai.enhancementEnabled ? "Choose a connected provider and a text model." : "AI enhancement is turned off."}</strong>
             <div className="row">
               <Button size="sm" variant="primary" onClick={() => go("providers")}>
                 Open AI Providers

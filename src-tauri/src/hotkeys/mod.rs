@@ -26,6 +26,7 @@ pub struct HotkeyRegistry {
     registered: Mutex<Vec<Shortcut>>,
     cancel: Mutex<Option<Shortcut>>,
     ptt_started: AtomicBool,
+    ptt_held: AtomicBool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -80,12 +81,32 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
             });
         }
         (Action::PushToTalk, true) => {
-            let state = app.state::<crate::state::AppState>();
-            if !state.dictation.is_active() && crate::transcription::live::start(&app, "push-to-talk").is_ok() {
+            reg.ptt_held.store(true, Ordering::SeqCst);
+            // Opening the microphone can take a second or more: not on this (the main) thread, where it would
+            // freeze the widget and delay the release event.
+            tauri::async_runtime::spawn(async move {
+                if app.state::<crate::state::AppState>().dictation.is_active() {
+                    return;
+                }
+                let app2 = app.clone();
+                let started = tauri::async_runtime::spawn_blocking(move || {
+                    crate::transcription::live::start(&app2, crate::transcription::live::PUSH_TO_TALK).is_ok()
+                })
+                .await
+                .unwrap_or(false);
+                if !started {
+                    return;
+                }
+                let reg = app.state::<HotkeyRegistry>();
                 reg.ptt_started.store(true, Ordering::SeqCst);
-            }
+                // Released while starting: nobody else will stop this session.
+                if !reg.ptt_held.load(Ordering::SeqCst) && reg.ptt_started.swap(false, Ordering::SeqCst) {
+                    let _ = crate::transcription::live::stop(&app).await;
+                }
+            });
         }
         (Action::PushToTalk, false) => {
+            reg.ptt_held.store(false, Ordering::SeqCst);
             if reg.ptt_started.swap(false, Ordering::SeqCst) {
                 tauri::async_runtime::spawn(async move {
                     let _ = crate::transcription::live::stop(&app).await;

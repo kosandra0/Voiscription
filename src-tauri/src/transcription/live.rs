@@ -1,14 +1,17 @@
 //! System-wide dictation: microphone -> live provider WebSocket -> partial/final text ->
-//! insertion into the window that was focused when dictation started.
+//! insertion into the text box that has focus (or only into the window where dictation started).
 //!
 //! Guarantees:
-//! * Capture starts immediately; audio is queued (bounded) while the socket connects.
+//! * Capture starts immediately; audio is queued (bounded) while the socket connects. Nothing is sent before the
+//!   provider confirms the session, and the state stays "connecting" until then.
 //! * Partial text is shown in the app/widget only; it is never inserted.
 //! * Each final utterance is inserted at most once, in commit order (live insertion mode).
-//! * Cancel never inserts anything. A failed connection ends the session visibly.
+//! * Cancel types nothing more. A connection that breaks is replaced: audio whose text had not arrived is sent
+//!   again, so no words are lost. Only repeated failures end the session, visibly.
+//! * Every confirmed word is saved to the library (if enabled), also after a cancel or an error.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -19,15 +22,21 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::gemini::GeminiLive;
+use super::local::{self, LocalLive};
 use super::openai::OpenAiLive;
-use super::protocol::{close_error, LiveEvent, LiveProtocol};
-use super::types::{ProviderError, ProviderErrorKind, TranscriptionOptions};
+use super::protocol::{LiveEvent, LiveProtocol};
+use super::qwen::QwenLive;
+use super::session::{self, Incoming, LiveDiagnostics, LiveStage, Timeouts};
+use super::smart::Formatter;
+use super::types::{split_languages, ProviderError, ProviderErrorKind, TranscriptionOptions};
 use crate::audio::capture::{self, AudioMsg, CaptureConfig, CaptureHandle, StreamTarget};
 use crate::error::{AppError, AppResult};
 use crate::events::{self, emit, notice};
-use crate::insertion::{self, InsertOutcome, WindowTarget};
+use crate::insertion::{self, Destination, Focus, InsertOutcome, WindowTarget};
 use crate::security::{self, SecretProvider};
 use crate::state::AppState;
+use crate::storage::provider_tests;
+use crate::storage::settings::AppSettings;
 use crate::storage::transcripts::{self, NewSegment, NewTranscript};
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -53,6 +62,10 @@ pub struct DictationStatePayload {
     pub session_id: String,
     /// "connecting" | "listening" | "finishing" | "idle" | "error" | "cancelled"
     pub state: &'static str,
+    /// How far the session got, e.g. "awaitingSetupComplete" while connecting.
+    pub stage: LiveStage,
+    /// How far on-device recognition is behind the speaker, when a second or more.
+    pub lag_ms: Option<u64>,
     pub provider: String,
     pub mode: String,
     pub text: Option<String>,
@@ -81,10 +94,14 @@ struct Active {
 pub struct DictationController {
     active: Mutex<Option<Active>>,
     busy: AtomicBool,
+    /// Sessions whose task has not ended yet (text may still be on its way to the library).
+    running: AtomicU32,
     last_metrics: Mutex<Vec<LatencyMetrics>>,
     /// Latest state and the visible tail of the text, so a window opened mid-session (e.g. the
     /// lazily created widget) can show the current state instead of waiting for the next event.
     snapshot: Mutex<DictationSnapshot>,
+    /// Secret-free facts about the last live session or session test, for "Copy diagnostics".
+    last_diagnostics: Mutex<Option<LiveDiagnostics>>,
 }
 
 /// Maximum characters of finalized text kept for the snapshot (display only).
@@ -96,16 +113,20 @@ pub struct DictationSnapshot {
     pub state: Option<DictationStatePayload>,
     pub final_text: String,
     pub partial: String,
-    /// Unix time in ms when the current/last session started (for elapsed-time displays).
+    /// Unix time in ms when the current/last session started listening (for elapsed-time displays).
     pub started_at_ms: Option<u64>,
 }
 
 impl DictationSnapshot {
-    /// Applies a state change. A new session ("connecting") clears the text of the previous one.
+    /// Applies a state change. The first state of a new session clears the text of the previous one. The elapsed
+    /// time starts when the session is ready, not while it connects.
     pub fn apply_state(&mut self, p: &DictationStatePayload) {
-        if p.state == "connecting" {
+        if p.state == "connecting" && self.state.as_ref().map(|s| &s.session_id) != Some(&p.session_id) {
             self.final_text.clear();
             self.partial.clear();
+            self.started_at_ms = None;
+        }
+        if p.state == "listening" && self.started_at_ms.is_none() {
             self.started_at_ms =
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64);
         }
@@ -148,8 +169,16 @@ impl DictationController {
         }
     }
 
+    pub fn diagnostics(&self) -> Option<LiveDiagnostics> {
+        self.last_diagnostics.lock().ok().and_then(|d| d.clone())
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.lock().map(|a| a.is_some()).unwrap_or(false)
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst) > 0
     }
 
     pub fn recent_metrics(&self) -> Vec<LatencyMetrics> {
@@ -167,6 +196,17 @@ impl DictationController {
     }
 }
 
+/// Start origin of the hold-to-talk shortcut.
+pub const PUSH_TO_TALK: &str = "push-to-talk";
+
+/// Audio held while a session connects or reconnects (40 s of 100 ms frames), so no speech is lost.
+const AUDIO_QUEUE_FRAMES: usize = 400;
+
+enum Engine {
+    Cloud(Box<dyn LiveProtocol>),
+    Local(LocalLive),
+}
+
 struct SessionCtx {
     session_id: String,
     provider: String,
@@ -176,8 +216,13 @@ struct SessionCtx {
     target_policy: String,
     clipboard_fallback: bool,
     save_history: bool,
+    /// Hold to talk: the shortcut keys are down while speaking, so text is typed after they are released.
+    hold: bool,
     started: Instant,
     device: String,
+    smart: Option<Formatter>,
+    /// The languages named in the settings.
+    expected: Vec<String>,
 }
 
 /// Records the state in the snapshot, then emits it to all windows.
@@ -203,6 +248,8 @@ pub fn start(app: &AppHandle, origin: &str) -> AppResult<String> {
             DictationStatePayload {
                 session_id: String::new(),
                 state: "error",
+                stage: LiveStage::Failed,
+                lag_ms: None,
                 provider: s.ai.live_provider.clone(),
                 mode: s.voice.insertion_mode.clone(),
                 text: None,
@@ -231,30 +278,59 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
     let provider = settings.ai.live_provider.clone();
     if provider.is_empty() {
         return Err(AppError::Validation(
-            "Choose a live transcription provider under AI Providers (OpenAI or Gemini) first.".into(),
+            "Choose how to transcribe under AI Providers first: the local engine (no key) or a cloud provider.".into(),
         ));
     }
-    let secret = SecretProvider::parse(&provider)?;
-    let key = security::require_key(secret)?;
-    let opts = TranscriptionOptions {
-        language: Some(settings.voice.language.clone()).filter(|l| !l.is_empty()),
-        vocabulary: settings.voice.vocabulary.clone(),
-    };
-    let protocol: Box<dyn LiveProtocol> = match provider.as_str() {
-        "openai" => Box::new(OpenAiLive::new(
-            key,
-            settings.ai.models.openai_live.clone(),
-            &opts,
-            settings.ai.openai_live_delay.clone(),
-        )),
-        "gemini" => Box::new(GeminiLive::new(key, settings.ai.models.gemini_live.clone(), &opts)),
-        _ => return Err(AppError::Validation("Unsupported live provider".into())),
-    };
-    if protocol.model().is_empty() {
-        return Err(AppError::Validation("Set a live transcription model under AI Providers.".into()));
+    // Windows hides the keyboard from normal apps while an administrator window is in front, so the release of the
+    // keys would be reported at once and nothing would be recorded.
+    if origin == PUSH_TO_TALK && target.is_some_and(insertion::blocked_by_elevation) {
+        return Err(AppError::Validation(
+            "Hold to talk does not work while an administrator app is in front. Use the start/stop shortcut, or turn on \
+             \"Type into administrator apps\" in Settings."
+                .into(),
+        ));
     }
+    let mut smart = None;
+    let engine = if provider == "local" {
+        let model_id = settings.ai.local_model.clone();
+        let dir = local::SpeechDir(state.paths.speech_dir.clone());
+        if !dir.ready(&model_id) {
+            return Err(AppError::Validation(
+                "Download a local speech model under AI Providers > Local models first, or choose a cloud provider."
+                    .into(),
+            ));
+        }
+        Engine::Local(LocalLive { dir, model_id })
+    } else {
+        let key = security::require_key(SecretProvider::parse(&provider)?)?;
+        if settings.voice.smart_format && settings.ai.enhancement_enabled {
+            let model = settings.ai.model_for(&provider, "text");
+            smart = Formatter::new(app, &provider, &key, model, &settings.ai.qwen_region);
+        }
+        Engine::Cloud(build_protocol(&settings, &provider, key)?)
+    };
+    let (rate, frame_ms, vad, model) = match &engine {
+        Engine::Cloud(p) => (p.sample_rate(), p.frame_ms(), p.client_commits(), p.model().to_string()),
+        Engine::Local(l) => (local::RATE, 100, false, l.model_id.clone()),
+    };
     let session_id = uuid::Uuid::new_v4().to_string();
-    let (audio_tx, audio_rx) = mpsc::channel::<AudioMsg>(100);
+    // Show the new session before the microphone opens, which can take a second or more.
+    let connecting = |device: Option<String>| DictationStatePayload {
+        session_id: session_id.clone(),
+        state: "connecting",
+        stage: LiveStage::Connecting,
+        lag_ms: None,
+        provider: provider.clone(),
+        mode: settings.voice.insertion_mode.clone(),
+        text: None,
+        error: None,
+        device,
+    };
+    emit_state(app, connecting(None));
+    if settings.voice.widget_enabled {
+        crate::widget::show(app);
+    }
+    let (audio_tx, audio_rx) = mpsc::channel::<AudioMsg>(AUDIO_QUEUE_FRAMES);
     let (control_tx, control_rx) = mpsc::channel::<Control>(4);
 
     let level_app = app.clone();
@@ -264,15 +340,14 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
         device_id: settings.audio.input_device_id.clone(),
         auto_fallback: settings.audio.auto_fallback,
         wav_path: None,
-        stream: Some(StreamTarget {
-            rate: protocol.sample_rate(),
-            frame_ms: protocol.frame_ms(),
-            tx: audio_tx,
-            vad: protocol.client_commits(),
-        }),
+        stream: Some(StreamTarget { rate, frame_ms, tx: audio_tx, vad }),
         level_interval_ms: interval,
         on_level: Some(Box::new(move |rms, peak| {
-            emit(&level_app, events::AUDIO_LEVEL, events::LevelPayload { source: "dictation", rms, peak });
+            events::emit_visible(
+                &level_app,
+                events::AUDIO_LEVEL,
+                events::LevelPayload { source: "dictation", rms, peak },
+            );
         })),
         on_error: Some(std::sync::Arc::new(move |msg: String| {
             tracing::warn!("microphone error during dictation: {msg}");
@@ -294,36 +369,30 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
     let ctx = SessionCtx {
         session_id: session_id.clone(),
         provider: provider.clone(),
-        model: protocol.model().to_string(),
+        model,
         mode: settings.voice.insertion_mode.clone(),
         target,
         target_policy: settings.voice.target_policy.clone(),
         clipboard_fallback: settings.voice.clipboard_fallback,
         save_history: settings.voice.save_history,
+        hold: origin == PUSH_TO_TALK,
         started: t0,
         device: capture.info.device_name.clone(),
+        smart,
+        expected: split_languages(&settings.voice.language),
     };
-    tracing::info!("dictation started via {origin} (provider {provider}, mode {})", ctx.mode);
-    emit_state(
-        app,
-        DictationStatePayload {
-            session_id: session_id.clone(),
-            state: "connecting",
-            provider: provider.clone(),
-            mode: ctx.mode.clone(),
-            text: None,
-            error: None,
-            device: Some(ctx.device.clone()),
-        },
+    tracing::info!(
+        "dictation started via {origin} (provider {provider}, mode {}), microphone open after {capture_ms} ms",
+        ctx.mode
     );
+    emit_state(app, connecting(Some(ctx.device.clone())));
     *state.dictation.active.lock().map_err(|_| AppError::Internal("state lock".into()))? =
         Some(Active { capture: Some(capture), control: control_tx });
-    if settings.voice.widget_enabled {
-        crate::widget::show(app);
-    }
+    state.dictation.running.fetch_add(1, Ordering::SeqCst);
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        run_session(app2, protocol, audio_rx, control_rx, ctx, capture_ms).await;
+        run_session(app2.clone(), engine, audio_rx, control_rx, ctx, capture_ms).await;
+        app2.state::<AppState>().dictation.running.fetch_sub(1, Ordering::SeqCst);
     });
     Ok(session_id)
 }
@@ -373,12 +442,27 @@ pub async fn toggle(app: &AppHandle, origin: &str) -> AppResult<()> {
     }
 }
 
+/// A confirmed phrase on its way to the text box, in speaking order.
+struct Outgoing {
+    item_id: String,
+    text: String,
+    /// Being formatted; until then `text` is what the provider recognised.
+    formatting: Option<tokio::task::JoinHandle<Option<String>>>,
+}
+
 struct Transcript {
     order: Vec<String>,
     finals: HashMap<String, String>,
     partials: HashMap<String, String>,
     inserted_upto: usize,
     full_text: String,
+    outgoing: VecDeque<Outgoing>,
+    /// What was shown and typed: `full_text` after smart formatting.
+    out_text: String,
+    /// Languages the provider named.
+    languages: Vec<String>,
+    /// Confirmed text not yet typed: the shortcut keys are still held.
+    untyped: String,
     commits_sent: u32,
     finals_received: u32,
     preview_notice_sent: bool,
@@ -396,6 +480,10 @@ impl Transcript {
             partials: HashMap::new(),
             inserted_upto: 0,
             full_text: String::new(),
+            outgoing: VecDeque::new(),
+            out_text: String::new(),
+            languages: Vec::new(),
+            untyped: String::new(),
             commits_sent: 0,
             finals_received: 0,
             preview_notice_sent: false,
@@ -433,6 +521,39 @@ impl Transcript {
         true
     }
 
+    /// Waits until the oldest phrase has been formatted; pending forever when there is nothing to wait for.
+    async fn formatted(&mut self) {
+        let Some(o) = self.outgoing.front_mut() else { return std::future::pending().await };
+        let Some(task) = o.formatting.as_mut() else { return std::future::pending().await };
+        if let Ok(Some(better)) = task.await {
+            o.text = better;
+        }
+        o.formatting = None;
+    }
+
+    /// The next phrase in order that is ready to go out: `(item id, text, piece spaced as typed)`.
+    /// `as_is` stops waiting for the formatting.
+    fn next_out(&mut self, as_is: bool) -> Option<(String, String, String)> {
+        if self.outgoing.front()?.formatting.is_some() && !as_is {
+            return None;
+        }
+        let o = self.outgoing.pop_front()?;
+        if let Some(task) = o.formatting {
+            task.abort();
+        }
+        let piece = insertion::join_piece(self.out_text.chars().last(), &o.text);
+        self.out_text.push_str(&piece);
+        Some((o.item_id, o.text, piece))
+    }
+
+    /// Forgets what the broken connection had not confirmed; the audio is sent again on the next one.
+    fn drop_unfinished(&mut self) {
+        self.partials.clear();
+        let finals = &self.finals;
+        self.order.retain(|id| finals.contains_key(id));
+        self.commits_sent = self.finals_received;
+    }
+
     /// Appends the finals that are ready, in commit order, to the session text and returns `(item id, piece)`
     /// for each, the piece spaced as typed. Stops at the first item whose final has not arrived, unless
     /// `finishing`: then unfinished items are skipped.
@@ -466,7 +587,7 @@ impl Transcript {
 
 async fn run_session(
     app: AppHandle,
-    mut protocol: Box<dyn LiveProtocol>,
+    engine: Engine,
     mut audio_rx: mpsc::Receiver<AudioMsg>,
     mut control_rx: mpsc::Receiver<Control>,
     ctx: SessionCtx,
@@ -480,8 +601,20 @@ async fn run_session(
         ..Default::default()
     };
     let mut t = Transcript::new();
-    let outcome =
-        session_loop(&app, protocol.as_mut(), &mut audio_rx, &mut control_rx, &ctx, &mut metrics, &mut t).await;
+    let rate = match &engine {
+        Engine::Cloud(p) => p.sample_rate(),
+        Engine::Local(_) => local::RATE,
+    };
+    let mut diag = LiveDiagnostics::new(&ctx.provider, &ctx.model, "dictation", rate);
+    let host = AppHost { app: &app, ctx: &ctx };
+    let outcome = match engine {
+        Engine::Cloud(mut p) => {
+            let timeouts = Timeouts::default();
+            session_loop(&host, p.as_mut(), &mut audio_rx, &mut control_rx, &mut metrics, &mut t, &mut diag, timeouts)
+                .await
+        }
+        Engine::Local(l) => local_loop(&host, l, &mut audio_rx, &mut control_rx, &mut metrics, &mut t, &mut diag).await,
+    };
 
     // Drain any audio still queued so the capture worker can never block on a full channel.
     audio_rx.close();
@@ -501,28 +634,42 @@ async fn run_session(
         Ok(false) => ("cancelled", None),
         Err(e) => ("error", Some(e.to_string())),
     };
+    match &outcome {
+        Ok(_) => diag.enter(LiveStage::Completed),
+        Err(AppError::Provider(e)) => diag.fail(e.kind.as_str(), &e.message),
+        Err(e) => diag.fail(e.kind(), &e.to_string()),
+    }
+    // A session cancelled before it was ready proves nothing about the provider.
+    if outcome.is_err() || diag.setup_confirmed {
+        remember_outcome(&state, &diag, t.finals_received > 0);
+    }
 
     if outcome.is_ok() || !t.full_text.is_empty() {
         // Flush everything finalized (in order) for live mode; insert all for on-stop mode.
         if matches!(outcome, Ok(true)) {
             flush_inserts(&app, &ctx, &mut t, true).await;
-            if ctx.mode == "onStop" && !t.full_text.trim().is_empty() {
-                let text = t.full_text.trim().to_string();
+            if ctx.mode == "onStop" && !t.out_text.trim().is_empty() {
+                let text = t.out_text.trim().to_string();
                 insert_with_policy(&app, &ctx, &mut t, text).await;
             }
         }
     }
-    // After an error, finals that arrived but were waiting for an earlier utterance are kept: shown and saved,
-    // but not typed (B-22).
-    let mut untyped_finals = false;
-    if outcome.is_err() {
+    // After an error or a cancel, finals that arrived but were waiting for an earlier utterance are kept: shown and
+    // saved, but not typed (B-22).
+    let mut untyped_finals = !t.untyped.is_empty();
+    if !matches!(outcome, Ok(true)) {
         for (item_id, piece) in t.take_ready(true) {
+            t.outgoing.push_back(Outgoing { item_id, text: piece.trim().to_string(), formatting: None });
+        }
+        while let Some((item_id, text, _)) = t.next_out(true) {
             untyped_finals = true;
-            show_final(&app, &ctx, &item_id, piece.trim());
+            show_final(&app, &ctx, &item_id, &text);
         }
     }
     // Errors are reported once, through the final dictation state below.
-    let text = t.full_text.trim().to_string();
+    let text = t.out_text.trim().to_string();
+    let recognised = t.full_text.trim().to_string();
+    let no_words = text.is_empty();
     let ending = match outcome {
         Ok(true) => Ending::Finished,
         Ok(false) => Ending::Cancelled,
@@ -532,8 +679,9 @@ async fn run_session(
     {
         copy_to_clipboard(&app, &text);
     }
-    if !matches!(outcome, Ok(false)) && ctx.save_history && !text.is_empty() {
-        let title = format!("Dictation {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
+    if ctx.save_history && !text.is_empty() {
+        let when = chrono::Local::now().format("%Y-%m-%d %H:%M");
+        let title = format!("Dictation {when}{}", if ending == Ending::Cancelled { " (cancelled)" } else { "" });
         let segments: Vec<NewSegment> = t
             .order
             .iter()
@@ -541,6 +689,15 @@ async fn run_session(
             .filter(|s| !s.trim().is_empty())
             .map(|s| NewSegment { text: s.trim().to_string(), start_ms: None, end_ms: None, speaker: None })
             .collect();
+        let mut languages: Vec<String> = Vec::new();
+        for l in t.languages.iter().map(|l| crate::language::short(l)) {
+            if !languages.contains(&l) {
+                languages.push(l);
+            }
+        }
+        if languages.is_empty() {
+            languages = crate::language::detect(&text, &ctx.expected);
+        }
         let res = transcripts::insert_completed(
             &state.db,
             &NewTranscript {
@@ -548,16 +705,23 @@ async fn run_session(
                 source_type: "dictation".into(),
                 source_id: None,
                 source_path: None,
-                text: text.clone(),
-                detected_language: None,
+                text: recognised.clone(),
+                detected_language: (!languages.is_empty()).then(|| languages.join(", ")),
                 provider: ctx.provider.clone(),
                 model: ctx.model.clone(),
                 duration_ms: Some(ctx.started.elapsed().as_millis() as i64),
                 segments,
             },
         );
+        // The recognised words stay available as the original.
+        let res = res.and_then(|id| {
+            if text == recognised {
+                return Ok(());
+            }
+            transcripts::accept_enhanced(&state.db, &id, &text)
+        });
         match res {
-            Ok(_) => emit(&app, events::LIBRARY_CHANGED, ()),
+            Ok(()) => emit(&app, events::LIBRARY_CHANGED, ()),
             Err(e) => tracing::warn!("saving dictation failed: {e}"),
         }
     }
@@ -578,6 +742,8 @@ async fn run_session(
         DictationStatePayload {
             session_id: ctx.session_id.clone(),
             state: final_state,
+            stage: diag.stage(),
+            lag_ms: None,
             provider: ctx.provider.clone(),
             mode: ctx.mode.clone(),
             text: Some(text),
@@ -588,7 +754,7 @@ async fn run_session(
     crate::hotkeys::set_cancel_shortcut(&app, false);
     let app2 = app.clone();
     let session_id = ctx.session_id.clone();
-    let delay = widget_hide_delay(final_state);
+    let delay = widget_hide_delay(final_state, no_words);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(delay).await;
         let dictation = &app2.state::<AppState>().dictation;
@@ -602,272 +768,607 @@ async fn run_session(
 
 /// How long the widget stays up after a session ends. An error must stay readable while the main window may be
 /// hidden (the widget's own Hide button dismisses it earlier); a normal end clears quickly.
-fn widget_hide_delay(final_state: &str) -> Duration {
+fn widget_hide_delay(final_state: &str, no_words: bool) -> Duration {
     if final_state == "error" {
         Duration::from_secs(8)
+    } else if final_state == "idle" && no_words {
+        // "No words were recognised" has to be readable too.
+        Duration::from_secs(4)
     } else {
         Duration::from_millis(1400)
     }
 }
 
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+/// What the session loops need from the app. The app implements it with events, typing and the snapshot;
+/// tests implement it with plain vectors, so the loops run against mock servers without a window.
+trait Host: Sync {
+    fn state(&self, state: &'static str, stage: LiveStage, lag_ms: Option<u64>);
+    fn notice(&self, level: &'static str, message: &str);
+    fn partial(&self, item_id: &str, text: &str);
+    /// The session is ready for the first time.
+    fn listening(&self);
+    fn elapsed_ms(&self) -> u64;
+    fn flush(&self, t: &mut Transcript, finishing: bool) -> impl std::future::Future<Output = ()> + Send;
+}
 
-async fn connect(protocol: &dyn LiveProtocol) -> Result<Ws, ProviderError> {
-    let p = protocol.provider();
-    let req = protocol.request()?;
-    let fut = tokio_tungstenite::connect_async(req);
-    match tokio::time::timeout(Duration::from_secs(15), fut).await {
-        Err(_) => Err(ProviderError::new(p, ProviderErrorKind::Timeout, "Connecting to the live service timed out.")),
-        Ok(Err(e)) => Err(map_ws_error(p, e)),
-        Ok(Ok((ws, _resp))) => Ok(ws),
+struct AppHost<'a> {
+    app: &'a AppHandle,
+    ctx: &'a SessionCtx,
+}
+
+impl Host for AppHost<'_> {
+    fn state(&self, state: &'static str, stage: LiveStage, lag_ms: Option<u64>) {
+        emit_state(
+            self.app,
+            DictationStatePayload {
+                session_id: self.ctx.session_id.clone(),
+                state,
+                stage,
+                lag_ms,
+                provider: self.ctx.provider.clone(),
+                mode: self.ctx.mode.clone(),
+                text: None,
+                error: None,
+                device: Some(self.ctx.device.clone()),
+            },
+        );
+    }
+    fn notice(&self, level: &'static str, message: &str) {
+        notice(self.app, level, message);
+    }
+    fn partial(&self, item_id: &str, text: &str) {
+        events::emit_visible(
+            self.app,
+            events::TRANSCRIPTION_PARTIAL,
+            TextPayload { session_id: &self.ctx.session_id, item_id, text },
+        );
+        self.app.state::<AppState>().dictation.update_snapshot(|s| s.apply_partial(text));
+    }
+    fn listening(&self) {
+        crate::hotkeys::set_cancel_shortcut(self.app, true);
+    }
+    fn elapsed_ms(&self) -> u64 {
+        self.ctx.started.elapsed().as_millis() as u64
+    }
+    async fn flush(&self, t: &mut Transcript, finishing: bool) {
+        flush_inserts(self.app, self.ctx, t, finishing).await;
     }
 }
 
-fn map_ws_error(p: &str, e: tokio_tungstenite::tungstenite::Error) -> ProviderError {
-    use tokio_tungstenite::tungstenite::Error as E;
-    match e {
-        E::Http(resp) => {
-            let status = resp.status().as_u16();
-            let body = resp.body().as_ref().map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
-            ProviderError::from_status(p, status, &body)
+/// A connection lasts about ten minutes, so this allows many hours.
+const MAX_RECONNECTS: u32 = 120;
+/// Connections that break one after the other without a single confirmed phrase before the session gives up.
+const MAX_DROPS: u32 = 5;
+/// After the last audio, how long to wait for a provider that does not announce the end of its results.
+const QUIET_AFTER_END: Duration = Duration::from_millis(1500);
+const QUIET_AFTER_EVENT: Duration = Duration::from_millis(700);
+/// The same while speech was sent whose text has not arrived. The first words can take several seconds.
+const UNANSWERED_SPEECH: Duration = Duration::from_secs(8);
+const UNANSWERED_AFTER_EVENT: Duration = Duration::from_millis(2500);
+/// Audio kept for sending again after a broken connection.
+const REPLAY_SECS: usize = 60;
+const UNFINISHED: &str =
+    "The provider did not finalize the last words in time, so a few words may be missing. Unconfirmed text is not typed.";
+
+enum Sent {
+    Pcm { loud: bool, bytes: Vec<u8> },
+    Commit,
+}
+
+/// Audio that was sent but whose text has not arrived yet.
+struct Replay {
+    sent: VecDeque<Sent>,
+    bytes: usize,
+    max_bytes: usize,
+    /// Frames of silence that count as a pause between phrases (about half a second).
+    pause: usize,
+    floor: f64,
+}
+
+impl Replay {
+    fn new(rate: u32, frame_ms: u32) -> Self {
+        Self {
+            sent: VecDeque::new(),
+            bytes: 0,
+            max_bytes: rate as usize * 2 * REPLAY_SECS,
+            pause: (500 / frame_ms.max(1)).max(1) as usize,
+            floor: 100.0,
         }
-        E::Io(_) => ProviderError::new(
-            p,
-            ProviderErrorKind::Network,
-            "Could not reach the live service. Check your connection.",
-        ),
-        E::Tls(_) => ProviderError::new(p, ProviderErrorKind::Network, "Secure connection to the live service failed."),
-        E::ConnectionClosed | E::AlreadyClosed => {
-            ProviderError::new(p, ProviderErrorKind::Closed, "The live connection closed.")
+    }
+
+    fn audio(&mut self, pcm: &[u8]) {
+        let sum: f64 = pcm.chunks_exact(2).map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])).powi(2)).sum();
+        let rms = (sum / (pcm.len() / 2).max(1) as f64).sqrt();
+        // The quietest recent sound is the background; it may rise slowly.
+        self.floor = if rms < self.floor { rms.max(20.0) } else { (self.floor * 1.01).min(1000.0) };
+        let loud = rms > (self.floor * 3.0).max(200.0);
+        self.bytes += pcm.len();
+        self.sent.push_back(Sent::Pcm { loud, bytes: pcm.to_vec() });
+        while self.bytes > self.max_bytes {
+            self.pop();
         }
-        _ => ProviderError::new(p, ProviderErrorKind::Network, "Live connection error."),
+    }
+
+    fn pop(&mut self) -> bool {
+        match self.sent.pop_front() {
+            Some(Sent::Pcm { bytes, .. }) => {
+                self.bytes -= bytes.len();
+                true
+            }
+            Some(Sent::Commit) => false,
+            None => false,
+        }
+    }
+
+    /// A final arrived: its audio is done. With client commits that is everything up to the oldest commit; otherwise
+    /// everything up to the last pause, because what follows the pause belongs to the next phrase.
+    fn settled(&mut self, client_commits: bool) {
+        if client_commits {
+            while self.pop() {}
+            return;
+        }
+        let (mut run, mut keep_from) = (0, self.sent.len());
+        for (i, s) in self.sent.iter().enumerate() {
+            match s {
+                Sent::Pcm { loud: false, .. } => {
+                    run += 1;
+                    if run >= self.pause {
+                        keep_from = i + 1;
+                    }
+                }
+                _ => run = 0,
+            }
+        }
+        for _ in 0..keep_from {
+            self.pop();
+        }
+    }
+
+    /// At least 200 ms of sound clearly above the background.
+    fn has_speech(&self) -> bool {
+        let loud = self.sent.iter().filter(|s| matches!(s, Sent::Pcm { loud: true, .. })).count();
+        loud * 5 >= self.pause * 2
     }
 }
 
-/// Returns Ok(true) when finished normally, Ok(false) when cancelled.
-async fn session_loop(
-    app: &AppHandle,
+/// Failures of a running session that a new connection may solve. Refusals (key, quota, request) are final.
+fn can_recover(kind: ProviderErrorKind) -> bool {
+    use ProviderErrorKind::*;
+    matches!(kind, Server | Network | Timeout | SetupTimeout | Closed | SessionExpired)
+}
+
+fn no_partials(t: &Transcript) -> bool {
+    t.partials.values().all(|p| p.trim().is_empty())
+}
+
+/// A failed write usually means the server closed first: prefer its stated reason.
+async fn send_failure(
+    protocol: &mut dyn LiveProtocol,
+    diag: &mut LiveDiagnostics,
+    ws: &mut session::Ws,
+    e: tokio_tungstenite::tungstenite::Error,
+) -> ProviderError {
+    for _ in 0..20 {
+        match tokio::time::timeout(Duration::from_millis(500), ws.next()).await {
+            Ok(m) => {
+                if let Incoming::Closed(reason) = session::decode(protocol, diag, m) {
+                    return reason;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    session::map_ws_error(protocol.provider(), e)
+}
+
+/// Why the loop over one connection ended without ending the session.
+enum Next {
+    /// The provider announced the end of the connection and everything sent was settled.
+    Moved,
+    Broken(ProviderError),
+}
+
+/// Runs a cloud live session. Returns Ok(true) when finished normally, Ok(false) when cancelled.
+#[allow(clippy::too_many_arguments)]
+async fn session_loop<H: Host>(
+    host: &H,
     protocol: &mut dyn LiveProtocol,
     audio_rx: &mut mpsc::Receiver<AudioMsg>,
     control_rx: &mut mpsc::Receiver<Control>,
-    ctx: &SessionCtx,
     metrics: &mut LatencyMetrics,
     t: &mut Transcript,
+    diag: &mut LiveDiagnostics,
+    timeouts: Timeouts,
 ) -> AppResult<bool> {
-    let p = protocol.provider();
+    type At = tokio::time::Instant;
     let mut audio_since_commit = false;
+    let mut opened = false;
+    // The microphone has stopped; only results are awaited.
     let mut ending = false;
-    let mut end_deadline: Option<tokio::time::Instant> = None;
-    let mut reconnects = 0u32;
+    let mut replay = Replay::new(protocol.sample_rate(), protocol.frame_ms());
+    let mut drops = 0u32;
+    let mut finals_at_drop = 0u32;
 
-    'connection: loop {
-        let mut ws = tokio::select! {
-            r = connect(protocol) => r?,
-            Some(Control::Cancel) = control_rx.recv() => return Ok(false),
-        };
-        for m in protocol.setup_messages() {
-            ws.send(Message::Text(m.into())).await.map_err(|e| AppError::Provider(map_ws_error(p, e)))?;
-        }
-        // Wait for the session to be ready before sending audio (audio stays queued meanwhile).
-        let ready_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            tokio::select! {
-                msg = ws.next() => match msg {
-                    Some(Ok(Message::Text(txt))) => {
-                        let evs = protocol.parse(txt.as_str());
-                        let mut ready = false;
-                        for ev in evs {
-                            match ev {
-                                LiveEvent::Ready => ready = true,
-                                LiveEvent::Error(e) => return Err(AppError::Provider(e)),
-                                other => handle_event(app, ctx, metrics, t, other).await,
-                            }
-                        }
-                        if ready { break; }
-                    }
-                    Some(Ok(Message::Close(frame))) => {
-                        let (code, reason) = frame.map(|f| (u16::from(f.code), f.reason.as_str().to_string())).unwrap_or((1006, String::new()));
-                        return Err(AppError::Provider(close_error(p, code, &reason)));
-                    }
-                    Some(Ok(_)) => {}
-                    Some(Err(e)) => return Err(AppError::Provider(map_ws_error(p, e))),
-                    None => return Err(AppError::Provider(ProviderError::new(p, ProviderErrorKind::Closed, "The live connection closed during setup."))),
-                },
-                _ = tokio::time::sleep_until(ready_deadline) => {
-                    return Err(AppError::Provider(ProviderError::new(p, ProviderErrorKind::Timeout, "The live service did not confirm the session.")));
+    loop {
+        let mut failures = 0u32;
+        let (mut ws, extra) = loop {
+            let on_stage = |s| {
+                if opened {
+                    host.state("listening", LiveStage::Reconnecting, None)
+                } else {
+                    host.state("connecting", s, None)
                 }
-                Some(Control::Cancel) = control_rx.recv() => { let _ = ws.close(None).await; return Ok(false); }
+            };
+            let result = tokio::select! {
+                r = session::open(protocol, timeouts, diag, &on_stage) => r,
+                Some(Control::Cancel) = control_rx.recv() => return Ok(false),
+            };
+            let e = match result {
+                Ok(x) => break x,
+                Err(e) => e,
+            };
+            failures += 1;
+            // A refused resumption handle must not end the dictation: try once more without it.
+            let had_handle = protocol.forget_resume();
+            let transient = matches!(e.kind, ProviderErrorKind::Network | ProviderErrorKind::Server)
+                || (opened && can_recover(e.kind));
+            if failures >= if opened { 6 } else { 3 } || !(had_handle || transient) {
+                return Err(AppError::Provider(e));
+            }
+            tracing::info!("live connection attempt {failures} failed ({}), retrying", e.kind.as_str());
+            let jitter = u64::from(chrono::Utc::now().timestamp_subsec_millis() % 250);
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis((400 << (failures - 1)) + jitter)) => {}
+                Some(Control::Cancel) = control_rx.recv() => return Ok(false),
+            }
+        };
+        diag.enter(LiveStage::Streaming);
+        if !ending {
+            host.state("listening", LiveStage::Streaming, None);
+        }
+        if !opened {
+            opened = true;
+            metrics.socket_ready_ms = Some(host.elapsed_ms());
+            host.listening();
+        }
+        for ev in extra {
+            handle_event(host, metrics, t, ev).await;
+        }
+
+        let quiet_end = !protocol.client_commits() && !protocol.finishes_explicitly();
+        let mut end_deadline = At::now();
+        let mut settle_at = At::now();
+        // Set by goAway: (earliest, latest) time to move to a new connection. Audio waits in the queue meanwhile.
+        let mut drain: Option<(At, At)> = None;
+        // The end of the audio, still to be announced on this connection: `Some(pending speech)`.
+        let mut announce_end = ending.then_some(false);
+        let mut send_error = None;
+
+        // Audio whose text was lost with the previous connection (empty on the first one).
+        for s in &replay.sent {
+            let message = match s {
+                Sent::Pcm { bytes, .. } => protocol.audio_message(bytes),
+                Sent::Commit => match protocol.commit_message() {
+                    Some(c) => {
+                        t.commits_sent += 1;
+                        Message::Text(c.into())
+                    }
+                    None => continue,
+                },
+            };
+            if let Err(e) = ws.send(message).await {
+                send_error = Some(e);
+                break;
             }
         }
-        if metrics.socket_ready_ms.is_none() {
-            metrics.socket_ready_ms = Some(ctx.started.elapsed().as_millis() as u64);
-            emit_state(
-                app,
-                DictationStatePayload {
-                    session_id: ctx.session_id.clone(),
-                    state: "listening",
-                    provider: ctx.provider.clone(),
-                    mode: ctx.mode.clone(),
-                    text: None,
-                    error: None,
-                    device: Some(ctx.device.clone()),
-                },
-            );
-            crate::hotkeys::set_cancel_shortcut(app, true);
-        }
-        let mut go_away = false;
 
-        loop {
-            if ending && is_settled(protocol, t) {
+        let next = loop {
+            if let Some(e) = send_error.take() {
+                break Next::Broken(send_failure(protocol, diag, &mut ws, e).await);
+            }
+            if let Some(pending) = announce_end.take() {
+                ending = true;
+                let end = protocol.end_messages(pending);
+                if protocol.client_commits() && !end.is_empty() {
+                    t.commits_sent += 1;
+                    replay.sent.push_back(Sent::Commit);
+                }
+                for m in end {
+                    if let Err(e) = ws.send(Message::Text(m.into())).await {
+                        send_error = Some(e);
+                        break;
+                    }
+                }
+                let now = At::now();
+                end_deadline = now + Duration::from_secs(10);
+                settle_at = now + if replay.has_speech() { UNANSWERED_SPEECH } else { QUIET_AFTER_END };
+                diag.enter(LiveStage::Closing);
+                host.state("finishing", LiveStage::Closing, None);
+                continue;
+            }
+            if ending && protocol.client_commits() && t.finals_received >= t.commits_sent {
                 let _ = ws.close(None).await;
                 return Ok(true);
             }
-            let deadline = end_deadline.unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(3600));
+            let wake = if ending {
+                Some(if quiet_end && no_partials(t) { settle_at.min(end_deadline) } else { end_deadline })
+            } else {
+                drain.map(|(min, max)| if no_partials(t) { min } else { max })
+            };
             tokio::select! {
                 biased;
                 Some(Control::Cancel) = control_rx.recv() => {
                     let _ = ws.close(None).await;
                     return Ok(false);
                 }
-                msg = audio_rx.recv(), if !ending => {
-                    match msg {
-                        Some(AudioMsg::Pcm(bytes)) => {
-                            ws.send(Message::Text(protocol.audio_message(&bytes).into())).await
-                                .map_err(|e| AppError::Provider(map_ws_error(p, e)))?;
-                            audio_since_commit = true;
-                            if metrics.first_audio_sent_ms.is_none() {
-                                metrics.first_audio_sent_ms = Some(ctx.started.elapsed().as_millis() as u64);
-                            }
-                        }
-                        Some(AudioMsg::Commit) => {
-                            if protocol.client_commits() && audio_since_commit {
-                                if let Some(c) = protocol.commit_message() {
-                                    ws.send(Message::Text(c.into())).await.map_err(|e| AppError::Provider(map_ws_error(p, e)))?;
-                                    t.commits_sent += 1;
-                                }
-                                audio_since_commit = false;
-                            }
-                        }
-                        Some(AudioMsg::End { pending_speech }) => {
-                            let msgs = protocol.end_messages(pending_speech && audio_since_commit);
-                            if protocol.client_commits() && pending_speech && audio_since_commit {
-                                t.commits_sent += 1;
-                            }
-                            for m in msgs {
-                                ws.send(Message::Text(m.into())).await.map_err(|e| AppError::Provider(map_ws_error(p, e)))?;
-                            }
-                            ending = true;
-                            let grace = if protocol.client_commits() { 10 } else { 5 };
-                            end_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(grace));
-                            emit_state(app, DictationStatePayload {
-                                session_id: ctx.session_id.clone(), state: "finishing", provider: ctx.provider.clone(),
-                                mode: ctx.mode.clone(), text: None, error: None, device: Some(ctx.device.clone()),
-                            });
-                        }
-                        None => {
-                            ending = true;
-                            end_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(5));
+                msg = audio_rx.recv(), if !ending && drain.is_none() => match msg {
+                    Some(AudioMsg::Pcm(bytes)) => {
+                        replay.audio(&bytes);
+                        audio_since_commit = true;
+                        match ws.send(protocol.audio_message(&bytes)).await {
+                            Ok(()) => { metrics.first_audio_sent_ms.get_or_insert_with(|| host.elapsed_ms()); }
+                            Err(e) => send_error = Some(e),
                         }
                     }
-                }
-                msg = ws.next() => match msg {
-                    Some(Ok(Message::Text(txt))) => {
-                        for ev in protocol.parse(txt.as_str()) {
+                    Some(AudioMsg::Commit) => {
+                        if protocol.client_commits() && audio_since_commit {
+                            if let Some(c) = protocol.commit_message() {
+                                replay.sent.push_back(Sent::Commit);
+                                t.commits_sent += 1;
+                                send_error = ws.send(Message::Text(c.into())).await.err();
+                            }
+                            audio_since_commit = false;
+                        }
+                    }
+                    Some(AudioMsg::End { pending_speech }) => announce_end = Some(pending_speech && audio_since_commit),
+                    None => announce_end = Some(false),
+                },
+                msg = ws.next() => match session::decode(protocol, diag, msg) {
+                    Incoming::Nothing => {}
+                    Incoming::Events(evs) => {
+                        let mut broken = None;
+                        for ev in evs {
                             match ev {
                                 LiveEvent::Error(e) => {
-                                    let _ = ws.close(None).await;
-                                    return Err(AppError::Provider(e));
+                                    broken = Some(e);
+                                    break;
                                 }
-                                LiveEvent::GoAway => go_away = true,
-                                LiveEvent::Ready => {}
-                                other => handle_event(app, ctx, metrics, t, other).await,
+                                LiveEvent::Finished => {
+                                    if ending {
+                                        let _ = ws.close(None).await;
+                                        return Ok(true);
+                                    }
+                                    broken = Some(ProviderError::new(
+                                        protocol.provider(),
+                                        ProviderErrorKind::SessionExpired,
+                                        "The provider ended the session early.",
+                                    ));
+                                    break;
+                                }
+                                LiveEvent::GoAway => {
+                                    if !ending && drain.is_none() && protocol.can_reconnect() && diag.reconnects < MAX_RECONNECTS {
+                                        // Ask for the words still being recognised, then move to a new connection.
+                                        for m in protocol.end_messages(false) {
+                                            let _ = ws.send(Message::Text(m.into())).await;
+                                        }
+                                        let now = At::now();
+                                        let wait = if replay.has_speech() { UNANSWERED_AFTER_EVENT } else { QUIET_AFTER_END };
+                                        drain = Some((now + wait, now + Duration::from_secs(4)));
+                                    }
+                                }
+                                other => {
+                                    let is_final = matches!(other, LiveEvent::Final { .. });
+                                    handle_event(host, metrics, t, other).await;
+                                    if is_final {
+                                        // After goAway the provider was asked to finish everything it had.
+                                        if drain.is_some() && !protocol.client_commits() {
+                                            while !replay.sent.is_empty() {
+                                                replay.pop();
+                                            }
+                                        } else {
+                                            replay.settled(protocol.client_commits());
+                                        }
+                                    }
+                                    let now = At::now();
+                                    settle_at = now + if replay.has_speech() { UNANSWERED_AFTER_EVENT } else { QUIET_AFTER_EVENT };
+                                    if let Some((min, max)) = drain.as_mut() {
+                                        *min = (now + QUIET_AFTER_EVENT).min(*max);
+                                    }
+                                }
                             }
                         }
+                        if let Some(e) = broken {
+                            let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                            break Next::Broken(e);
+                        }
                     }
-                    Some(Ok(Message::Close(frame))) => {
-                        if ending {
+                    Incoming::Closed(e) => {
+                        let unfinished = !no_partials(t)
+                            || t.finals_received < t.commits_sent
+                            || replay.has_speech()
+                            || (ending && protocol.finishes_explicitly());
+                        if !unfinished && ending {
                             return Ok(true);
                         }
-                        if go_away && protocol.can_resume() && reconnects < 20 {
-                            reconnects += 1;
-                            tracing::info!("live session resuming after goAway");
-                            continue 'connection;
+                        if !unfinished && drain.is_some() {
+                            break Next::Moved;
                         }
-                        let (code, reason) = frame.map(|f| (u16::from(f.code), f.reason.as_str().to_string())).unwrap_or((1006, String::new()));
-                        return Err(AppError::Provider(close_error(p, code, &reason)));
-                    }
-                    Some(Ok(_)) => {}
-                    Some(Err(e)) => {
-                        if ending { return Ok(true); }
-                        if go_away && protocol.can_resume() && reconnects < 20 {
-                            reconnects += 1;
-                            continue 'connection;
-                        }
-                        return Err(AppError::Provider(map_ws_error(p, e)));
-                    }
-                    None => {
-                        if ending { return Ok(true); }
-                        if go_away && protocol.can_resume() && reconnects < 20 {
-                            reconnects += 1;
-                            continue 'connection;
-                        }
-                        return Err(AppError::Provider(ProviderError::new(p, ProviderErrorKind::Closed, "The live connection closed unexpectedly.")));
+                        break Next::Broken(e);
                     }
                 },
-                _ = tokio::time::sleep_until(deadline), if end_deadline.is_some() => {
-                    if !is_settled(protocol, t) {
-                        notice(app, "warning", "The provider did not finalize the last words in time; the latest partial text was discarded.");
+                _ = t.formatted() => host.flush(t, false).await,
+                _ = tokio::time::sleep_until(wake.unwrap_or_else(At::now)), if wake.is_some() => {
+                    let unfinished = !no_partials(t) || t.finals_received < t.commits_sent;
+                    if ending && (unfinished || protocol.finishes_explicitly()) {
+                        host.notice("warning", UNFINISHED);
+                        t.partials.clear();
                     }
-                    let _ = ws.close(None).await;
-                    return Ok(true);
+                    let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                    if ending {
+                        return Ok(true);
+                    }
+                    tracing::info!("live session moving to a new connection after goAway");
+                    if unfinished || replay.has_speech() {
+                        break Next::Broken(ProviderError::new(
+                            protocol.provider(),
+                            ProviderErrorKind::SessionExpired,
+                            "The connection reached its time limit.",
+                        ));
+                    }
+                    break Next::Moved;
+                }
+            }
+        };
+
+        diag.reconnects += 1;
+        match next {
+            Next::Moved => {
+                while !replay.sent.is_empty() {
+                    replay.pop();
+                }
+                audio_since_commit = false;
+            }
+            Next::Broken(e) => {
+                if t.finals_received > finals_at_drop {
+                    drops = 0;
+                }
+                finals_at_drop = t.finals_received;
+                drops += 1;
+                if !can_recover(e.kind) || diag.reconnects > MAX_RECONNECTS {
+                    return Err(AppError::Provider(e));
+                }
+                // After the microphone stopped, the user is waiting: try less often.
+                if drops > if ending { 2 } else { MAX_DROPS } {
+                    if ending && matches!(e.kind, ProviderErrorKind::Closed | ProviderErrorKind::SessionExpired) {
+                        // The provider has nothing more to say; what was confirmed is kept.
+                        host.notice("warning", UNFINISHED);
+                        t.partials.clear();
+                        return Ok(true);
+                    }
+                    return Err(AppError::Provider(e));
+                }
+                tracing::info!(
+                    "live connection lost ({}), reconnecting and sending the unanswered audio again",
+                    e.kind.as_str()
+                );
+                // The audio is sent again, so the old server-side session must not be continued.
+                protocol.forget_resume();
+                t.drop_unfinished();
+                host.state(if ending { "finishing" } else { "listening" }, LiveStage::Reconnecting, None);
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(200 << drops.min(5))) => {}
+                    Some(Control::Cancel) = control_rx.recv() => return Ok(false),
                 }
             }
         }
     }
 }
 
-fn is_settled(protocol: &dyn LiveProtocol, t: &Transcript) -> bool {
-    if protocol.client_commits() {
-        t.finals_received >= t.commits_sent
-    } else {
-        t.partials.values().all(|p| p.trim().is_empty())
+/// Audio (in 100 ms frames) the local engine may fall behind by before capture is slowed down and reported.
+const LOCAL_QUEUE_FRAMES: usize = 600;
+
+/// Runs an on-device session: recognition happens on its own thread, never on an audio or UI thread.
+async fn local_loop<H: Host>(
+    host: &H,
+    engine: LocalLive,
+    audio_rx: &mut mpsc::Receiver<AudioMsg>,
+    control_rx: &mut mpsc::Receiver<Control>,
+    metrics: &mut LatencyMetrics,
+    t: &mut Transcript,
+    diag: &mut LiveDiagnostics,
+) -> AppResult<bool> {
+    diag.enter(LiveStage::LoadingModel);
+    host.state("connecting", LiveStage::LoadingModel, None);
+    let (tx, rx) = mpsc::channel::<AudioMsg>(LOCAL_QUEUE_FRAMES);
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<LiveEvent>();
+    std::thread::Builder::new()
+        .name("local-asr".into())
+        .spawn(move || engine.run(rx, ev_tx))
+        .map_err(|e| AppError::Internal(format!("could not start the local speech engine: {e}")))?;
+
+    // Dropping `tx` (on every return) makes the engine thread stop and release the model.
+    let mut tx = Some(tx);
+    let mut ready = false;
+    let mut waiting: Option<AudioMsg> = None;
+    let mut shown_lag = 0u64;
+    loop {
+        let queue = tx.clone();
+        let reserve = async {
+            match &queue {
+                Some(q) => q.clone().reserve_owned().await.ok(),
+                None => None,
+            }
+        };
+        tokio::select! {
+            biased;
+            Some(Control::Cancel) = control_rx.recv() => return Ok(false),
+            ev = ev_rx.recv() => match ev {
+                Some(LiveEvent::Ready) => {
+                    ready = true;
+                    metrics.socket_ready_ms = Some(host.elapsed_ms());
+                    diag.setup_confirmed = true;
+                    diag.enter(LiveStage::Ready);
+                    diag.enter(LiveStage::Streaming);
+                    if tx.is_some() {
+                        host.state("listening", LiveStage::Streaming, None);
+                    }
+                    host.listening();
+                }
+                Some(LiveEvent::Error(e)) => return Err(AppError::Provider(e)),
+                Some(LiveEvent::Finished) => return Ok(true),
+                Some(other) => handle_event(host, metrics, t, other).await,
+                None => return Err(AppError::Provider(ProviderError::new(
+                    "local", ProviderErrorKind::Server, "The local speech engine stopped unexpectedly."))),
+            },
+            msg = audio_rx.recv(), if waiting.is_none() && tx.is_some() => {
+                metrics.first_audio_sent_ms.get_or_insert_with(|| host.elapsed_ms());
+                waiting = Some(msg.unwrap_or(AudioMsg::End { pending_speech: false }));
+            }
+            permit = reserve, if waiting.is_some() && tx.is_some() => {
+                // No permit: the engine has stopped; its last event says why.
+                let Some(permit) = permit else { tx = None; continue };
+                let Some(msg) = waiting.take() else { continue };
+                let last = matches!(msg, AudioMsg::End { .. });
+                permit.send(msg);
+                let lag = queue.as_ref().map(|q| (q.max_capacity() - q.capacity()) as u64 * 100).unwrap_or(0);
+                if last {
+                    tx = None;
+                    diag.enter(LiveStage::Closing);
+                    host.state("finishing", LiveStage::Closing, (lag >= 1000).then_some(lag));
+                } else if ready && lag / 1000 != shown_lag / 1000 {
+                    // Say when recognition is behind the speaker, once per second of change.
+                    shown_lag = lag;
+                    host.state("listening", LiveStage::Streaming, (lag >= 1000).then_some(lag));
+                }
+            }
+        }
     }
 }
 
-async fn handle_event(
-    app: &AppHandle,
-    ctx: &SessionCtx,
-    metrics: &mut LatencyMetrics,
-    t: &mut Transcript,
-    ev: LiveEvent,
-) {
+async fn handle_event<H: Host>(host: &H, metrics: &mut LatencyMetrics, t: &mut Transcript, ev: LiveEvent) {
     match ev {
         LiveEvent::Partial { item_id, text } => {
             if !t.on_partial(item_id.clone(), text.clone()) {
                 return;
             }
-            if metrics.first_partial_ms.is_none() {
-                metrics.first_partial_ms = Some(ctx.started.elapsed().as_millis() as u64);
-            }
-            emit(
-                app,
-                events::TRANSCRIPTION_PARTIAL,
-                TextPayload { session_id: &ctx.session_id, item_id: &item_id, text: &text },
-            );
-            app.state::<AppState>().dictation.update_snapshot(|s| s.apply_partial(&text));
+            metrics.first_partial_ms.get_or_insert_with(|| host.elapsed_ms());
+            host.partial(&item_id, &text);
         }
         LiveEvent::Committed { item_id } => t.on_committed(item_id),
         LiveEvent::Final { item_id, text } => {
-            if !t.on_final(item_id.clone(), text.clone()) {
+            if !t.on_final(item_id, text) {
                 return;
             }
-            if metrics.first_final_ms.is_none() {
-                metrics.first_final_ms = Some(ctx.started.elapsed().as_millis() as u64);
-            }
-            flush_inserts(app, ctx, t, false).await;
+            metrics.first_final_ms.get_or_insert_with(|| host.elapsed_ms());
+            host.flush(t, false).await;
         }
-        LiveEvent::Warning(w) => notice(app, "warning", w),
-        LiveEvent::Ready | LiveEvent::GoAway | LiveEvent::Error(_) => {}
+        LiveEvent::Language(code) => {
+            if !t.languages.contains(&code) {
+                t.languages.push(code);
+            }
+        }
+        LiveEvent::Warning(w) => host.notice("warning", &w),
+        LiveEvent::Ready | LiveEvent::GoAway | LiveEvent::Finished | LiveEvent::Error(_) => {}
     }
 }
 
@@ -876,59 +1377,152 @@ async fn handle_event(
 /// Finals are shown (app, widget snapshot) in the same order as they are typed, not in arrival order: a provider
 /// may finish a later utterance first.
 async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, finishing: bool) {
+    let mut before = t.full_text.clone();
     for (item_id, piece) in t.take_ready(finishing) {
-        show_final(app, ctx, &item_id, piece.trim());
+        let text = piece.trim().to_string();
+        let formatting = ctx.smart.as_ref().and_then(|s| s.start(&before, &text));
+        before.push_str(&piece);
+        t.outgoing.push_back(Outgoing { item_id, text, formatting });
+    }
+    loop {
+        let Some((item_id, text, piece)) = t.next_out(false) else {
+            if finishing && !t.outgoing.is_empty() {
+                // Each phrase has its own time limit, and they are formatted at the same time.
+                t.formatted().await;
+                continue;
+            }
+            break;
+        };
+        show_final(app, ctx, &item_id, &text);
         if ctx.mode == "live" {
-            insert_with_policy(app, ctx, t, piece).await;
+            t.untyped.push_str(&piece);
         }
+    }
+    if t.untyped.is_empty() || (ctx.hold && !finishing) {
+        return;
+    }
+    // Each try waits about 1.5 s for the shortcut keys to be released.
+    for _ in 0..if finishing { 4 } else { 1 } {
+        let text = std::mem::take(&mut t.untyped);
+        insert_with_policy(app, ctx, t, text).await;
+        if t.untyped.is_empty() {
+            return;
+        }
+    }
+    if finishing {
+        t.insertion_failed = true;
     }
 }
 
+/// Builds the live adapter for a cloud provider from the current settings.
+fn build_protocol(settings: &AppSettings, provider: &str, key: String) -> AppResult<Box<dyn LiveProtocol>> {
+    let opts = TranscriptionOptions::new(&settings.voice.language, settings.voice.vocabulary.clone());
+    let model = settings.ai.model_for(provider, "live").to_string();
+    if model.is_empty() {
+        return Err(AppError::Validation("Set a live transcription model under AI Providers.".into()));
+    }
+    Ok(match provider {
+        "openai" => Box::new(OpenAiLive::new(key, model, &opts, settings.ai.openai_live_delay.clone())),
+        "gemini" => Box::new(GeminiLive::new(key, model, &opts)),
+        "qwen" => Box::new(QwenLive::new(key, model, &opts, &settings.ai.qwen_region)),
+        _ => return Err(AppError::Validation("This provider has no live transcription.".into())),
+    })
+}
+
+/// Opens a live session, waits for the confirmation and closes it. Sends no audio.
+pub async fn test_session(app: &AppHandle, provider: &str) -> AppResult<LiveDiagnostics> {
+    let state = app.state::<AppState>();
+    if state.dictation.is_active() {
+        return Err(AppError::Busy("Stop voice typing before testing a live session.".into()));
+    }
+    let secret = SecretProvider::parse(provider)?;
+    let mut protocol = build_protocol(&state.settings(), provider, security::require_key(secret)?)?;
+    let mut diag = LiveDiagnostics::new(provider, protocol.model(), "session test (no audio)", protocol.sample_rate());
+    let result = match session::open(protocol.as_mut(), Timeouts::default(), &mut diag, &|_| {}).await {
+        Ok((mut ws, _)) => {
+            diag.enter(LiveStage::Closing);
+            let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
+            diag.enter(LiveStage::Completed);
+            Ok(())
+        }
+        Err(e) => {
+            diag.fail(e.kind.as_str(), &e.message);
+            Err(AppError::Provider(e))
+        }
+    };
+    remember_outcome(&state, &diag, false);
+    result.map(|_| diag)
+}
+
+/// Keeps the diagnostics for "Copy diagnostics" and records which levels this session proved.
+fn remember_outcome(state: &AppState, diag: &LiveDiagnostics, got_text: bool) {
+    if diag.provider != "local" {
+        if let Err(e) = provider_tests::record_live(&state.db, diag, got_text) {
+            tracing::warn!("could not store the live session status: {e}");
+        }
+    }
+    if let Ok(mut d) = state.dictation.last_diagnostics.lock() {
+        *d = Some(diag.clone());
+    }
+}
+
+/// Types `text`, or puts it back into `t.untyped` when shortcut keys are still held.
 async fn insert_with_policy(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, text: String) {
     let original = ctx.target;
     let policy = ctx.target_policy.clone();
-    let res = tauri::async_runtime::spawn_blocking(move || -> AppResult<(InsertOutcome, &'static str)> {
-        let Some(orig) = original.filter(|w| insertion::is_valid(*w) && !insertion::belongs_to_current_process(*w))
-        else {
-            return Ok((InsertOutcome::NoTarget, "preview"));
-        };
+    let retry = text.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || -> AppResult<InsertOutcome> {
+        let start = original.filter(|w| insertion::is_valid(*w) && !insertion::belongs_to_current_process(*w));
         let current = insertion::foreground();
-        let target = match current {
-            Some(c) if c == orig => orig,
-            Some(c) if insertion::belongs_to_current_process(c) => {
-                // The user clicked our widget/window: give focus back to the original target.
-                insertion::focus(orig);
-                std::thread::sleep(Duration::from_millis(120));
-                orig
-            }
-            Some(c) if policy == "current" => c,
-            _ => return Ok((InsertOutcome::NoTarget, "focus-changed")),
+        let focus = match current {
+            None => Focus::None,
+            Some(c) if Some(c) == start => Focus::Start,
+            Some(c) if insertion::belongs_to_current_process(c) => Focus::Voiscrption,
+            Some(_) => Focus::Other,
         };
-        Ok((insertion::insert_text(Some(target), &text)?, "ok"))
+        match insertion::destination(start.is_some(), focus, &policy) {
+            Destination::Focused => insertion::insert_text(current, &text),
+            Destination::BackToStart => {
+                if let Some(s) = start {
+                    insertion::focus(s);
+                    std::thread::sleep(Duration::from_millis(120));
+                }
+                insertion::insert_text(start, &text)
+            }
+            Destination::KeepHere => Ok(InsertOutcome::NoTarget),
+        }
     })
     .await;
+    let tail = if ctx.clipboard_fallback {
+        "Your words will be copied when you stop, so you can paste them."
+    } else {
+        "The text is kept in Voiscrption."
+    };
     match res {
-        Ok(Ok((InsertOutcome::Inserted, _))) => t.inserted_any = true,
-        Ok(Ok((InsertOutcome::SkippedPassword, _))) => {
+        Ok(Ok(InsertOutcome::Inserted)) => t.inserted_any = true,
+        Ok(Ok(InsertOutcome::KeysHeld)) => t.untyped.insert_str(0, &retry),
+        Ok(Ok(InsertOutcome::SkippedPassword)) => {
             notice(app, "warning", "Text was not typed because a password field has focus. It is kept in Voiscrption.")
         }
-        Ok(Ok((InsertOutcome::FocusChanged, _))) | Ok(Ok((InsertOutcome::NoTarget, "focus-changed"))) => {
-            if !t.preview_notice_sent {
-                t.preview_notice_sent = true;
+        Ok(Ok(InsertOutcome::Elevated)) => {
+            if !t.insertion_failed {
+                t.insertion_failed = true;
                 notice(
                     app,
-                    "info",
-                    "The focused window changed, so text was kept in Voiscrption (see Voice Typing > target window).",
+                    "warning",
+                    format!(
+                        "This app runs as administrator. To type into it, turn on \"Type into administrator apps\" in Settings. {tail}"
+                    ),
                 );
             }
         }
-        Ok(Ok((InsertOutcome::NoTarget, reason))) => {
+        Ok(Ok(InsertOutcome::FocusChanged | InsertOutcome::NoTarget)) => {
             if !t.preview_notice_sent {
                 t.preview_notice_sent = true;
-                let msg = if reason == "focus-changed" {
-                    "The focused window changed, so text was kept in Voiscrption (see Settings > Voice typing)."
+                let msg = if ctx.target_policy == "current" {
+                    "These words are shown here only. Click into a text box in another app and the next words are typed there."
                 } else {
-                    "No other app was focused when dictation started, so the text is shown here only."
+                    "These words are shown here only, because text is typed only into the app where you started."
                 };
                 notice(app, "info", msg);
             }
@@ -937,11 +1531,6 @@ async fn insert_with_policy(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcrip
             tracing::warn!("text insertion failed: {}", e.kind());
             if !t.insertion_failed {
                 t.insertion_failed = true;
-                let tail = if ctx.clipboard_fallback {
-                    "The session text will be copied to the clipboard when you stop."
-                } else {
-                    "The text is kept in Voiscrption."
-                };
                 notice(app, "warning", format!("{e} {tail}"));
             }
         }
@@ -999,6 +1588,8 @@ mod tests {
         DictationStatePayload {
             session_id: "s".into(),
             state,
+            stage: LiveStage::Idle,
+            lag_ms: None,
             provider: "openai".into(),
             mode: "live".into(),
             text: None,
@@ -1011,8 +1602,12 @@ mod tests {
     fn snapshot_follows_a_session_and_resets_on_the_next() {
         let mut s = DictationSnapshot::default();
         s.apply_state(&payload("connecting"));
-        assert!(s.started_at_ms.is_some());
+        assert!(s.started_at_ms.is_none(), "connecting is not listening: the timer has not started");
         s.apply_state(&payload("listening"));
+        let started = s.started_at_ms;
+        assert!(started.is_some());
+        s.apply_state(&payload("listening"));
+        assert_eq!(s.started_at_ms, started, "a reconnect does not restart the timer");
         s.apply_partial("hel");
         s.apply_final("Hello.");
         s.apply_partial("wor");
@@ -1023,8 +1618,9 @@ mod tests {
         s.apply_state(&payload("idle"));
         assert_eq!(s.partial, "", "a finished session shows no unconfirmed words");
         assert_eq!(s.state.as_ref().unwrap().state, "idle");
-        s.apply_state(&payload("connecting"));
+        s.apply_state(&DictationStatePayload { session_id: "next".into(), ..payload("connecting") });
         assert_eq!(s.final_text, "", "a new session starts empty");
+        assert!(s.started_at_ms.is_none());
     }
 
     #[test]
@@ -1037,6 +1633,396 @@ mod tests {
         assert!(s.final_text.ends_with("wörds"));
         s.apply_final("   ");
         assert!(s.final_text.ends_with("wörds"), "blank finals are ignored");
+    }
+
+    /// Host that records what the session loops report.
+    #[derive(Default)]
+    struct TestHost {
+        log: Mutex<Vec<String>>,
+        typed: Mutex<Vec<String>>,
+    }
+    impl TestHost {
+        fn has(&self, s: &str) -> bool {
+            self.log.lock().unwrap().iter().any(|l| l.contains(s))
+        }
+        fn typed(&self) -> String {
+            self.typed.lock().unwrap().concat()
+        }
+    }
+    impl Host for TestHost {
+        fn state(&self, state: &'static str, stage: LiveStage, lag: Option<u64>) {
+            self.log.lock().unwrap().push(format!("{state}/{stage:?}/{lag:?}"));
+        }
+        fn notice(&self, level: &'static str, m: &str) {
+            self.log.lock().unwrap().push(format!("{level}: {m}"));
+        }
+        fn partial(&self, _: &str, text: &str) {
+            self.log.lock().unwrap().push(format!("partial {text}"));
+        }
+        fn listening(&self) {}
+        fn elapsed_ms(&self) -> u64 {
+            1
+        }
+        async fn flush(&self, t: &mut Transcript, finishing: bool) {
+            let pieces: Vec<String> = t.take_ready(finishing).into_iter().map(|(_, p)| p).collect();
+            self.typed.lock().unwrap().extend(pieces);
+        }
+    }
+
+    use crate::transcription::session::tests::{bind, gemini, Redirect};
+    use tokio::net::TcpListener;
+
+    type Server = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    fn bin(s: &str) -> Message {
+        Message::Binary(s.as_bytes().to_vec().into())
+    }
+    fn fin(s: &str) -> Message {
+        bin(&format!(r#"{{"serverContent":{{"inputTranscription":{{"text":"{s}"}}}}}}"#))
+    }
+    fn interim(s: &str) -> Message {
+        bin(&format!(r#"{{"serverContent":{{"interimInputTranscription":{{"text":"{s}"}}}}}}"#))
+    }
+    fn timeouts() -> Timeouts {
+        Timeouts { connect: Duration::from_secs(3), setup: Duration::from_millis(600) }
+    }
+
+    /// Accepts a connection, checks that the setup comes first, confirms it and returns the setup text.
+    async fn accept(l: &TcpListener) -> (Server, String) {
+        let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+        let setup = ws.next().await.unwrap().unwrap().into_text().unwrap().to_string();
+        assert!(setup.contains("\"setup\""));
+        ws.send(bin(r#"{"setupComplete":{}}"#)).await.unwrap();
+        (ws, setup)
+    }
+    /// Reads client messages until one contains `needle`; returns how many audio frames came before it.
+    async fn read_until(ws: &mut Server, needle: &str) -> usize {
+        let mut audio = 0;
+        while let Some(Ok(m)) = ws.next().await {
+            let m = m.into_text().unwrap().to_string();
+            if m.contains(needle) {
+                return audio;
+            }
+            audio += usize::from(m.contains("audio/pcm"));
+        }
+        panic!("client left before sending {needle}");
+    }
+
+    async fn run_gemini(
+        url: String,
+        host: &TestHost,
+        mut audio: mpsc::Receiver<AudioMsg>,
+        mut control: mpsc::Receiver<Control>,
+    ) -> (AppResult<bool>, Transcript, LiveDiagnostics) {
+        let mut p = gemini(&url);
+        let mut t = Transcript::new();
+        let mut d = LiveDiagnostics::new("gemini", "m", "dictation", 16_000);
+        let mut m = LatencyMetrics::default();
+        let r = session_loop(host, &mut p, &mut audio, &mut control, &mut m, &mut t, &mut d, timeouts()).await;
+        (r, t, d)
+    }
+
+    #[tokio::test]
+    async fn a_binary_gemini_session_types_each_final_once() {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(50);
+        let (_c, crx) = mpsc::channel(1);
+        for _ in 0..5 {
+            tx.try_send(AudioMsg::Pcm(vec![0; 3200])).unwrap();
+        }
+        tx.try_send(AudioMsg::End { pending_speech: true }).unwrap();
+        let server = tokio::spawn(async move {
+            let (mut ws, _) = accept(&l).await;
+            assert_eq!(read_until(&mut ws, "audioStreamEnd").await, 5);
+            // The last words arrive only after the microphone stopped: they must still be kept.
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            ws.send(interim("hello wor")).await.unwrap();
+            ws.send(fin("Hello world.")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        let host = TestHost::default();
+        let (r, t, d) = run_gemini(url, &host, rx, crx).await;
+        assert!(r.unwrap());
+        assert_eq!(host.typed(), "Hello world.");
+        assert_eq!(t.finals_received, 1);
+        assert!(d.setup_confirmed && d.binary_frames >= 3);
+        assert!(host.has("connecting/AwaitingSetupComplete") && host.has("listening/Streaming"));
+        assert!(host.has("finishing/Closing") && host.has("partial hello wor"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn go_away_moves_to_a_new_connection_without_losing_audio() {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(200);
+        let (_c, crx) = mpsc::channel(1);
+        let server = tokio::spawn(async move {
+            let (mut ws, setup) = accept(&l).await;
+            assert!(!setup.contains("handle"));
+            ws.send(bin(r#"{"sessionResumptionUpdate":{"newHandle":"h-1","resumable":true}}"#)).await.unwrap();
+            ws.send(interim("first sen")).await.unwrap();
+            ws.send(bin(r#"{"goAway":{"timeLeft":"50s"}}"#)).await.unwrap();
+            let before = read_until(&mut ws, "audioStreamEnd").await;
+            ws.send(fin("First sentence.")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+            // A refused handle: the client must try again without it.
+            let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            let setup = ws.next().await.unwrap().unwrap().into_text().unwrap().to_string();
+            assert!(setup.contains("h-1"), "the stored handle is used first");
+            ws.send(bin(r#"{"error":{"message":"handle expired"}}"#)).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+            let (mut ws, setup) = accept(&l).await;
+            assert!(!setup.contains("h-1"));
+            let after = read_until(&mut ws, "audioStreamEnd").await;
+            ws.send(fin("Second sentence.")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+            before + after
+        });
+        let feeder = tokio::spawn(async move {
+            for _ in 0..60 {
+                tx.send(AudioMsg::Pcm(vec![0; 320])).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            tx.send(AudioMsg::End { pending_speech: true }).await.unwrap();
+        });
+        let host = TestHost::default();
+        let (r, _, d) = run_gemini(url, &host, rx, crx).await;
+        assert!(r.unwrap());
+        assert_eq!(host.typed(), "First sentence. Second sentence.");
+        assert_eq!(server.await.unwrap(), 60, "every captured frame reached one of the connections");
+        assert_eq!(d.reconnects, 1);
+        assert!(host.has("listening/Reconnecting"));
+        feeder.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failure_keeps_confirmed_text_and_the_reason() {
+        use tokio_tungstenite::tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
+        let (l, url) = bind().await;
+        let (_tx, rx) = mpsc::channel(5);
+        let (_c, crx) = mpsc::channel(1);
+        tokio::spawn(async move {
+            let (mut ws, _) = accept(&l).await;
+            ws.send(fin("Kept.")).await.unwrap();
+            let f = CloseFrame { code: CloseCode::Error, reason: "You exceeded your current quota".into() };
+            ws.close(Some(f)).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        let host = TestHost::default();
+        let (r, t, d) = run_gemini(url, &host, rx, crx).await;
+        assert!(matches!(r, Err(AppError::Provider(e)) if e.kind == ProviderErrorKind::Quota));
+        assert_eq!(t.full_text, "Kept.");
+        assert_eq!(d.close_code, Some(1011));
+    }
+
+    fn loud() -> AudioMsg {
+        AudioMsg::Pcm((0..1600).flat_map(|i| (if i % 40 < 20 { 6000i16 } else { -6000 }).to_le_bytes()).collect())
+    }
+    fn quiet() -> AudioMsg {
+        AudioMsg::Pcm(vec![0; 3200])
+    }
+    async fn close_busy(ws: &mut Server) {
+        use tokio_tungstenite::tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
+        let reason = "This model is currently experiencing high demand. Please try again later.";
+        let _ = ws.close(Some(CloseFrame { code: CloseCode::Error, reason: reason.into() })).await;
+        while let Some(Ok(_)) = ws.next().await {}
+    }
+
+    /// Hold to talk: a short phrase is over before Gemini answers, and its text takes seconds to arrive.
+    #[tokio::test]
+    async fn a_short_phrase_waits_for_its_late_text() {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(50);
+        let (_c, crx) = mpsc::channel(1);
+        for m in [quiet(), loud(), loud(), loud(), loud(), quiet()] {
+            tx.try_send(m).unwrap();
+        }
+        tx.try_send(AudioMsg::End { pending_speech: true }).unwrap();
+        tokio::spawn(async move {
+            let (mut ws, _) = accept(&l).await;
+            read_until(&mut ws, "audioStreamEnd").await;
+            tokio::time::sleep(Duration::from_millis(3000)).await;
+            ws.send(fin("Short phrase.")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        let host = TestHost::default();
+        let (r, _, _) = run_gemini(url, &host, rx, crx).await;
+        assert!(r.unwrap());
+        assert_eq!(host.typed(), "Short phrase.");
+    }
+
+    #[tokio::test]
+    async fn an_overloaded_provider_is_reconnected_and_gets_the_unanswered_audio_again() {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(50);
+        let (_c, crx) = mpsc::channel(1);
+        let server = tokio::spawn(async move {
+            let (mut ws, _) = accept(&l).await;
+            ws.send(bin(r#"{"sessionResumptionUpdate":{"newHandle":"h-1","resumable":true}}"#)).await.unwrap();
+            for _ in 0..4 {
+                ws.next().await.unwrap().unwrap();
+            }
+            ws.send(fin("First.")).await.unwrap();
+            for _ in 0..3 {
+                ws.next().await.unwrap().unwrap();
+            }
+            ws.send(interim("sec")).await.unwrap();
+            close_busy(&mut ws).await;
+            // Busy again right after the setup.
+            let (mut ws, setup) = accept(&l).await;
+            assert!(!setup.contains("h-1"), "audio is sent again, so the old session is not continued");
+            close_busy(&mut ws).await;
+            let (mut ws, _) = accept(&l).await;
+            let frames = read_until(&mut ws, "audioStreamEnd").await;
+            ws.send(fin("Second.")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+            frames
+        });
+        let feeder = tokio::spawn(async move {
+            for _ in 0..4 {
+                tx.send(loud()).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            for _ in 0..3 {
+                tx.send(loud()).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            tx.send(AudioMsg::End { pending_speech: true }).await.unwrap();
+        });
+        let host = TestHost::default();
+        let (r, t, d) = run_gemini(url, &host, rx, crx).await;
+        assert!(r.unwrap(), "the dictation survives both failures");
+        assert_eq!(host.typed(), "First. Second.");
+        assert_eq!(server.await.unwrap(), 3, "only the audio without text is sent again");
+        assert_eq!((t.finals_received, d.reconnects), (2, 2));
+        assert!(host.has("listening/Reconnecting"));
+        feeder.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_stays_overloaded_ends_the_session_with_its_reason() {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(50);
+        let (_c, crx) = mpsc::channel(1);
+        for m in [loud(), loud(), loud(), AudioMsg::End { pending_speech: true }] {
+            tx.try_send(m).unwrap();
+        }
+        let server = tokio::spawn(async move {
+            let mut n = 0;
+            while let Ok((mut ws, _)) = tokio::time::timeout(Duration::from_secs(4), accept(&l)).await {
+                n += 1;
+                close_busy(&mut ws).await;
+            }
+            n
+        });
+        let host = TestHost::default();
+        let (r, _, _) = run_gemini(url, &host, rx, crx).await;
+        let Err(AppError::Provider(e)) = r else { panic!("must fail") };
+        assert_eq!(e.kind, ProviderErrorKind::Server);
+        assert!(e.message.contains("high demand"));
+        assert_eq!(server.await.unwrap(), 3, "the number of tries is limited");
+    }
+
+    #[test]
+    fn unanswered_audio_is_tracked_per_phrase() {
+        let push = |r: &mut Replay, m: AudioMsg, n: usize| {
+            for _ in 0..n {
+                if let AudioMsg::Pcm(b) = &m {
+                    r.audio(b);
+                }
+            }
+        };
+        let mut r = Replay::new(16_000, 100);
+        push(&mut r, quiet(), 20);
+        assert!(!r.has_speech(), "silence is not speech");
+        push(&mut r, loud(), 10);
+        push(&mut r, quiet(), 6);
+        push(&mut r, loud(), 4);
+        r.settled(false);
+        assert_eq!(r.sent.len(), 4, "what follows the pause belongs to the next phrase");
+        assert!(r.has_speech());
+        r.settled(false);
+        assert!(r.sent.is_empty() && r.bytes == 0);
+
+        // Client commits: one final settles one committed phrase.
+        push(&mut r, loud(), 3);
+        r.sent.push_back(Sent::Commit);
+        push(&mut r, loud(), 2);
+        r.settled(true);
+        assert_eq!(r.sent.len(), 2);
+
+        push(&mut r, loud(), 2000);
+        assert!(r.bytes <= 16_000 * 2 * REPLAY_SECS, "memory is bounded");
+    }
+
+    #[tokio::test]
+    async fn cancel_during_the_handshake_ends_the_session() {
+        let (l, url) = bind().await;
+        let (_tx, rx) = mpsc::channel(5);
+        let (c, crx) = mpsc::channel(1);
+        tokio::spawn(async move {
+            let _ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            let _ = c.send(Control::Cancel).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let host = TestHost::default();
+        let (r, _, d) = run_gemini(url, &host, rx, crx).await;
+        assert!(!r.unwrap());
+        assert!(!d.setup_confirmed);
+        assert!(!host.has("listening"), "the timer and the Listening state never start");
+    }
+
+    #[tokio::test]
+    async fn a_qwen_task_streams_binary_audio_and_ends_on_task_finished() {
+        let (l, url) = bind().await;
+        let (tx, mut rx) = mpsc::channel(50);
+        let (_c, mut crx) = mpsc::channel(1);
+        for _ in 0..4 {
+            tx.try_send(AudioMsg::Pcm(vec![7; 3200])).unwrap();
+        }
+        tx.try_send(AudioMsg::End { pending_speech: true }).unwrap();
+        let server = tokio::spawn(async move {
+            let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap();
+            let run = ws.next().await.unwrap().unwrap().into_text().unwrap().to_string();
+            assert!(run.contains("run-task"));
+            ws.send(Message::Text(r#"{"header":{"event":"task-started"},"payload":{}}"#.into())).await.unwrap();
+            let sentence = |text: &str, end: bool| {
+                Message::Text(
+                    format!(
+                        r#"{{"header":{{"event":"result-generated"}},"payload":{{"output":{{"sentence":{{"sentence_id":1,"text":"{text}","sentence_end":{end}}}}}}}}}"#
+                    )
+                    .into(),
+                )
+            };
+            let mut audio = 0;
+            while let Some(Ok(m)) = ws.next().await {
+                match m {
+                    Message::Binary(b) => {
+                        assert_eq!(b.len(), 3200);
+                        audio += 1;
+                    }
+                    Message::Text(s) if s.contains("finish-task") => {
+                        ws.send(sentence("good mor", false)).await.unwrap();
+                        ws.send(sentence("Good morning.", true)).await.unwrap();
+                        ws.send(Message::Text(r#"{"header":{"event":"task-finished"}}"#.into())).await.unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            audio
+        });
+        let host = TestHost::default();
+        let inner =
+            QwenLive::new("k".repeat(20), "qwen-audio-3.1-asr-flash-streaming".into(), &Default::default(), "intl");
+        let mut p = Redirect(inner, url);
+        let mut t = Transcript::new();
+        let mut d = LiveDiagnostics::new("qwen", "m", "dictation", 16_000);
+        let mut m = LatencyMetrics::default();
+        let r = session_loop(&host, &mut p, &mut rx, &mut crx, &mut m, &mut t, &mut d, timeouts()).await;
+        assert!(r.unwrap());
+        assert_eq!(host.typed(), "Good morning.");
+        assert!(host.has("partial good mor") && !host.has("warning"));
+        assert_eq!(server.await.unwrap(), 4);
     }
 
     /// A protocol pointed at a local fake server, to test the real `connect` path without a provider.
@@ -1060,11 +2046,11 @@ mod tests {
         fn request(&self) -> Result<tokio_tungstenite::tungstenite::http::Request<()>, ProviderError> {
             super::super::protocol::build_request("openai", &self.0, &[("authorization", "Bearer test".into())])
         }
-        fn setup_messages(&self) -> Vec<String> {
+        fn setup_messages(&mut self) -> Vec<String> {
             vec![]
         }
-        fn audio_message(&self, _: &[u8]) -> String {
-            String::new()
+        fn audio_message(&self, _: &[u8]) -> Message {
+            Message::Text(String::new().into())
         }
         fn commit_message(&self) -> Option<String> {
             None
@@ -1101,29 +2087,35 @@ mod tests {
         url
     }
 
+    async fn connect(p: &mut dyn LiveProtocol) -> Result<session::Ws, ProviderError> {
+        let mut d = LiveDiagnostics::new("openai", "test", "dictation", 16_000);
+        session::open(p, timeouts(), &mut d, &|_| {}).await.map(|(ws, _)| ws)
+    }
+
     #[tokio::test]
     async fn live_handshake_failures_are_classified() {
         let url = refuse_upgrade(
             "401 Unauthorized",
             r#"{"error":{"message":"Incorrect API key: sk-abcdefghijklmnopqrstuvwxyz0123"}}"#,
         );
-        let e = connect(&LocalProtocol(url)).await.unwrap_err();
+        let e = connect(&mut LocalProtocol(url)).await.err().unwrap();
         assert_eq!(e.kind, ProviderErrorKind::Auth);
         assert!(!e.message.contains("sk-abc"), "keys never reach the UI: {}", e.message);
 
         let url = refuse_upgrade("429 Too Many Requests", r#"{"error":{"message":"You exceeded your current quota"}}"#);
-        assert_eq!(connect(&LocalProtocol(url)).await.unwrap_err().kind, ProviderErrorKind::Quota);
+        assert_eq!(connect(&mut LocalProtocol(url)).await.err().unwrap().kind, ProviderErrorKind::Quota);
 
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let e = connect(&LocalProtocol(format!("ws://127.0.0.1:{port}/live"))).await.unwrap_err();
+        let e = connect(&mut LocalProtocol(format!("ws://127.0.0.1:{port}/live"))).await.err().unwrap();
         assert_eq!(e.kind, ProviderErrorKind::Network);
     }
 
     #[test]
     fn errors_stay_on_the_widget_long_enough_to_read() {
-        assert_eq!(widget_hide_delay("error"), Duration::from_secs(8));
-        assert_eq!(widget_hide_delay("idle"), Duration::from_millis(1400));
-        assert_eq!(widget_hide_delay("cancelled"), Duration::from_millis(1400));
+        assert_eq!(widget_hide_delay("error", false), Duration::from_secs(8));
+        assert_eq!(widget_hide_delay("idle", false), Duration::from_millis(1400));
+        assert_eq!(widget_hide_delay("cancelled", false), Duration::from_millis(1400));
+        assert_eq!(widget_hide_delay("idle", true), Duration::from_secs(4), "the no-words hint can be read");
     }
 
     #[test]
@@ -1220,6 +2212,30 @@ mod tests {
         assert_eq!(ready(&mut t, false), vec!["one".to_string()], "b blocks c while the session runs");
         assert_eq!(ready(&mut t, true), vec![" three".to_string()], "at the end the unfinished b is skipped");
         assert_eq!(t.full_text, "one three");
+    }
+
+    #[tokio::test]
+    async fn formatted_phrases_go_out_in_speaking_order() {
+        let mut t = Transcript::new();
+        let slow = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            Some("He said, \"Go.\"".to_string())
+        });
+        let out = |id: &str, text: &str, formatting| Outgoing { item_id: id.into(), text: text.into(), formatting };
+        t.outgoing.push_back(out("a", "he said go", Some(slow)));
+        t.outgoing.push_back(out("b", "then we left", Some(tokio::spawn(async { None }))));
+        t.outgoing.push_back(out("c", "last", Some(tokio::spawn(std::future::pending()))));
+        assert!(t.next_out(false).is_none(), "the first phrase is not ready");
+        t.formatted().await;
+        assert_eq!(t.next_out(false).unwrap().2, "He said, \"Go.\"");
+        t.formatted().await;
+        // Formatting failed: the recognised words are used.
+        assert_eq!(t.next_out(false).unwrap().2, " then we left");
+        assert!(t.next_out(false).is_none());
+        // Cancelled or failed session: nothing is lost.
+        assert_eq!(t.next_out(true).unwrap().1, "last");
+        assert_eq!(t.out_text, "He said, \"Go.\" then we left last");
+        assert!(t.next_out(true).is_none());
     }
 
     #[test]

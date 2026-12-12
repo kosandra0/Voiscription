@@ -2,11 +2,18 @@
 
 Voiscrption is built from the open-source components listed below. Each is used under its own license; the full license texts are in each project's repository (linked) and in the published source packages.
 
-This list was generated on 2026-12-11 from the project's lockfiles (`cargo metadata` for the Windows target, runtime dependencies only, and `node_modules` package manifests). Regenerate it whenever dependencies change.
+This list was generated on 2026-12-12 from the project's lockfiles (`cargo metadata` for the Windows target, runtime dependencies only, and `node_modules` package manifests). Regenerate it whenever dependencies change.
 
 ## Not included: FFmpeg
 
 Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrption runs it as a separate program (`ffmpeg.exe` / `ffprobe.exe`) to convert media files. FFmpeg's license (LGPL or GPL, depending on how your build was configured) applies to that FFmpeg build, not to Voiscrption.
+
+## Downloaded on request: Vosk speech engine and models
+
+These files are **not** part of the installer. Voiscrption downloads them from the Vosk project only after you confirm.
+
+- **Vosk 0.3.45** (Windows 64-bit library and the MinGW runtime libraries shipped with it), Alpha Cephei Inc., Apache License 2.0: https://github.com/alphacep/vosk-api. The GCC runtime libraries are under the GPL with the GCC Runtime Library Exception.
+- **Models** (28), Apache License 2.0 unless noted, as stated on https://alphacephei.com/vosk/models: `vosk-model-small-ar-tn-0.1-linto`, `vosk-model-small-ca-0.4`, `vosk-model-small-cn-0.22`, `vosk-model-small-cs-0.4-rhasspy` (MIT), `vosk-model-small-de-0.15`, `vosk-model-small-en-in-0.4`, `vosk-model-small-en-us-0.15`, `vosk-model-small-eo-0.42`, `vosk-model-small-es-0.42`, `vosk-model-small-fa-0.42`, `vosk-model-small-fr-0.22`, `vosk-model-small-gu-0.42`, `vosk-model-small-hi-0.22`, `vosk-model-small-it-0.22`, `vosk-model-small-ja-0.22`, `vosk-model-small-ka-0.42`, `vosk-model-small-ko-0.22`, `vosk-model-small-ky-0.42`, `vosk-model-small-kz-0.42`, `vosk-model-small-nl-0.22`, `vosk-model-small-pl-0.22`, `vosk-model-small-pt-0.3`, `vosk-model-small-ru-0.22`, `vosk-model-small-te-0.42`, `vosk-model-small-tg-0.22`, `vosk-model-small-tr-0.3`, `vosk-model-small-uz-0.22`, `vosk-model-small-vn-0.4`
 
 ## Platform components
 
@@ -26,7 +33,7 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT |
 | @tauri-apps/plugin-dialog | 2.9.0 | MIT OR Apache-2.0 |
 
-## Rust crates (335)
+## Rust crates (346)
 
 | Crate | Version | License | Source |
 |---|---|---|---|
@@ -34,19 +41,21 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | aho-corasick | 1.1.5 | Unlicense OR MIT | https://github.com/BurntSushi/aho-corasick |
 | alloc-no-stdlib | 3.0.0 | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib |
 | alloc-stdlib | 0.3.0 | BSD-3-Clause | https://github.com/dropbox/rust-alloc-no-stdlib |
+| allocator-api2 | 0.2.22 | MIT OR Apache-2.0 | https://github.com/zakarumych/allocator-api2 |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 | https://github.com/dtolnay/anyhow |
 | arboard | 3.7.0 | MIT OR Apache-2.0 | https://github.com/1Password/arboard |
 | atomic-waker | 1.1.2 | Apache-2.0 OR MIT | https://github.com/smol-rs/atomic-waker |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
 | bit-set | 0.11.1 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-vec |
 | bit-vec | 0.10.2 | Apache-2.0 OR MIT | https://github.com/contain-rs/bit-vec |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | block-buffer | 0.12.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | brotli | 9.1.5 | BSD-3-Clause AND MIT | https://github.com/dropbox/rust-brotli |
 | brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | https://github.com/dropbox/rust-brotli-decompressor |
 | bs58 | 0.5.1 | MIT/Apache-2.0 | https://github.com/Nullus157/bs58-rs |
+| bumpalo | 3.20.4 | MIT OR Apache-2.0 | https://github.com/fitzgen/bumpalo |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/bytemuck |
 | byteorder | 1.5.1 | Unlicense OR MIT | https://github.com/BurntSushi/byteorder |
 | byteorder-lite | 0.1.0 | Unlicense OR MIT | https://github.com/image-rs/byteorder-lite |
@@ -59,16 +68,17 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | chrono | 0.4.46 | MIT OR Apache-2.0 | https://github.com/chronotope/chrono |
 | clipboard-win | 5.5.0 | BSL-1.0 | https://github.com/DoumanAsh/clipboard-win |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
+| constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | https://codeberg.org/cesarb/constant_time_eq |
 | cookie | 0.18.3 | MIT OR Apache-2.0 | https://github.com/SergioBenitez/cookie-rs |
 | core_detect | 1.0.0 | MIT/Apache-2.0 | https://github.com/thomcc/core_detect |
 | cpal | 0.18.2 | Apache-2.0 | https://github.com/RustAudio/cpal |
-| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
-| crypto-common | 0.2.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | cssparser | 0.38.0 | MPL-2.0 | https://github.com/servo/rust-cssparser |
 | cssparser-macros | 0.7.1 | MPL-2.0 | https://github.com/servo/rust-cssparser |
 | ctor | 1.0.14 | Apache-2.0 OR MIT | https://github.com/mmastrac/linktime |
@@ -80,8 +90,8 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | deranged | 0.5.9 | MIT OR Apache-2.0 | https://github.com/jhpratt/deranged |
 | derive_more | 2.1.1 | MIT | https://github.com/JelteF/derive_more |
 | derive_more-impl | 2.1.1 | MIT | https://github.com/JelteF/derive_more |
-| digest | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | digest | 0.10.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
+| digest | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | dirs | 7.0.0 | MIT OR Apache-2.0 | https://codeberg.org/dirs/dirs-rs |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 | https://github.com/dirs-dev/dirs-sys-rs |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | https://github.com/yaahc/displaydoc |
@@ -102,6 +112,7 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | https://github.com/image-rs/fdeflate |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs |
 | fnv | 1.0.7 | Apache-2.0 / MIT | https://github.com/servo/rust-fnv |
+| foldhash | 0.1.5 | Zlib | https://github.com/orlp/foldhash |
 | foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
@@ -112,14 +123,15 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
 | generic-array | 0.14.7 | MIT | https://github.com/fizyk20/generic-array.git |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
-| getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | glob | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-lang/glob |
 | global-hotkey | 0.8.0 | Apache-2.0 OR MIT | https://github.com/tauri-apps/global-hotkey |
 | h2 | 0.4.21 | MIT | https://github.com/hyperium/h2 |
 | half | 2.7.1 | MIT OR Apache-2.0 | https://github.com/VoidStarKat/half-rs |
 | hashbrown | 0.12.3 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
+| hashbrown | 0.15.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
 | hashlink | 0.12.3 | MIT OR Apache-2.0 | https://github.com/djc/hashlink |
 | heck | 0.5.0 | MIT OR Apache-2.0 | https://github.com/withoutboats/heck |
@@ -127,10 +139,10 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | hound | 3.5.1 | Apache-2.0 | https://github.com/ruuda/hound |
 | html5ever | 0.40.1 | MIT OR Apache-2.0 | https://github.com/servo/html5ever |
 | http | 1.6.0 | MIT OR Apache-2.0 | https://github.com/hyperium/http |
-| httparse | 1.10.1 | MIT OR Apache-2.0 | https://github.com/seanmonstar/httparse |
 | http-body | 1.1.0 | MIT | https://github.com/hyperium/http-body |
 | http-body-util | 0.1.5 | MIT | https://github.com/hyperium/http-body |
 | http-range | 0.1.6 | MIT | https://github.com/bancek/rust-http-range.git |
+| httparse | 1.10.1 | MIT OR Apache-2.0 | https://github.com/seanmonstar/httparse |
 | hybrid-array | 0.4.16 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array |
 | hyper | 1.13.1 | MIT | https://github.com/hyperium/hyper |
 | hyper-rustls | 0.27.10 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/hyper-rustls |
@@ -153,10 +165,10 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | infer | 0.22.0 | MIT | https://github.com/bojand/infer |
 | ipnet | 2.12.3 | MIT OR Apache-2.0 | https://github.com/krisprice/ipnet |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
-| jiff | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff | 0.2.46 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
-| jiff-core | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-core | 0.1.8 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff-core | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb | 0.1.10 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb | 1.0.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb-platform | 0.1.3 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
@@ -167,6 +179,7 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | keyboard-types | 0.8.3 | MIT OR Apache-2.0 | https://github.com/rust-windowing/keyboard-types |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | https://github.com/rust-lang-nursery/lazy-static.rs |
 | libc | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc |
+| libloading | 0.9.1 | ISC | https://github.com/nagisa/rust_libloading/ |
 | libsqlite3-sys | 0.40.0 | MIT | https://github.com/rusqlite/rusqlite |
 | litemap | 0.8.3 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
@@ -227,9 +240,9 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | rustls-webpki | 0.103.17 | ISC | https://github.com/rustls/webpki |
 | same-file | 1.0.6 | Unlicense/MIT | https://github.com/BurntSushi/same-file |
 | schannel | 0.1.31 | MIT | https://github.com/steffengy/schannel-rs |
+| schemars | 0.8.22 | MIT | https://github.com/GREsau/schemars |
 | schemars | 0.9.0 | MIT | https://github.com/GREsau/schemars |
 | schemars | 1.2.3 | MIT | https://github.com/GREsau/schemars |
-| schemars | 0.8.22 | MIT | https://github.com/GREsau/schemars |
 | schemars_derive | 0.8.22 | MIT | https://github.com/GREsau/schemars |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | https://github.com/bluss/scopeguard |
 | selectors | 0.41.0 | MPL-2.0 | https://github.com/servo/stylo |
@@ -261,8 +274,8 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | string_cache | 0.11.0 | MIT OR Apache-2.0 | https://github.com/servo/string-cache |
 | strsim | 0.11.1 | MIT | https://github.com/rapidfuzz/strsim-rs |
 | subtle | 2.6.1 | BSD-3-Clause | https://github.com/dalek-cryptography/subtle |
-| syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
+| syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | sync_wrapper | 1.0.3 | Apache-2.0 | https://github.com/Actyx/sync_wrapper |
 | synstructure | 0.14.0 | MIT | https://github.com/mystor/synstructure |
 | tao | 0.38.0 | Apache-2.0 | https://github.com/tauri-apps/tao |
@@ -309,6 +322,7 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | tray-icon | 0.27.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tray-icon |
 | try-lock | 0.2.5 | MIT | https://github.com/seanmonstar/try-lock |
 | tungstenite | 0.29.0 | MIT OR Apache-2.0 | https://github.com/snapview/tungstenite-rs |
+| typed-path | 0.13.0 | MIT OR Apache-2.0 | https://github.com/chipsenkbeil/typed-path |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | https://github.com/dtolnay/typeid |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
 | unicase | 2.10.0 | MIT OR Apache-2.0 | https://github.com/seanmonstar/unicase |
@@ -328,7 +342,9 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | webview2-com-macros | 0.8.1 | MIT | https://github.com/wravery/webview2-rs |
 | webview2-com-sys | 0.39.1 | MIT | https://github.com/wravery/webview2-rs |
 | weezl | 0.1.12 | MIT OR Apache-2.0 | https://github.com/image-rs/weezl |
+| whatlang | 0.18.0 | MIT | https://github.com/greyblake/whatlang-rs |
 | winapi-util | 0.1.11 | Unlicense OR MIT | https://github.com/BurntSushi/winapi-util |
+| window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri-plugin-vibrancy |
 | windows | 0.62.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-collections | 0.3.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
@@ -347,7 +363,6 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-threading | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-version | 0.1.7 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
-| window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | https://github.com/tauri-apps/tauri-plugin-vibrancy |
 | winnow | 1.0.5 | MIT | https://github.com/winnow-rs/winnow |
 | writeable | 0.6.4 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | wry | 0.58.2 | Apache-2.0 OR MIT | https://github.com/tauri-apps/wry |
@@ -358,10 +373,13 @@ Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrptio
 | zerofrom | 0.1.8 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zerofrom-derive | 0.1.8 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
+| zeroize_derive | 1.5.0 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
 | zerotrie | 0.2.5 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zerovec | 0.11.9 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zerovec-derive | 0.11.7 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
+| zip | 9.9.0 | MIT | https://github.com/zip-rs/zip2 |
 | zlib-rs | 0.6.9 | Zlib | https://github.com/trifectatechfoundation/zlib-rs |
 | zmij | 1.0.23 | MIT | https://github.com/dtolnay/zmij |
+| zopfli | 0.8.4 | Apache-2.0 | https://github.com/zopfli-rs/zopfli |
 | zune-core | 0.5.4 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |

@@ -3,6 +3,7 @@
 
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::Request;
+use tokio_tungstenite::tungstenite::Message;
 
 use super::types::{ProviderError, ProviderErrorKind};
 
@@ -16,10 +17,14 @@ pub enum LiveEvent {
     Committed { item_id: String },
     /// Final text for an utterance. Emitted once per item.
     Final { item_id: String, text: String },
+    /// The provider named the language of the next final text (BCP-47).
+    Language(String),
     /// The provider will close this connection soon; reconnect/resume if supported.
     GoAway,
     /// Non-fatal provider warning (e.g. one utterance failed).
     Warning(String),
+    /// The provider has sent everything for this session.
+    Finished,
     /// Fatal error.
     Error(ProviderError),
 }
@@ -33,15 +38,25 @@ pub trait LiveProtocol: Send + Sync {
     /// Whether the client must commit utterances itself (VAD-driven).
     fn client_commits(&self) -> bool;
     fn request(&self) -> Result<Request<()>, ProviderError>;
-    fn setup_messages(&self) -> Vec<String>;
-    fn audio_message(&self, pcm16: &[u8]) -> String;
+    /// Built for every (re)connection.
+    fn setup_messages(&mut self) -> Vec<String>;
+    /// One audio frame: JSON text or raw binary, depending on the provider.
+    fn audio_message(&self, pcm16: &[u8]) -> Message;
     fn commit_message(&self) -> Option<String>;
     /// Sent once when the microphone stops. `pending_speech` = speech since the last commit.
     fn end_messages(&self, pending_speech: bool) -> Vec<String>;
-    /// Parses one server text message.
+    /// Parses one server message (JSON, whether it came in a text or a binary frame).
     fn parse(&mut self, text: &str) -> Vec<LiveEvent>;
-    /// Whether a dropped connection can be resumed (after GoAway).
-    fn can_resume(&self) -> bool {
+    /// Whether a new connection may continue this session after GoAway.
+    fn can_reconnect(&self) -> bool {
+        false
+    }
+    /// Drops a stored resumption handle (it may have been refused). Returns whether there was one.
+    fn forget_resume(&mut self) -> bool {
+        false
+    }
+    /// Whether the provider reports the end of a session itself (`LiveEvent::Finished`).
+    fn finishes_explicitly(&self) -> bool {
         false
     }
 }
@@ -66,7 +81,17 @@ pub fn close_error(provider: &str, code: u16, reason: &str) -> ProviderError {
     let reason = super::types::scrub(&reason.chars().take(200).collect::<String>());
     let lower = reason.to_lowercase();
     let kind = match code {
+        // 1008 covers several refusals; the reason text tells them apart.
         1008 if lower.contains("quota") => ProviderErrorKind::Quota,
+        1008 if lower.contains("not found") || lower.contains("not_found") || lower.contains("not supported") => {
+            ProviderErrorKind::ModelUnavailable
+        }
+        1008 if lower.contains("permission") || lower.contains("forbidden") || lower.contains("access") => {
+            ProviderErrorKind::Forbidden
+        }
+        1008 if lower.contains("inactivity") || lower.contains("abort") || lower.contains("expired") => {
+            ProviderErrorKind::SessionExpired
+        }
         1008 => ProviderErrorKind::Auth,
         1011 if lower.contains("quota") => ProviderErrorKind::Quota,
         1011 if lower.contains("rate limit") || lower.contains("resource_exhausted") => ProviderErrorKind::RateLimited,
@@ -90,6 +115,11 @@ mod tests {
     fn close_codes_map_to_distinct_kinds() {
         assert_eq!(close_error("gemini", 1008, "API key not valid").kind, ProviderErrorKind::Auth);
         assert_eq!(close_error("gemini", 1008, "Quota exceeded").kind, ProviderErrorKind::Quota);
+        assert_eq!(close_error("gemini", 1008, "models/x is not found").kind, ProviderErrorKind::ModelUnavailable);
+        assert_eq!(
+            close_error("gemini", 1008, "Session closed due to client inactivity.").kind,
+            ProviderErrorKind::SessionExpired
+        );
         assert_eq!(close_error("gemini", 1011, "You exceeded your current quota").kind, ProviderErrorKind::Quota);
         assert_eq!(close_error("gemini", 1011, "Rate limit exceeded").kind, ProviderErrorKind::RateLimited);
         assert_eq!(close_error("gemini", 1011, "Internal error").kind, ProviderErrorKind::Server);

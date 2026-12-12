@@ -7,7 +7,7 @@
 //! on the main thread through `run_on_main_thread`, so requests are serialized: rapid repeated
 //! shortcut presses or concurrent show requests can never build two widget windows.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -17,6 +17,13 @@ pub const LABEL: &str = "widget";
 
 /// Number of widget windows built in this process (diagnostics and tests; expected 0 or 1).
 static CREATED: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the widget is on screen, kept here so frequent events need no call to the window thread.
+static ON_SCREEN: AtomicBool = AtomicBool::new(false);
+
+pub fn is_on_screen() -> bool {
+    ON_SCREEN.load(Ordering::Relaxed)
+}
 
 pub fn created_count() -> u32 {
     CREATED.load(Ordering::Relaxed)
@@ -98,6 +105,8 @@ fn make_non_activating(hwnd: isize) {
 }
 
 fn show_no_activate(win: &WebviewWindow) {
+    ON_SCREEN.store(true, Ordering::Relaxed);
+    crate::set_awake(win, true);
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -117,6 +126,8 @@ fn show_no_activate(win: &WebviewWindow) {
 
 /// Hides with the same raw API used to show, so tao's (stale) flag cannot turn the hide into a no-op.
 fn hide_raw(win: &WebviewWindow) {
+    ON_SCREEN.store(false, Ordering::Relaxed);
+    crate::set_awake(win, false);
     #[cfg(windows)]
     {
         if let Ok(hwnd) = win.hwnd() {

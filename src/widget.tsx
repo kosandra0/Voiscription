@@ -9,37 +9,47 @@ import {
   errorMessage,
   EVENTS,
   on,
+  onVisible,
   type AppSettings,
   type DictationStatePayload,
   type LevelPayload,
+  type NoticePayload,
   type TextPayload,
 } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
 import { formatDuration, levelToUnit, providerName, tailText } from "./lib/formatting";
+import { NO_WORDS, shortProvider } from "./lib/live";
 import "./styles.css";
 
-const LABELS: Record<string, string> = {
-  connecting: "Connecting",
-  listening: "Listening",
-  finishing: "Finishing",
-  idle: "Ready",
-  error: "Problem",
-  cancelled: "Cancelled",
-};
+/** Short labels: the head line also shows the time and the provider. */
+function label(s: DictationStatePayload | null): string {
+  if (s?.stage === "reconnecting") return "Reconnecting";
+  if (s?.stage === "loadingModel") return "Loading model";
+  return { connecting: "Connecting", listening: "Listening", finishing: "Finishing", idle: "Ready", error: "Problem", cancelled: "Cancelled" }[s?.state ?? "idle"];
+}
 
 const ACTIVE = ["connecting", "listening", "finishing"];
 /** About two lines of widget text at the default size. */
 const WIDGET_CHARS = 80;
+
+function stateHintShort(s: DictationStatePayload | null): string {
+  if (s?.state === "connecting") return s.stage === "loadingModel" ? "Loading the speech model…" : `Connecting to ${shortProvider(s.provider)}…`;
+  return s?.state === "finishing" ? "Finishing the last words…" : "Speak now…";
+}
 
 function Widget() {
   const [state, setState] = useState<DictationStatePayload | null>(null);
   const [text, setText] = useState("");
   const [partial, setPartial] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** A warning about the running session, e.g. that the target app refuses typed text. */
+  const [warning, setWarning] = useState<string | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const levelRef = useRef<HTMLSpanElement>(null);
   const partialId = useRef("");
+  const sessionId = useRef("");
+  const warningTimer = useRef(0);
 
   useEffect(() => {
     document.body.classList.add("widget-body");
@@ -51,6 +61,7 @@ function Widget() {
       .then((snap) => {
         if (disposed || !snap.state) return;
         setState(snap.state);
+        sessionId.current = snap.state.sessionId;
         setText(snap.finalText);
         setPartial(snap.partial);
         setStartedAt(snap.startedAtMs);
@@ -61,16 +72,27 @@ function Widget() {
       on<AppSettings>(EVENTS.settings, (s) => applyAppearance(s.appearance)),
       on<DictationStatePayload>(EVENTS.dictation, (p) => {
         setState(p);
-        if (p.state === "connecting") {
+        // "connecting" is sent once per connection step; only a new session starts over.
+        if (p.state === "connecting" && sessionId.current !== p.sessionId) {
+          sessionId.current = p.sessionId;
           setText("");
           setPartial("");
           setError(null);
-          setStartedAt(Date.now());
+          setWarning(null);
+          setStartedAt(null);
         }
+        // The clock runs from the moment the provider is ready, not from the button press.
+        if (p.state === "listening") setStartedAt((t) => t ?? Date.now());
         if (p.state === "error") setError(p.error);
         if (p.state === "idle" || p.state === "cancelled" || p.state === "error") setPartial("");
       }),
-      on<TextPayload>(EVENTS.partial, (p) => {
+      on<NoticePayload>(EVENTS.notice, (n) => {
+        if (n.level !== "warning") return;
+        setWarning(n.message);
+        window.clearTimeout(warningTimer.current);
+        warningTimer.current = window.setTimeout(() => setWarning(null), 7000);
+      }),
+      onVisible<TextPayload>(EVENTS.partial, (p) => {
         partialId.current = p.itemId;
         setPartial(p.text);
       }),
@@ -80,7 +102,7 @@ function Widget() {
         if (partialId.current === p.itemId) setPartial("");
       }),
       // Level updates write straight to the DOM: no React re-render per audio frame.
-      on<LevelPayload>(EVENTS.level, (p) => {
+      onVisible<LevelPayload>(EVENTS.level, (p) => {
         if (p.source !== "dictation" || !levelRef.current) return;
         levelRef.current.style.transform = `scaleX(${levelToUnit(p.rms).toFixed(3)})`;
       }),
@@ -109,7 +131,7 @@ function Widget() {
   // Two lines fit: show the newest words, not the oldest.
   const partialShown = tailText(partial, WIDGET_CHARS);
   const textShown = tailText(text, Math.max(0, WIDGET_CHARS - partialShown.length));
-  const placeholder = active ? "Speak now…" : "Press the microphone or your shortcut to start.";
+  const placeholder = active ? stateHintShort(state) : stateName === "idle" && state?.text === "" ? NO_WORDS : "Press the microphone or your shortcut to start.";
 
   return (
     <div className={`widget state-${stateName}`} role="region" aria-label="Voice typing widget">
@@ -132,16 +154,19 @@ function Widget() {
       <div className="widget-main">
         <div className="widget-head">
           <span className={`widget-dot ${stateName}`} aria-hidden="true" />
-          <span className="widget-state">{LABELS[stateName] ?? stateName}</span>
-          {active && startedAt && <span className="widget-time">{formatDuration(now - startedAt)}</span>}
-          {active && state?.provider && <span className="widget-provider">{providerName(state.provider)}</span>}
+          <span className="widget-state">{label(state)}</span>
+          {active && startedAt && <span className="widget-time">{formatDuration(Math.max(0, now - startedAt))}</span>}
+          {active && !!state?.lagMs && <span>{Math.round(state.lagMs / 1000)} s behind</span>}
+          {active && state?.provider && <span className="widget-provider">{state.provider === "local" ? "On this PC" : providerName(state.provider)}</span>}
         </div>
         <div className="widget-level" aria-hidden="true">
           <span ref={levelRef} />
         </div>
-        <div className={`widget-text ${error ? "is-error" : ""}`} aria-live="polite" title={error ?? undefined}>
+        <div className={`widget-text ${error ? "is-error" : warning ? "is-long" : ""}`} aria-live="polite" title={error ?? warning ?? undefined}>
           {error ? (
             error
+          ) : warning ? (
+            <span className="widget-warning">{warning}</span>
           ) : shownText ? (
             <>
               {textShown}
@@ -153,7 +178,7 @@ function Widget() {
         </div>
       </div>
       <div className="widget-actions">
-        <button className="icon-btn" aria-label="Open Voiscrption" title="Open Voiscrption" onClick={() => api.showMainWindow()}>
+        <button className="icon-btn" aria-label="Open Voiscrption" title="Open Voiscrption" onClick={() => api.showMainWindow().catch((e) => setError(errorMessage(e)))}>
           <Maximize2 size={15} />
         </button>
         {active ? (

@@ -85,15 +85,15 @@ describe("provider state", async () => {
   const rec = (ok: boolean) => ({ ok, at: "2026-12-11T00:00:00Z", message: ok ? null : "rejected", models: [] });
   it("never calls a saved key a tested connection", () => {
     expect(providerState([], "").kind).toBe("notSelected");
-    expect(providerState([{ provider: "openai", hasKey: false, lastTest: null }], "openai").kind).toBe("noKey");
-    const untested = providerState([{ provider: "openai", hasKey: true, lastTest: null }], "openai");
+    expect(providerState([{ provider: "openai", hasKey: false, lastTest: null, live: null }], "openai").kind).toBe("noKey");
+    const untested = providerState([{ provider: "openai", hasKey: true, lastTest: null, live: null }], "openai");
     expect(untested.kind).toBe("untested");
     expect(untested.label).toBe("Key saved · not tested");
-    expect(providerState([{ provider: "openai", hasKey: true, lastTest: rec(true) }], "openai").kind).toBe("tested");
-    expect(providerState([{ provider: "gemini", hasKey: true, lastTest: rec(false) }], "gemini").tone).toBe("bad");
+    expect(providerState([{ provider: "openai", hasKey: true, lastTest: rec(true), live: null }], "openai").kind).toBe("tested");
+    expect(providerState([{ provider: "gemini", hasKey: true, lastTest: rec(false), live: null }], "gemini").tone).toBe("bad");
   });
   it("treats any saved key as usable", () => {
-    expect(usable(providerState([{ provider: "openai", hasKey: true, lastTest: null }], "openai"))).toBe(true);
-    expect(usable(providerState([{ provider: "openai", hasKey: false, lastTest: null }], "openai"))).toBe(false);
+    expect(usable(providerState([{ provider: "openai", hasKey: true, lastTest: null, live: null }], "openai"))).toBe(true);
+    expect(usable(providerState([{ provider: "openai", hasKey: false, lastTest: null, live: null }], "openai"))).toBe(false);
   });
 });

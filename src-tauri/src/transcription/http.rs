@@ -65,8 +65,10 @@ where
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
     pub id: String,
-    /// Capabilities this app may use the model for: "live", "file", "text".
+    /// Uses this app may offer the model for: "live", "file", "text". Empty = unclassified, never offered.
     pub uses: Vec<&'static str>,
+    /// The provider listed a price of zero.
+    pub free: bool,
 }
 
 /// Loopback mock-server tests of the real request path (reqwest → status/body mapping → retries).

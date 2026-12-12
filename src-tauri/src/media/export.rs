@@ -105,6 +105,7 @@ mod tests {
             enhanced_text: None,
             selected_text_version: "original".into(),
             detected_language: Some("en".into()),
+            languages: vec!["en".into()],
             provider: "openai".into(),
             model: "whisper-1".into(),
             duration_ms: Some(3_723_000),

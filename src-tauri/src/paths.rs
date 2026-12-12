@@ -13,6 +13,8 @@ pub struct AppPaths {
     pub default_recordings_dir: PathBuf,
     pub temp_jobs_dir: PathBuf,
     pub log_dir: PathBuf,
+    /// Local speech engine and models. Created only when a model is downloaded.
+    pub speech_dir: PathBuf,
 }
 
 impl AppPaths {
@@ -24,6 +26,7 @@ impl AppPaths {
             default_recordings_dir: data_dir.join("recordings"),
             temp_jobs_dir: cache_dir.join("jobs"),
             log_dir: data_dir.join("logs"),
+            speech_dir: data_dir.join("speech"),
             data_dir,
         };
         for dir in [&paths.data_dir, &paths.default_recordings_dir, &paths.temp_jobs_dir, &paths.log_dir] {

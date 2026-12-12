@@ -36,6 +36,8 @@ pub struct TranscriptSummary {
     pub is_favorite: bool,
     pub has_enhanced: bool,
     pub folder: Option<String>,
+    /// ISO 639-1 codes: named by the provider, otherwise estimated from the text on this PC.
+    pub languages: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -50,6 +52,7 @@ pub struct TranscriptDetail {
     pub enhanced_text: Option<String>,
     pub selected_text_version: String,
     pub detected_language: Option<String>,
+    pub languages: Vec<String>,
     pub provider: String,
     pub model: String,
     pub duration_ms: Option<i64>,
@@ -151,6 +154,8 @@ fn summary_from_row(r: &Row) -> rusqlite::Result<TranscriptSummary> {
     let original: String = r.get("original_text")?;
     let enhanced: Option<String> = r.get("enhanced_text")?;
     let text = if selected == "enhanced" { enhanced.clone().unwrap_or(original) } else { original };
+    let language: Option<String> = r.get("detected_language")?;
+    let languages = crate::language::of_transcript(language.as_deref(), &text);
     let preview: String = text.chars().take(220).collect();
     Ok(TranscriptSummary {
         id: r.get("id")?,
@@ -166,6 +171,7 @@ fn summary_from_row(r: &Row) -> rusqlite::Result<TranscriptSummary> {
         is_favorite: r.get::<_, i64>("is_favorite")? != 0,
         has_enhanced: enhanced.is_some(),
         folder: r.get("folder")?,
+        languages,
     })
 }
 
@@ -180,7 +186,7 @@ pub fn list(db: &Db, f: &ListFilter) -> AppResult<Vec<TranscriptSummary>> {
     let pattern = if q.is_empty() { String::new() } else { format!("%{}%", escape_like(q)) };
     let sql = format!(
         "SELECT id, title, source_type, provider, model, duration_ms, status, created_at, updated_at, is_favorite,
-                folder, selected_text_version, substr(original_text, 1, 600) AS original_text,
+                folder, selected_text_version, detected_language, substr(original_text, 1, 600) AS original_text,
                 substr(enhanced_text, 1, 600) AS enhanced_text
          FROM transcripts
          WHERE (?1 = '' OR title LIKE ?1 ESCAPE '\\' OR original_text LIKE ?1 ESCAPE '\\' OR enhanced_text LIKE ?1 ESCAPE '\\')
@@ -213,6 +219,7 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
                 enhanced_text: r.get("enhanced_text")?,
                 selected_text_version: r.get("selected_text_version")?,
                 detected_language: r.get("detected_language")?,
+                languages: Vec::new(),
                 provider: r.get("provider")?,
                 model: r.get("model")?,
                 duration_ms: r.get("duration_ms")?,
@@ -243,6 +250,7 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
         })
     })?;
     detail.segments = segs.collect::<Result<Vec<_>, _>>()?;
+    detail.languages = crate::language::of_transcript(detail.detected_language.as_deref(), detail.selected_text());
     detail.has_timestamps =
         !detail.segments.is_empty() && detail.segments.iter().all(|s| s.start_ms.is_some() && s.end_ms.is_some());
     Ok(detail)

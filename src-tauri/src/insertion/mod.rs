@@ -17,6 +17,41 @@ pub enum InsertOutcome {
     NoTarget,
     /// The target lost focus just before typing: nothing was typed.
     FocusChanged,
+    /// The target runs as administrator. Windows drops input from normal apps without reporting an error.
+    Elevated,
+    /// Ctrl, Shift, Alt or Win is still held, so typing now would trigger shortcuts. Nothing was typed.
+    KeysHeld,
+}
+
+/// Where the next piece of text goes.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Destination {
+    /// Type into the window that has focus.
+    Focused,
+    /// Voiscrption has focus: give it back to the window where dictation started, then type there.
+    BackToStart,
+    /// Keep the text in Voiscrption only.
+    KeepHere,
+}
+
+/// Which window has focus now, seen from the dictation.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Focus {
+    None,
+    Voiscrption,
+    Start,
+    Other,
+}
+
+/// `start_usable`: dictation started in another app whose window still exists. With the "current" policy, text goes
+/// to whichever app has focus, also when dictation was started from Voiscrption itself.
+pub fn destination(start_usable: bool, focus: Focus, policy: &str) -> Destination {
+    match focus {
+        Focus::Start => Destination::Focused,
+        Focus::Other if policy == "current" => Destination::Focused,
+        Focus::Voiscrption if start_usable => Destination::BackToStart,
+        _ => Destination::KeepHere,
+    }
 }
 
 /// Converts text into the UTF-16 units / Enter presses to send. `\r\n` and `\r` become one Enter.
@@ -47,7 +82,11 @@ pub enum Unit {
 #[cfg(windows)]
 mod win {
     use super::*;
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HANDLE, HWND};
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
         VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
@@ -79,6 +118,52 @@ mod win {
         pid == std::process::id()
     }
 
+    /// Whether a process runs elevated. `None` when Windows refuses to say for another reason than access rights.
+    fn elevated(process: HANDLE) -> Option<bool> {
+        // SAFETY: valid out pointers of the stated size; the token handle is closed again.
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+                // A normal process may not read the token of an elevated one.
+                return (GetLastError() == ERROR_ACCESS_DENIED).then_some(true);
+            }
+            let mut info = TOKEN_ELEVATION { TokenIsElevated: 0 };
+            let mut len = 0u32;
+            let size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
+            let ok = GetTokenInformation(token, TokenElevation, &mut info as *mut _ as *mut _, size, &mut len);
+            CloseHandle(token);
+            (ok != 0).then_some(info.TokenIsElevated != 0)
+        }
+    }
+
+    pub fn self_elevated() -> bool {
+        // SAFETY: the pseudo handle of this process needs no closing.
+        unsafe { elevated(GetCurrentProcess()) == Some(true) }
+    }
+
+    /// True when the window belongs to an administrator app and Voiscrption is a normal one. `SendInput` then
+    /// reports success although nothing arrives, so this has to be asked first.
+    pub fn blocked_by_elevation(t: WindowTarget) -> bool {
+        // SAFETY: plain queries; the process handle is closed again.
+        unsafe {
+            if elevated(GetCurrentProcess()) == Some(true) {
+                return false;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(t.0 as HWND, &mut pid);
+            if pid == 0 {
+                return false;
+            }
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return GetLastError() == ERROR_ACCESS_DENIED;
+            }
+            let r = elevated(process);
+            CloseHandle(process);
+            r == Some(true)
+        }
+    }
+
     pub fn focus(t: WindowTarget) -> bool {
         // SAFETY: allowed because our process currently owns the foreground (caller checks).
         unsafe { SetForegroundWindow(t.0 as HWND) != 0 }
@@ -101,17 +186,18 @@ mod win {
     }
 
     /// Waits (up to ~1.5 s) until Ctrl/Shift/Alt/Win are released so typed characters are not
-    /// combined with the user's still-held hotkey modifiers.
-    pub fn wait_for_modifiers_released() {
+    /// combined with the user's still-held hotkey modifiers. Returns whether they are.
+    pub fn wait_for_modifiers_released() -> bool {
         let keys = [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
         for _ in 0..75 {
             // SAFETY: GetAsyncKeyState is a pure query.
             let held = keys.iter().any(|k| unsafe { GetAsyncKeyState(*k as i32) } as u16 & 0x8000 != 0);
             if !held {
-                return;
+                return true;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        false
     }
 
     fn key_input(vk: u16, scan: u16, flags: u32) -> INPUT {
@@ -152,7 +238,8 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    belongs_to_current_process, focus, focused_is_password, foreground, is_valid, wait_for_modifiers_released,
+    belongs_to_current_process, blocked_by_elevation, focus, focused_is_password, foreground, is_valid, self_elevated,
+    wait_for_modifiers_released,
 };
 
 /// Types `text` into the currently focused control of `target`'s thread.
@@ -164,7 +251,12 @@ pub fn insert_text(target: Option<WindowTarget>, text: &str) -> AppResult<Insert
     if win::focused_is_password(t) {
         return Ok(InsertOutcome::SkippedPassword);
     }
-    win::wait_for_modifiers_released();
+    if win::blocked_by_elevation(t) {
+        return Ok(InsertOutcome::Elevated);
+    }
+    if !win::wait_for_modifiers_released() {
+        return Ok(InsertOutcome::KeysHeld);
+    }
     // Final guard: only type if the target really has focus now, so keystrokes can never
     // land in a different window (e.g. a refused focus change, or the user switched apps).
     if win::foreground() != Some(t) {
@@ -211,6 +303,20 @@ pub fn join_piece(previous_tail: Option<char>, piece: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_follows_the_selected_text_box() {
+        use Destination::*;
+        // Started from Voiscrption's own window: text still goes to the app the user clicks into.
+        assert_eq!(destination(false, Focus::Other, "current"), Focused);
+        assert_eq!(destination(false, Focus::Voiscrption, "current"), KeepHere);
+        // Started in another app.
+        assert_eq!(destination(true, Focus::Start, "original"), Focused);
+        assert_eq!(destination(true, Focus::Other, "current"), Focused);
+        assert_eq!(destination(true, Focus::Other, "original"), KeepHere);
+        assert_eq!(destination(true, Focus::Voiscrption, "original"), BackToStart);
+        assert_eq!(destination(true, Focus::None, "current"), KeepHere);
+    }
 
     #[test]
     fn plans_unicode_and_newlines() {

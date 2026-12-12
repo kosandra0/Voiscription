@@ -3,6 +3,7 @@
 //!   setup with `inputAudioTranscription`, wait for `setupComplete`, then
 //!   `realtimeInput.audio` (PCM16 mono 16 kHz, ~100 ms chunks). Interim text arrives in
 //!   `serverContent.interimInputTranscription`, finalized text in `serverContent.inputTranscription`.
+//!   The server sends its JSON in binary WebSocket frames; `session::decode` reads both kinds.
 //!   Connections last up to ~10 minutes; `goAway` + `sessionResumption` handles are used to resume.
 //! * File: `models/{model}:generateContent` with inline audio. The model must be one the user's
 //!   key can access (picked from the provider-returned list); no model is silently substituted.
@@ -11,6 +12,7 @@
 
 use base64::Engine;
 use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Message;
 
 use super::http::{client, send_json, ModelInfo, GEMINI_BASE};
 use super::protocol::{build_request, LiveEvent, LiveProtocol};
@@ -20,6 +22,26 @@ const P: &str = "gemini";
 pub const LIVE_RATE: u32 = 16_000;
 /// Inline requests are limited to 20 MB total; 5 min of 16 kHz PCM16 is ~9.6 MB (~12.8 MB base64).
 pub const FILE_CHUNK_SECS: u32 = 300;
+
+/// Agent and media models that list `generateContent` but cannot transcribe or edit a text.
+pub fn unsuitable(model: &str) -> bool {
+    const OTHER: &[&str] = &[
+        "embedding",
+        "imagen",
+        "tts",
+        "image",
+        "aqa",
+        "veo",
+        "antigravity",
+        "deep-research",
+        "computer-use",
+        "robotics",
+        "lyria",
+        "banana",
+    ];
+    let model = model.to_lowercase();
+    OTHER.iter().any(|x| model.contains(x))
+}
 
 pub async fn list_models(key: &str) -> Result<Vec<ModelInfo>, ProviderError> {
     let req = client()
@@ -43,17 +65,13 @@ pub async fn list_models(key: &str) -> Result<Vec<ModelInfo>, ProviderError> {
             if methods.contains(&"bidiGenerateContent") && l.contains("transcribe") {
                 uses.push("live");
             }
-            if methods.contains(&"generateContent")
-                && !["embedding", "imagen", "tts", "image", "aqa", "veo"].iter().any(|x| l.contains(x))
-            {
+            if methods.contains(&"generateContent") && !unsuitable(&l) {
                 uses.push("file");
-                uses.push("text");
+                if !l.contains("transcribe") {
+                    uses.push("text");
+                }
             }
-            if uses.is_empty() {
-                None
-            } else {
-                Some(ModelInfo { id, uses })
-            }
+            Some(ModelInfo { id, uses, free: false })
         })
         .collect();
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -78,8 +96,14 @@ pub async fn transcribe_file(
          paragraph breaks. Do not add commentary, headings, timestamps, translations or speaker names. If there is no \
          speech, output nothing.",
     );
-    if let Some(l) = opts.language.as_ref().filter(|l| !l.is_empty()) {
+    if let Some(l) = &opts.language {
         instruction.push_str(&format!(" The expected language is {l}."));
+    } else if !opts.languages.is_empty() {
+        instruction.push_str(&format!(
+            " The speaker switches between these languages: {}. Write each part in the language that is spoken, in that \
+             language's own script. Never write English words in another script.",
+            opts.languages.join(", ")
+        ));
     }
     if !opts.vocabulary.is_empty() {
         instruction.push_str(&format!(" Spell these terms exactly when they occur: {}.", opts.vocabulary.join(", ")));
@@ -144,7 +168,7 @@ pub fn extract_text(v: &Value) -> Result<String, ProviderError> {
 pub struct GeminiLive {
     key: String,
     model: String,
-    language: Option<String>,
+    languages: Vec<String>,
     vocabulary: Vec<String>,
     resume_handle: Option<String>,
     turn: u64,
@@ -156,7 +180,7 @@ impl GeminiLive {
         GeminiLive {
             key,
             model,
-            language: opts.language.clone().filter(|l| !l.is_empty()),
+            languages: opts.languages.clone(),
             vocabulary: opts.vocabulary.clone(),
             resume_handle: None,
             turn: 0,
@@ -192,12 +216,10 @@ impl LiveProtocol for GeminiLive {
         );
         build_request(P, &url, &[])
     }
-    fn setup_messages(&self) -> Vec<String> {
+    fn setup_messages(&mut self) -> Vec<String> {
         let mut transcription = json!({ "mode": "VERBATIM" });
-        transcription["languageCodes"] = match &self.language {
-            Some(l) => json!([l]),
-            None => json!([]),
-        };
+        // Empty: detect. Several: hints about the languages present, so that a switch is followed.
+        transcription["languageCodes"] = json!(self.languages);
         if !self.vocabulary.is_empty() {
             transcription["customVocabulary"] = json!(self.vocabulary);
         }
@@ -215,16 +237,16 @@ impl LiveProtocol for GeminiLive {
         });
         vec![msg.to_string()]
     }
-    fn audio_message(&self, pcm16: &[u8]) -> String {
-        json!({
+    fn audio_message(&self, pcm16: &[u8]) -> Message {
+        let msg = json!({
             "realtimeInput": {
                 "audio": {
                     "data": base64::engine::general_purpose::STANDARD.encode(pcm16),
                     "mimeType": format!("audio/pcm;rate={LIVE_RATE}")
                 }
             }
-        })
-        .to_string()
+        });
+        Message::Text(msg.to_string().into())
     }
     fn commit_message(&self) -> Option<String> {
         None
@@ -232,8 +254,13 @@ impl LiveProtocol for GeminiLive {
     fn end_messages(&self, _pending_speech: bool) -> Vec<String> {
         vec![json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()]
     }
-    fn can_resume(&self) -> bool {
-        self.resume_handle.is_some()
+    fn can_reconnect(&self) -> bool {
+        // With a resumption handle the session continues; without one a fresh transcription session works too,
+        // because verbatim transcription needs no earlier context.
+        true
+    }
+    fn forget_resume(&mut self) -> bool {
+        self.resume_handle.take().is_some()
     }
     fn parse(&mut self, text: &str) -> Vec<LiveEvent> {
         let Ok(v) = serde_json::from_str::<Value>(text) else {
@@ -259,6 +286,10 @@ impl LiveProtocol for GeminiLive {
             }
             if let Some(t) = sc.get("inputTranscription").and_then(|t| t.get("text")).and_then(|t| t.as_str()) {
                 let id = self.item_id();
+                let code = sc["inputTranscription"]["languageCode"].as_str().unwrap_or("");
+                if !code.is_empty() && !t.trim().is_empty() {
+                    ev.push(LiveEvent::Language(code.to_string()));
+                }
                 ev.push(LiveEvent::Committed { item_id: id.clone() });
                 ev.push(LiveEvent::Final { item_id: id, text: t.to_string() });
                 self.turn += 1;
@@ -279,6 +310,8 @@ impl LiveProtocol for GeminiLive {
                 ProviderErrorKind::RateLimited
             } else if lower.contains("not_found") || lower.contains("not found") {
                 ProviderErrorKind::ModelUnavailable
+            } else if lower.contains("unavailable") || lower.contains("high demand") || lower.contains("internal") {
+                ProviderErrorKind::Server
             } else {
                 ProviderErrorKind::BadRequest
             };
@@ -294,14 +327,14 @@ mod tests {
 
     #[test]
     fn setup_and_audio_shapes() {
-        let opts = TranscriptionOptions { language: Some("en-US".into()), vocabulary: vec!["Tauri".into()] };
-        let p = GeminiLive::new("AIza-not-a-real-key-000".into(), "gemini-transcribe-live-1".into(), &opts);
+        let opts = TranscriptionOptions::new("en-US", vec!["Tauri".into()]);
+        let mut p = GeminiLive::new("AIza-not-a-real-key-000".into(), "gemini-transcribe-live-1".into(), &opts);
         let setup: Value = serde_json::from_str(&p.setup_messages()[0]).unwrap();
         assert_eq!(setup["setup"]["model"], "models/gemini-transcribe-live-1");
         assert_eq!(setup["setup"]["generationConfig"]["responseModalities"][0], "TEXT");
         assert_eq!(setup["setup"]["inputAudioTranscription"]["languageCodes"][0], "en-US");
         assert_eq!(setup["setup"]["inputAudioTranscription"]["customVocabulary"][0], "Tauri");
-        let audio: Value = serde_json::from_str(&p.audio_message(&[0, 0, 1, 0])).unwrap();
+        let audio: Value = serde_json::from_str(p.audio_message(&[0, 0, 1, 0]).to_text().unwrap()).unwrap();
         assert_eq!(audio["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
         assert_eq!(audio["realtimeInput"]["audio"]["data"], "AAABAA==");
         let end: Value = serde_json::from_str(&p.end_messages(true)[0]).unwrap();
@@ -324,9 +357,9 @@ mod tests {
                 LiveEvent::Final { item_id: "g0".into(), text: "Hello world.".into() }
             ]
         );
-        assert!(!p.can_resume());
+        assert!(!p.resume_handle.is_some());
         p.parse(r#"{"sessionResumptionUpdate":{"newHandle":"h1","resumable":true}}"#);
-        assert!(p.can_resume());
+        assert!(p.resume_handle.is_some());
         let setup: Value = serde_json::from_str(&p.setup_messages()[0]).unwrap();
         assert_eq!(setup["setup"]["sessionResumption"]["handle"], "h1");
         assert_eq!(p.parse(r#"{"goAway":{"timeLeft":"5s"}}"#), vec![LiveEvent::GoAway]);
@@ -339,7 +372,7 @@ mod tests {
         assert!(p.parse(r#"{"usageMetadata":{"totalTokenCount":3}}"#).is_empty());
         // A handle marked not resumable is not used.
         p.parse(r#"{"sessionResumptionUpdate":{"newHandle":"h0","resumable":false}}"#);
-        assert!(!p.can_resume());
+        assert!(!p.resume_handle.is_some());
         // Each finished turn gets a new item id, so two identical sentences are both kept.
         let fin = r#"{"serverContent":{"inputTranscription":{"text":"Yes."}}}"#;
         let a = p.parse(fin);
@@ -355,7 +388,7 @@ mod tests {
         let ev =
             p.parse(r#"{"goAway":{"timeLeft":"1s"},"sessionResumptionUpdate":{"newHandle":"h2","resumable":true}}"#);
         assert_eq!(ev, vec![LiveEvent::GoAway]);
-        assert!(p.can_resume());
+        assert!(p.resume_handle.is_some());
         // Error text is scrubbed of anything that looks like a key.
         let ev = p.parse(r#"{"error":{"message":"bad key AIzaSyA-not-a-real-key-1234567890"}}"#);
         assert!(matches!(&ev[0], LiveEvent::Error(e) if !e.message.contains("AIza")));
@@ -385,6 +418,18 @@ mod tests {
             ProviderErrorKind::ModelUnavailable
         );
         assert_eq!(kind(&mut p, r#"{"error":{"message":"Invalid value at setup"}}"#), ProviderErrorKind::BadRequest);
+    }
+
+    #[test]
+    fn several_languages_are_hints_and_the_detected_one_is_reported() {
+        let opts = TranscriptionOptions::new("hi-IN, en-IN", vec![]);
+        let mut g = GeminiLive::new("k".into(), "gemini-transcribe-live-1".into(), &opts);
+        let m: Value = serde_json::from_str(&g.setup_messages()[0]).unwrap();
+        assert_eq!(m["setup"]["inputAudioTranscription"]["languageCodes"], json!(["hi-IN", "en-IN"]));
+        let ev = g.parse(r#"{"serverContent":{"inputTranscription":{"text":"Hello.","languageCode":"en-IN"}}}"#);
+        assert!(matches!(&ev[0], LiveEvent::Language(l) if l == "en-IN"));
+        assert!(ev.iter().any(|e| matches!(e, LiveEvent::Final { text, .. } if text == "Hello.")));
+        assert!(unsuitable("antigravity-preview-09-2026") && !unsuitable("gemini-3.6-flash"));
     }
 
     #[test]

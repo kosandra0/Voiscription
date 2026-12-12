@@ -19,6 +19,14 @@ pub enum ProviderErrorKind {
     Malformed,
     Closed,
     Refused,
+    /// The TLS handshake failed.
+    Tls,
+    /// The connection opened but the provider never confirmed the session.
+    SetupTimeout,
+    /// The provider refused the session setup.
+    SetupRejected,
+    /// The provider ended the session (inactivity or lifetime limit).
+    SessionExpired,
 }
 
 impl ProviderErrorKind {
@@ -38,6 +46,10 @@ impl ProviderErrorKind {
             Self::Malformed => "malformed",
             Self::Closed => "closed",
             Self::Refused => "refused",
+            Self::Tls => "tls",
+            Self::SetupTimeout => "setup_timeout",
+            Self::SetupRejected => "setup_rejected",
+            Self::SessionExpired => "session_expired",
         }
     }
 }
@@ -63,6 +75,10 @@ pub fn display_name(provider: &str) -> &str {
         "openai" => "OpenAI",
         "gemini" => "Google Gemini",
         "anthropic" => "Anthropic Claude",
+        "qwen" => "Qwen Cloud",
+        "groq" => "Groq",
+        "openrouter" => "OpenRouter",
+        "local" => "Local speech engine",
         other => other,
     }
 }
@@ -100,6 +116,7 @@ impl ProviderError {
                 (ProviderErrorKind::Auth, "The API key was rejected")
             }
             400 | 422 => (ProviderErrorKind::BadRequest, "The provider rejected the request"),
+            402 => (ProviderErrorKind::Quota, "The provider account has no credit left (402)"),
             401 => (ProviderErrorKind::Auth, "The API key was rejected (401). Check or replace the key"),
             403 => (
                 ProviderErrorKind::Forbidden,
@@ -171,6 +188,8 @@ pub fn scrub(s: &str) -> String {
         let lower = w.to_ascii_lowercase();
         t.starts_with("sk-")
             || t.starts_with("sk_")
+            || t.starts_with("gsk_")
+            || t.starts_with("hf_")
             || w.contains("AIza")
             || lower.contains("key=")
             || lower.contains("token=")
@@ -214,8 +233,44 @@ pub struct TimedSegment {
 
 #[derive(Debug, Clone, Default)]
 pub struct TranscriptionOptions {
+    /// The only expected language. `None`: detect it, or several are expected (see `languages`).
     pub language: Option<String>,
+    /// Every expected language, for providers that accept several.
+    pub languages: Vec<String>,
     pub vocabulary: Vec<String>,
+}
+
+impl TranscriptionOptions {
+    /// `languages` is the setting: empty (automatic) or codes separated by commas, e.g. "hi-IN, en-IN".
+    pub fn new(languages: &str, vocabulary: Vec<String>) -> Self {
+        let languages = split_languages(languages);
+        let language = if languages.len() == 1 { languages.first().cloned() } else { None };
+        Self { language, languages, vocabulary }
+    }
+
+    /// ISO 639-1 codes without region, each once.
+    pub fn short_languages(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for l in &self.languages {
+            let code = l.split('-').next().unwrap_or(l).to_lowercase();
+            if !out.contains(&code) {
+                out.push(code);
+            }
+        }
+        out
+    }
+}
+
+/// Up to five valid-looking language codes.
+pub fn split_languages(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for code in s.split([',', ';', ' ']).map(|c| c.trim().replace('_', "-")) {
+        let valid = (2..=12).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if valid && !out.contains(&code) && out.len() < 5 {
+            out.push(code);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -223,8 +278,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn several_languages_can_be_expected() {
+        let o = TranscriptionOptions::new("", vec![]);
+        assert!(o.language.is_none() && o.languages.is_empty());
+        let o = TranscriptionOptions::new("hi_IN", vec![]);
+        assert_eq!(o.language.as_deref(), Some("hi-IN"));
+        let o = TranscriptionOptions::new(" hi-IN, en-IN;en-US  !! hi-IN", vec![]);
+        assert_eq!(o.languages, ["hi-IN", "en-IN", "en-US"]);
+        assert!(o.language.is_none(), "providers that take one language detect it instead");
+        assert_eq!(o.short_languages(), ["hi", "en"]);
+    }
+
+    #[test]
     fn classifies_statuses() {
         assert_eq!(ProviderError::from_status("openai", 401, "{}").kind, ProviderErrorKind::Auth);
+        assert_eq!(ProviderError::from_status("openrouter", 402, "{}").kind, ProviderErrorKind::Quota);
         assert_eq!(ProviderError::from_status("openai", 403, "{}").kind, ProviderErrorKind::Forbidden);
         assert_eq!(ProviderError::from_status("openai", 413, "").kind, ProviderErrorKind::PayloadTooLarge);
         let q = ProviderError::from_status("openai", 429, r#"{"error":{"message":"You exceeded your current quota"}}"#);
@@ -253,6 +321,7 @@ mod tests {
         assert_eq!(scrub("(sk-ant-xyz)"), "[redacted]");
         assert!(!scrub("wss://host/path?key=AIzaSyFAKE123&x=1 failed").contains("AIza"));
         assert_eq!(scrub("line one\nsk-abc line two"), "line one\n[redacted] line two");
+        assert_eq!(scrub("bad gsk_abc123"), "bad [redacted]");
         // Ordinary words that merely contain the letters stay.
         assert_eq!(scrub("a task-based desk-top workflow"), "a task-based desk-top workflow");
     }

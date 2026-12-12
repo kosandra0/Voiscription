@@ -6,6 +6,7 @@ pub mod error;
 pub mod events;
 pub mod hotkeys;
 pub mod insertion;
+pub mod language;
 pub mod logging;
 pub mod media;
 pub mod paths;
@@ -38,13 +39,12 @@ pub fn is_quitting() -> bool {
 }
 
 pub fn run() {
+    if !system::may_start("com.voiscrption.desktop") {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            show_main(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(hotkeys::handle).build())
         .plugin(tauri_plugin_dialog::init())
@@ -57,8 +57,19 @@ pub fn run() {
             logging::init(paths.log_dir.clone());
             tracing::info!("Voiscrption {} starting", env!("CARGO_PKG_VERSION"));
             paths::clean_stale_job_dirs(&paths.temp_jobs_dir);
+            transcription::local::SpeechDir(paths.speech_dir.clone()).clean_tmp();
             let db = Db::open(&paths.db_file)?;
             let settings = storage::settings::load(&db)?;
+            if settings.general.run_as_admin && !system::is_elevated() {
+                match system::relaunch_elevated() {
+                    Ok(()) => {
+                        tracing::info!("handing over to the administrator copy");
+                        std::process::exit(0);
+                    }
+                    // Declined: work normally, without access to administrator windows.
+                    Err(e) => tracing::info!("not started as administrator: {e}"),
+                }
+            }
             let low = commands::core::compute_low_resource(&settings);
             let recordings_dir = settings
                 .recording
@@ -96,6 +107,15 @@ pub fn run() {
             if window.label() != "main" {
                 return;
             }
+            if let WindowEvent::Resized(_) = event {
+                // Minimising is reported as a resize.
+                if let Some(w) = window.app_handle().get_webview_window("main") {
+                    let hidden = window.is_minimized().unwrap_or(false);
+                    if window.state::<AppState>().main_hidden.swap(hidden, Ordering::Relaxed) != hidden {
+                        set_awake(&w, !hidden);
+                    }
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if QUITTING.load(Ordering::SeqCst) {
                     return;
@@ -107,6 +127,9 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     state.main_hidden.store(true, Ordering::Relaxed);
+                    if let Some(w) = app.get_webview_window("main") {
+                        set_awake(&w, false);
+                    }
                 } else if recording || state.dictation.is_active() || state.jobs.has_active() {
                     // Ask the user (save / discard) instead of losing an active recording.
                     api.prevent_close();
@@ -122,12 +145,21 @@ pub fn run() {
             commands::core::get_settings,
             commands::core::save_settings,
             commands::core::register_shortcuts,
+            commands::core::restart_as_admin,
             commands::core::suspend_shortcuts,
             commands::core::app_info,
             commands::core::provider_status,
             commands::core::save_api_key,
             commands::core::remove_api_key,
             commands::core::test_provider,
+            commands::core::provider_registry,
+            commands::core::open_provider_link,
+            commands::core::test_live_session,
+            commands::core::live_diagnostics_report,
+            commands::core::local_status,
+            commands::core::install_local_model,
+            commands::core::cancel_local_install,
+            commands::core::remove_local_model,
             commands::core::list_input_devices,
             commands::core::start_mic_test,
             commands::core::stop_mic_test,
@@ -215,13 +247,86 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn show_main(app: &AppHandle) {
+/// Shows the main window in front. Runs on the main thread.
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        set_awake(&w, true);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        #[cfg(windows)]
+        if let Ok(h) = w.hwnd() {
+            raise(h.0 as _);
+        }
     }
     app.state::<AppState>().main_hidden.store(false, Ordering::Relaxed);
+}
+
+/// Tells WebView2 that a window is hidden: it stops drawing and gives memory back to Windows. Scripts and events keep
+/// working, so nothing is missed and the window is up to date when it is shown again.
+pub(crate) fn set_awake(w: &tauri::WebviewWindow, awake: bool) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+        let r = w.with_webview(move |view| {
+            let level = if awake {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            };
+            // SAFETY: COM calls on the webview's own controller, on its own (the main) thread.
+            let done = unsafe {
+                let controller = view.controller();
+                controller.SetIsVisible(awake).and_then(|()| {
+                    controller.CoreWebView2()?.cast::<ICoreWebView2_19>()?.SetMemoryUsageTargetLevel(level)
+                })
+            };
+            if let Err(e) = done {
+                // Only an optimisation; an older WebView2 runtime lacks the memory setting.
+                tracing::info!("webview power state not changed: {e}");
+            }
+        });
+        if let Err(e) = r {
+            tracing::info!("webview power state not changed: {e}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (w, awake);
+}
+
+/// `set_focus` is refused when another app has the focus, which is always the case for a click on the non-activating
+/// widget: the window then stayed hidden behind other windows. Sharing the input state of the foreground thread
+/// allows the change; if even that is refused (an administrator window has focus), the window is at least put on top.
+#[cfg(windows)]
+fn raise(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow, SetForegroundWindow,
+        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+    // SAFETY: our own window; the threads are detached again at once and a hung window is never attached to.
+    unsafe {
+        let front = GetForegroundWindow();
+        if front == hwnd {
+            return;
+        }
+        if !front.is_null() && IsHungAppWindow(front) == 0 {
+            let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(front, std::ptr::null_mut()));
+            if me != other && AttachThreadInput(me, other, 1) != 0 {
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                AttachThreadInput(me, other, 0);
+            }
+        }
+        if GetForegroundWindow() != hwnd {
+            for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                SetWindowPos(hwnd, place, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
 }
 
 /// Orderly exit: an active recording is stopped and SAVED (never silently lost), dictation is
@@ -231,6 +336,7 @@ pub async fn shutdown(app: &AppHandle) {
         return;
     }
     let _ = transcription::live::cancel(app).await;
+    transcription::local::cancel_install();
     let app2 = app.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
         if let Err(e) = recording::stop(&app2) {
@@ -245,7 +351,12 @@ pub async fn shutdown(app: &AppHandle) {
     // Give a running job up to 2 s to see the cancellation and kill its FFmpeg child, so no converter process
     // outlives the app (its temp folder is also cleaned at the next start).
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while app.state::<AppState>().jobs.has_active() && std::time::Instant::now() < deadline {
+    let busy = || {
+        let s = app.state::<AppState>();
+        // A cancelled dictation is still writing its text to the library.
+        s.jobs.has_active() || s.dictation.is_running()
+    };
+    while busy() && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     tracing::info!("Voiscrption exiting");

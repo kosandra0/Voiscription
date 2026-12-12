@@ -1,6 +1,6 @@
 [package]
 name = "voiscrption"
-version = "1.0.0"
+version = "1.1.0"
 description = "Voiscrption - voice typing and AI transcription for Windows"
 authors = ["Voiscrption"]
 edition = "2021"
@@ -39,12 +39,24 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter"] }
 url = "2"
+# Local speech engine: loaded at run time; downloads are checked and unpacked in-process.
+libloading = "0.9"
+sha2 = "0.11"
+zip = { version = "9.4", default-features = false, features = ["deflate"] }
+whatlang = "0.18.0"
 
 [target.'cfg(windows)'.dependencies]
+# The same versions Tauri uses: lets hidden windows give their memory back.
+webview2-com = "0.39"
+windows-core = "0.62"
 windows-sys = { version = "0.61", features = [
+  "Wdk_System_SystemServices",
   "Win32_Foundation",
+  "Win32_Security",
   "Win32_Security_Credentials",
+  "Win32_Storage_FileSystem",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",

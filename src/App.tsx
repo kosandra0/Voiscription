@@ -3,6 +3,7 @@ import {
   AudioLines,
   BookText,
   FileAudio,
+  History,
   KeyRound,
   LayoutDashboard,
   Mic,
@@ -15,7 +16,8 @@ import {
   Info,
   TriangleAlert,
 } from "lucide-react";
-import { api, errorMessage, EVENTS, on, type DictationStatePayload, type JobInfo, type LevelPayload, type NoticePayload, type RecordingStatus, type TextPayload, type AppSettings } from "./lib/tauri";
+import logo from "./assets/logo.png";
+import { api, errorMessage, EVENTS, on, onVisible, type DictationStatePayload, type InstallProgress, type JobInfo, type LevelPayload, type NoticePayload, type RecordingStatus, type TextPayload, type AppSettings } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
 import { useLevel, useStore, type Page } from "./store";
 import { Button, Modal } from "./components/ui";
@@ -28,6 +30,7 @@ import Library from "./pages/Library";
 import Enhance from "./pages/Enhance";
 import Providers from "./pages/Providers";
 import Settings from "./pages/Settings";
+import Updates from "./pages/Updates";
 
 const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -39,6 +42,7 @@ const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   "sep",
   { id: "providers", label: "AI Providers", icon: KeyRound },
   { id: "settings", label: "Settings", icon: SettingsIcon },
+  { id: "updates", label: "Update Log", icon: History },
 ];
 
 function useBackendEvents() {
@@ -46,18 +50,21 @@ function useBackendEvents() {
     const s = useStore;
     const subs = [
       // Meters are not drawn while the window is hidden or minimized, so skip the state updates too.
-      on<LevelPayload>(EVENTS.level, (p) => {
+      onVisible<LevelPayload>(EVENTS.level, (p) => {
         if (document.hidden) return;
         useLevel.setState({ source: p.source, rms: p.rms, peak: p.peak, at: performance.now() });
       }),
       on<DictationStatePayload>(EVENTS.dictation, (p) => {
-        if (p.state === "connecting") s.setState({ livePartial: "", livePartialId: "", liveFinals: [] });
+        // "connecting" is sent once per connection step, so only a new session clears the text.
+        if (p.state === "connecting" && s.getState().dictation?.sessionId !== p.sessionId) {
+          s.setState({ livePartial: "", livePartialId: "", liveFinals: [] });
+        }
         // A finished session shows no unconfirmed words (an utterance that never got a final is not kept).
         if (p.state === "idle" || p.state === "cancelled" || p.state === "error") s.setState({ livePartial: "", livePartialId: "" });
         s.setState({ dictation: p });
         if (p.state === "error" && p.error) s.getState().toast("error", p.error);
       }),
-      on<TextPayload>(EVENTS.partial, (p) => s.setState({ livePartial: p.text, livePartialId: p.itemId })),
+      onVisible<TextPayload>(EVENTS.partial, (p) => s.setState({ livePartial: p.text, livePartialId: p.itemId })),
       on<TextPayload>(EVENTS.final, (p) =>
         s.setState((st) => ({
           liveFinals: [...st.liveFinals, p.text],
@@ -77,6 +84,7 @@ function useBackendEvents() {
       ),
       on<NoticePayload>(EVENTS.notice, (n) => s.getState().toast(n.level === "info" ? "info" : n.level, n.message)),
       on<{ message: string }>(EVENTS.providerError, (e) => s.getState().toast("error", e.message)),
+      on<InstallProgress>(EVENTS.localInstall, (installing) => s.setState((st) => (st.local ? { local: { ...st.local, installing } } : {}))),
       on<null>(EVENTS.library, () => s.setState((st) => ({ libraryVersion: st.libraryVersion + 1 }))),
       on<null>(EVENTS.closeRequested, () => s.setState({ closePrompt: true })),
       on<AppSettings>(EVENTS.settings, (settings) => s.setState({ settings })),
@@ -217,9 +225,7 @@ export default function App() {
     <div className="app">
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
-          <div className="brand-mark">
-            <Mic size={16} />
-          </div>
+          <img className="brand-mark" src={logo} alt="" width={34} height={34} />
           <span>Voiscrption</span>
         </div>
         {NAV.map((n, i) =>
@@ -236,7 +242,7 @@ export default function App() {
           {listening && (
             <button className="nav-item" onClick={() => go("voice")}>
               <span className="status-dot live" aria-hidden />
-              <span className="label">{dictation?.state === "listening" ? "Listening" : dictation?.state === "connecting" ? "Connecting" : "Finishing"}</span>
+              <span className="label">{dictation?.stage === "reconnecting" ? "Reconnecting" : dictation?.state === "listening" ? "Listening" : dictation?.state === "connecting" ? "Connecting" : "Finishing"}</span>
             </button>
           )}
           {isRec && (
@@ -257,6 +263,7 @@ export default function App() {
         {page === "enhance" && <Enhance />}
         {page === "providers" && <Providers />}
         {page === "settings" && <Settings />}
+        {page === "updates" && <Updates />}
         </ErrorBoundary>
       </main>
       <Toasts />

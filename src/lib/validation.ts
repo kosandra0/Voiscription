@@ -14,6 +14,13 @@ export const modelIdSchema = z
   .max(100)
   .regex(/^[A-Za-z0-9._:@-]*$/, "Model IDs may only contain letters, digits and . _ : @ -");
 
+/** Providers that take the model inside the request body, where IDs such as openai/gpt-oss-20b are valid. */
+export const bodyModelIdSchema = z
+  .string()
+  .trim()
+  .max(120)
+  .regex(/^[A-Za-z0-9._:@/~-]*$/, "Model IDs may only contain letters, digits and . _ : @ / ~ -");
+
 export const settingsSchema = z.object({
   appearance: z.object({
     cornerRadius: z.number().int().min(0).max(24),

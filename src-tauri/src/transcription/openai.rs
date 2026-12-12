@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use base64::Engine;
 use serde_json::{json, Value};
+use tokio_tungstenite::tungstenite::Message;
 
 use super::http::{client, send_json, ModelInfo, OPENAI_BASE};
 use super::protocol::{build_request, LiveEvent, LiveProtocol};
@@ -30,8 +31,7 @@ pub async fn list_models(key: &str) -> Result<Vec<ModelInfo>, ProviderError> {
     let mut out: Vec<ModelInfo> = data
         .iter()
         .filter_map(|m| m.get("id").and_then(|i| i.as_str()))
-        .map(|id| ModelInfo { id: id.to_string(), uses: classify(id) })
-        .filter(|m| !m.uses.is_empty())
+        .map(|id| ModelInfo { id: id.to_string(), uses: classify(id), free: false })
         .collect();
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
@@ -71,13 +71,13 @@ pub async fn transcribe_file(
     } else {
         form = form.text("response_format", "json");
     }
-    if let Some(lang) = opts.language.as_ref().filter(|l| !l.is_empty()) {
-        let code: String = lang.split(['-', '_']).next().unwrap_or(lang).to_lowercase();
-        if model == "gpt-transcribe" {
+    let languages = opts.short_languages();
+    if model == "gpt-transcribe" {
+        for code in languages {
             form = form.text("languages[]", code);
-        } else {
-            form = form.text("language", code);
         }
+    } else if let [code] = languages.as_slice() {
+        form = form.text("language", code.clone());
     }
     if !opts.vocabulary.is_empty() {
         if model == "gpt-transcribe" {
@@ -94,11 +94,13 @@ pub async fn transcribe_file(
         .timeout(std::time::Duration::from_secs(600))
         .multipart(form);
     let v = send_json(P, req).await?;
-    parse_file_response(&v)
+    parse_file_response(P, &v)
 }
 
-fn parse_file_response(v: &Value) -> Result<FileTranscription, ProviderError> {
-    let text = v.get("text").and_then(|t| t.as_str()).ok_or_else(|| ProviderError::malformed(P, "missing text"))?;
+/// Shared with Groq, whose endpoint answers in the same documented shape.
+pub fn parse_file_response(provider: &str, v: &Value) -> Result<FileTranscription, ProviderError> {
+    let text =
+        v.get("text").and_then(|t| t.as_str()).ok_or_else(|| ProviderError::malformed(provider, "missing text"))?;
     let language = v
         .get("languages")
         .and_then(|l| l.as_array())
@@ -132,7 +134,7 @@ fn parse_file_response(v: &Value) -> Result<FileTranscription, ProviderError> {
 pub struct OpenAiLive {
     key: String,
     model: String,
-    language: Option<String>,
+    languages: Vec<String>,
     vocabulary: Vec<String>,
     delay: String,
     partials: HashMap<String, String>,
@@ -144,7 +146,7 @@ impl OpenAiLive {
         OpenAiLive {
             key,
             model,
-            language: opts.language.clone().filter(|l| !l.is_empty()),
+            languages: opts.short_languages(),
             vocabulary: opts.vocabulary.clone(),
             delay,
             partials: HashMap::new(),
@@ -176,19 +178,18 @@ impl LiveProtocol for OpenAiLive {
             &[("Authorization", format!("Bearer {}", self.key))],
         )
     }
-    fn setup_messages(&self) -> Vec<String> {
+    fn setup_messages(&mut self) -> Vec<String> {
         let mut transcription = json!({ "model": self.model });
         if self.model == "gpt-live-transcribe" {
             transcription["delay"] = json!(self.delay);
-            if let Some(l) = &self.language {
-                let code: String = l.split(['-', '_']).next().unwrap_or(l).to_lowercase();
-                transcription["languages"] = json!([code]);
+            if !self.languages.is_empty() {
+                transcription["languages"] = json!(self.languages);
             }
             if !self.vocabulary.is_empty() {
                 transcription["keywords"] = json!(self.vocabulary);
             }
-        } else if let Some(l) = &self.language {
-            transcription["language"] = json!(l.split(['-', '_']).next().unwrap_or(l).to_lowercase());
+        } else if let [code] = self.languages.as_slice() {
+            transcription["language"] = json!(code);
         }
         let msg = json!({
             "type": "session.update",
@@ -205,9 +206,9 @@ impl LiveProtocol for OpenAiLive {
         });
         vec![msg.to_string()]
     }
-    fn audio_message(&self, pcm16: &[u8]) -> String {
-        json!({ "type": "input_audio_buffer.append", "audio": base64::engine::general_purpose::STANDARD.encode(pcm16) })
-            .to_string()
+    fn audio_message(&self, pcm16: &[u8]) -> Message {
+        let audio = base64::engine::general_purpose::STANDARD.encode(pcm16);
+        Message::Text(json!({ "type": "input_audio_buffer.append", "audio": audio }).to_string().into())
     }
     fn commit_message(&self) -> Option<String> {
         Some(json!({ "type": "input_audio_buffer.commit" }).to_string())
@@ -298,7 +299,7 @@ mod tests {
     fn parses_file_json_and_verbose() {
         let v: Value =
             serde_json::from_str(r#"{"text":" Hello there. ","languages":[{"code":"en"}],"usage":{}}"#).unwrap();
-        let r = parse_file_response(&v).unwrap();
+        let r = parse_file_response(P, &v).unwrap();
         assert_eq!(r.text, "Hello there.");
         assert_eq!(r.language.as_deref(), Some("en"));
         assert!(r.segments.is_empty());
@@ -306,7 +307,7 @@ mod tests {
             r#"{"text":"a b","language":"english","segments":[{"id":0,"start":0.0,"end":1.25,"text":" a"},{"id":1,"start":1.25,"end":2.5,"text":" b"}]}"#,
         )
         .unwrap();
-        let r = parse_file_response(&v).unwrap();
+        let r = parse_file_response(P, &v).unwrap();
         assert_eq!(r.segments.len(), 2);
         assert_eq!(r.segments[1].start_ms, 1250);
         assert_eq!(r.segments[1].end_ms, 2500);
@@ -314,8 +315,8 @@ mod tests {
 
     #[test]
     fn live_session_update_shape() {
-        let opts = TranscriptionOptions { language: Some("en-US".into()), vocabulary: vec!["Voiscrption".into()] };
-        let p = OpenAiLive::new("sk-test-not-real".into(), "gpt-live-transcribe".into(), &opts, "low".into());
+        let opts = TranscriptionOptions::new("en-US", vec!["Voiscrption".into()]);
+        let mut p = OpenAiLive::new("sk-test-not-real".into(), "gpt-live-transcribe".into(), &opts, "low".into());
         let msg: Value = serde_json::from_str(&p.setup_messages()[0]).unwrap();
         assert_eq!(msg["type"], "session.update");
         assert_eq!(msg["session"]["type"], "transcription");

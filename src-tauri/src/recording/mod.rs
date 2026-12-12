@@ -113,7 +113,11 @@ pub fn start(app: &AppHandle, title: Option<String>) -> AppResult<RecordingStatu
         stream: None,
         level_interval_ms: interval,
         on_level: Some(Box::new(move |rms, peak| {
-            emit(&level_app, events::AUDIO_LEVEL, events::LevelPayload { source: "recording", rms, peak });
+            events::emit_visible(
+                &level_app,
+                events::AUDIO_LEVEL,
+                events::LevelPayload { source: "recording", rms, peak },
+            );
         })),
         on_error: Some(std::sync::Arc::new(move |msg: String| {
             tracing::warn!("microphone error while recording: {msg}");

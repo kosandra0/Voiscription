@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::error::{AppError, AppResult};
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemInfo {
@@ -10,6 +12,8 @@ pub struct SystemInfo {
     pub logical_cpus: usize,
     /// True when automatic low-resource mode should switch on (RAM at/below ~4 GB or little free memory).
     pub low_resource_recommended: bool,
+    /// Voiscrption itself runs as administrator.
+    pub elevated: bool,
 }
 
 pub fn system_info() -> SystemInfo {
@@ -20,7 +24,123 @@ pub fn system_info() -> SystemInfo {
         available_memory_mb: avail,
         logical_cpus,
         low_resource_recommended: recommend_low_resource(total, avail),
+        elevated: is_elevated(),
     }
+}
+
+pub fn is_elevated() -> bool {
+    #[cfg(windows)]
+    return crate::insertion::self_elevated();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Passed to the administrator copy: the process it replaces.
+const AFTER_EXIT: &str = "--after-exit";
+
+#[cfg(windows)]
+fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.as_ref().encode_wide().chain(Some(0)).collect()
+}
+
+/// Starts this program again as administrator. Windows shows its own question; `Err` when it was declined. The new
+/// copy waits until this process has ended.
+#[cfg(windows)]
+pub fn relaunch_elevated() -> AppResult<()> {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let exe = wide(std::env::current_exe().map_err(|e| AppError::Io(e.to_string()))?);
+    let args = wide(format!("{AFTER_EXIT} {}", std::process::id()));
+    let verb = wide("runas");
+    // SAFETY: NUL-terminated strings that outlive the call.
+    unsafe {
+        let r = ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            exe.as_ptr(),
+            args.as_ptr(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+        if r as isize > 32 {
+            return Ok(());
+        }
+        Err(if GetLastError() == ERROR_CANCELLED {
+            AppError::Validation("Administrator access was not allowed, so nothing changed.".into())
+        } else {
+            AppError::Io("Windows could not start Voiscrption as administrator.".into())
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn relaunch_elevated() -> AppResult<()> {
+    Err(AppError::Validation("Only available on Windows.".into()))
+}
+
+/// Before anything starts: waits for the copy this one replaces, and returns false when Voiscrption already runs as
+/// administrator and this normal copy could not reach it (two copies must never share the database).
+#[cfg(windows)]
+pub fn may_start(identifier: &str) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, MessageBoxW, MB_ICONINFORMATION, MB_OK};
+    let mut args = std::env::args().skip_while(|a| a != AFTER_EXIT).skip(1);
+    // SAFETY: plain Win32 calls with NUL-terminated strings; the process handle is closed.
+    unsafe {
+        if let Some(pid) = args.next().and_then(|p| p.parse().ok()) {
+            let old = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if !old.is_null() {
+                WaitForSingleObject(old, 20_000);
+                CloseHandle(old);
+            }
+            return true;
+        }
+        // The message window of the single-instance plugin.
+        let (class, name) = (wide(format!("{identifier}-sic")), wide(format!("{identifier}-siw")));
+        let hwnd = FindWindowW(class.as_ptr(), name.as_ptr());
+        if hwnd.is_null() || !crate::insertion::blocked_by_elevation(crate::insertion::WindowTarget(hwnd as isize)) {
+            return true;
+        }
+        let text = wide("Voiscrption is already running as administrator. Open it from its icon next to the clock.");
+        let title = wide("Voiscrption");
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+        false
+    }
+}
+
+#[cfg(not(windows))]
+pub fn may_start(_identifier: &str) -> bool {
+    true
+}
+
+/// Opens a page or file through the desktop, so that a browser or player never inherits administrator rights.
+/// Returns false when the normal way should be used.
+pub fn open_unelevated(what: &str) -> bool {
+    if !is_elevated() {
+        return false;
+    }
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    std::process::Command::new(std::path::PathBuf::from(root).join("explorer.exe")).arg(what).spawn().is_ok()
+}
+
+/// Windows version such as "10.0.19045" (no machine or user names).
+pub fn windows_version() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+        use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+        // SAFETY: OSVERSIONINFOW is plain data; dwOSVersionInfoSize must be set before the call.
+        unsafe {
+            let mut v: OSVERSIONINFOW = std::mem::zeroed();
+            v.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+            if RtlGetVersion(&mut v) == 0 {
+                return format!("{}.{}.{}", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber);
+            }
+        }
+    }
+    "unknown".into()
 }
 
 pub fn recommend_low_resource(total_mb: u64, available_mb: u64) -> bool {
@@ -50,6 +170,12 @@ fn memory_mb() -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_version_is_read() {
+        assert!(windows_version().starts_with("10.0."), "{}", windows_version());
+    }
 
     #[test]
     fn low_resource_thresholds() {

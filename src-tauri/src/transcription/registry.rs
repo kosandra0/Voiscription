@@ -1,0 +1,480 @@
+//! Curated provider and model registry: what each provider officially supports, how it authenticates and what it
+//! costs. The UI draws its cards and pickers from this data, and model discovery is checked against it, so an
+//! unknown model can never become a live voice-typing choice by accident.
+//!
+//! Facts come from the official pages linked in each entry, read on `CHECKED`. Prices and free quotas change:
+//! the UI always shows the date and the pricing link next to them.
+
+use serde::Serialize;
+
+pub const CHECKED: &str = "2026-12-12";
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Capability {
+    /// Streaming recognition with partial results.
+    LiveTranscription,
+    FileTranscription,
+    TextEnhancement,
+    LocalOfflineTranscription,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PricingClass {
+    /// No account, no key, runs on this PC.
+    FreeLocal,
+    /// The provider has a free tier, but a key is required.
+    FreeTier,
+    /// Temporary credits, not a permanent free tier.
+    FreeTrial,
+    /// Free `:free` models behind a key.
+    FreeModelRouterKey,
+    Paid,
+    Unknown,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthMethod {
+    None,
+    ApiKey,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Integration {
+    /// Works in this app.
+    Available,
+    /// Known, but this app has no adapter for it. Shown for information only.
+    NotIntegrated,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Streaming {
+    /// Partial results while speaking.
+    True,
+    /// One answer per uploaded file.
+    FileOnly,
+    /// Text in, text out.
+    Text,
+}
+
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Region {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub note: &'static str,
+}
+
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// "live" | "file" | "text"
+    pub use_for: &'static str,
+    pub streaming: Streaming,
+    pub pricing: PricingClass,
+    pub languages: Option<&'static str>,
+    /// Whether the provider returns real timestamps (needed for SRT/VTT export).
+    pub timestamps: bool,
+    pub note: &'static str,
+}
+
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Provider {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub integration: Integration,
+    pub auth: AuthMethod,
+    pub capabilities: &'static [Capability],
+    pub pricing: PricingClass,
+    pub pricing_note: &'static str,
+    pub checked: &'static str,
+    /// What happens to the audio/text sent there.
+    pub data_note: &'static str,
+    pub setup: &'static str,
+    pub multilingual: bool,
+    /// Whether the connection test returns a model list.
+    pub discovery: bool,
+    /// Exactly what "Test connection" proves.
+    pub test_note: &'static str,
+    pub regions: &'static [Region],
+    pub key_url: Option<&'static str>,
+    pub docs_url: &'static str,
+    pub pricing_url: Option<&'static str>,
+    pub terms_url: Option<&'static str>,
+    pub privacy_url: Option<&'static str>,
+    pub models: &'static [Model],
+}
+
+use Capability::*;
+
+const fn live(id: &'static str, name: &'static str, pricing: PricingClass, note: &'static str) -> Model {
+    Model {
+        id,
+        name,
+        use_for: "live",
+        streaming: Streaming::True,
+        pricing,
+        languages: Some("Multilingual"),
+        timestamps: false,
+        note,
+    }
+}
+const fn file(
+    id: &'static str,
+    name: &'static str,
+    pricing: PricingClass,
+    timestamps: bool,
+    note: &'static str,
+) -> Model {
+    Model {
+        id,
+        name,
+        use_for: "file",
+        streaming: Streaming::FileOnly,
+        pricing,
+        languages: Some("Multilingual"),
+        timestamps,
+        note,
+    }
+}
+const fn text(id: &'static str, name: &'static str, pricing: PricingClass, note: &'static str) -> Model {
+    Model { id, name, use_for: "text", streaming: Streaming::Text, pricing, languages: None, timestamps: false, note }
+}
+
+const LIST_TEST: &str = "Checks the key by listing models. Sends no audio or text and does not prove live access.";
+
+pub static PROVIDERS: &[Provider] = &[
+    Provider {
+        id: "local",
+        name: "Local speech engine (Vosk)",
+        summary: "Transcribes on this PC. No account, no API key, and no internet after the one-time model download.",
+        integration: Integration::Available,
+        auth: AuthMethod::None,
+        capabilities: &[LocalOfflineTranscription, LiveTranscription, FileTranscription],
+        pricing: PricingClass::FreeLocal,
+        pricing_note: "Free. Uses this PC's processor, memory and disk.",
+        checked: CHECKED,
+        data_note: "Audio stays on this PC. Only the engine and model files are downloaded, once, when you ask for them.",
+        setup: "Download one language model below.",
+        multilingual: false,
+        discovery: false,
+        test_note: "",
+        regions: &[],
+        key_url: None,
+        docs_url: "https://alphacephei.com/vosk/",
+        pricing_url: None,
+        terms_url: Some("https://github.com/alphacep/vosk-api/blob/master/COPYING"),
+        privacy_url: None,
+        models: &[],
+    },
+    Provider {
+        id: "gemini",
+        name: "Google Gemini",
+        summary: "Live voice typing, file transcription and text enhancement.",
+        integration: Integration::Available,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[LiveTranscription, FileTranscription, TextEnhancement],
+        pricing: PricingClass::FreeTier,
+        pricing_note: "Both transcription models are listed with a free tier; paid use is billed by audio length. Check the pricing page for other models.",
+        checked: CHECKED,
+        data_note: "Audio is sent to Google. On the free tier Google states that content is used to improve its products; on the paid tier it states that it is not.",
+        setup: "Create a key in Google AI Studio > Get API key. A Gemini app subscription is separate from API access.",
+        multilingual: true,
+        discovery: true,
+        test_note: LIST_TEST,
+        regions: &[],
+        key_url: Some("https://aistudio.google.com/apikey"),
+        docs_url: "https://ai.google.dev/gemini-api/docs",
+        pricing_url: Some("https://ai.google.dev/gemini-api/docs/pricing"),
+        terms_url: Some("https://ai.google.dev/gemini-api/terms"),
+        privacy_url: Some("https://policies.google.com/privacy"),
+        models: &[live(
+            "gemini-transcribe-live-1",
+            "Gemini Transcribe Live 1",
+            PricingClass::FreeTier,
+            "Streaming transcription over the Live API.",
+        )],
+    },
+    Provider {
+        id: "openai",
+        name: "OpenAI",
+        summary: "Live voice typing, file transcription and text enhancement.",
+        integration: Integration::Available,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[LiveTranscription, FileTranscription, TextEnhancement],
+        pricing: PricingClass::Paid,
+        pricing_note: "Usage-based. ChatGPT Free, Go, Plus and Pro plans do not include API access.",
+        checked: CHECKED,
+        data_note: "Audio or text is sent to OpenAI and handled under its API terms.",
+        setup: "Create a key at platform.openai.com > API keys. API billing is separate from ChatGPT.",
+        multilingual: true,
+        discovery: true,
+        test_note: LIST_TEST,
+        regions: &[],
+        key_url: Some("https://platform.openai.com/api-keys"),
+        docs_url: "https://developers.openai.com/api/docs/guides/transcription",
+        pricing_url: Some("https://openai.com/api/pricing/"),
+        terms_url: Some("https://openai.com/policies/"),
+        privacy_url: Some("https://openai.com/policies/privacy-policy/"),
+        models: &[
+            live("gpt-live-transcribe", "GPT Live Transcribe", PricingClass::Paid, "Streaming transcription session."),
+            file("gpt-transcribe", "GPT Transcribe", PricingClass::Paid, false, "Recommended for files. Text only."),
+            file("whisper-1", "Whisper", PricingClass::Paid, true, "Returns timestamps for SRT/VTT, but is deprecated."),
+        ],
+    },
+    Provider {
+        id: "groq",
+        name: "Groq",
+        summary: "Fast Whisper file transcription and text enhancement. No live voice typing.",
+        integration: Integration::Available,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[FileTranscription, TextEnhancement],
+        pricing: PricingClass::FreeTier,
+        pricing_note: "Free tier with request and audio limits per hour and day; each file is counted as at least 10 seconds.",
+        checked: CHECKED,
+        data_note: "Audio or text is sent to Groq and handled under its terms.",
+        setup: "Create a key in the Groq console > API Keys.",
+        multilingual: true,
+        discovery: true,
+        test_note: LIST_TEST,
+        regions: &[],
+        key_url: Some("https://console.groq.com/keys"),
+        docs_url: "https://console.groq.com/docs/speech-to-text",
+        pricing_url: Some("https://console.groq.com/docs/models"),
+        terms_url: Some("https://groq.com/terms-of-use"),
+        privacy_url: Some("https://groq.com/privacy-policy"),
+        models: &[
+            file("whisper-large-v3-turbo", "Whisper Large v3 Turbo", PricingClass::FreeTier, true, "Fast. Timestamps for SRT/VTT."),
+            file("whisper-large-v3", "Whisper Large v3", PricingClass::FreeTier, true, "More accurate, slower. Timestamps for SRT/VTT."),
+            text("llama-3.3-70b-versatile", "Llama 3.3 70B", PricingClass::FreeTier, "General text model."),
+            text("llama-3.1-8b-instant", "Llama 3.1 8B", PricingClass::FreeTier, "Small and fast."),
+            text("openai/gpt-oss-120b", "GPT-OSS 120B", PricingClass::FreeTier, "Open-weight model."),
+            text("openai/gpt-oss-20b", "GPT-OSS 20B", PricingClass::FreeTier, "Open-weight model, smaller."),
+        ],
+    },
+    Provider {
+        id: "qwen",
+        name: "Qwen Cloud",
+        summary: "Live voice typing, file transcription and text enhancement.",
+        integration: Integration::Available,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[LiveTranscription, FileTranscription, TextEnhancement],
+        pricing: PricingClass::FreeTrial,
+        pricing_note: "A trial quota for new accounts in the Singapore region, for a limited time. Then usage-based.",
+        checked: CHECKED,
+        data_note: "Audio or text is sent to Alibaba Cloud in the region you select.",
+        setup: "Create a key in the Qwen Cloud console and select the region it was created in. Keys do not work in other regions.",
+        multilingual: true,
+        discovery: false,
+        test_note: "Opens an authenticated connection to the selected region and closes it. No audio is sent and models are not checked.",
+        regions: &[
+            Region { id: "intl", name: "Singapore", note: "" },
+            Region { id: "cn", name: "China (Beijing)", note: "" },
+            Region { id: "eu", name: "Germany (Frankfurt)", note: "Live: only Qwen Audio 3.0 Flash Streaming is documented here." },
+            Region { id: "us", name: "US (Virginia)", note: "Live transcription is not documented for this region." },
+        ],
+        key_url: None,
+        docs_url: "https://docs.qwencloud.com/developer-guides/speech/asr-realtime",
+        pricing_url: Some("https://docs.qwencloud.com/developer-guides/speech/speech-to-text-models"),
+        terms_url: None,
+        privacy_url: None,
+        models: &[
+            live("qwen-audio-3.1-asr-flash-streaming", "Qwen Audio 3.1 Flash Streaming", PricingClass::FreeTrial, "Streaming. Singapore and Beijing."),
+            live("qwen-audio-3.0-asr-flash-streaming", "Qwen Audio 3.0 Flash Streaming", PricingClass::FreeTrial, "Streaming. The model documented for Frankfurt."),
+            file("qwen3-asr-flash", "Qwen3 ASR Flash", PricingClass::FreeTrial, false, "Text only. The long-file models need a public web address for the file, so this app cannot use them."),
+            text("qwen3.7-plus", "Qwen 3.7 Plus", PricingClass::FreeTrial, "General text model."),
+            text("qwen4-max", "Qwen 4 Max", PricingClass::FreeTrial, "Most capable."),
+            text("qwen3.8-flash", "Qwen 3.8 Flash", PricingClass::FreeTrial, "Fast, lower cost."),
+        ],
+    },
+    Provider {
+        id: "openrouter",
+        name: "OpenRouter",
+        summary: "One key for many text models, including free ones. Text enhancement only in this app.",
+        integration: Integration::Available,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[TextEnhancement],
+        pricing: PricingClass::FreeModelRouterKey,
+        pricing_note: "Models ending in :free cost nothing but need a key and have daily request limits. Other models are usage-based.",
+        checked: CHECKED,
+        data_note: "Text is sent to OpenRouter, which passes it to the model's host. Each host has its own data policy.",
+        setup: "Create a key at openrouter.ai > Keys.",
+        multilingual: true,
+        discovery: true,
+        test_note: "Checks the key, then lists text models. Sends no transcript.",
+        regions: &[],
+        key_url: Some("https://openrouter.ai/settings/keys"),
+        docs_url: "https://openrouter.ai/docs",
+        pricing_url: Some("https://openrouter.ai/collections/free-models"),
+        terms_url: Some("https://openrouter.ai/terms"),
+        privacy_url: Some("https://openrouter.ai/privacy"),
+        models: &[text(
+            "openrouter/free",
+            "Free models router",
+            PricingClass::FreeModelRouterKey,
+            "OpenRouter picks an available free model for each request, so quality varies.",
+        )],
+    },
+    Provider {
+        id: "anthropic",
+        name: "Anthropic Claude",
+        summary: "Text enhancement only. Claude does not transcribe audio.",
+        integration: Integration::Available,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[TextEnhancement],
+        pricing: PricingClass::Paid,
+        pricing_note: "Usage-based. Claude app plans are billed separately from the API.",
+        checked: CHECKED,
+        data_note: "Transcript text (never audio) is sent to Anthropic when you ask for an enhancement.",
+        setup: "Create a key in the Claude Console > API keys. Haiku and Sonnet are Claude text models, not speech services.",
+        multilingual: true,
+        discovery: true,
+        test_note: LIST_TEST,
+        regions: &[],
+        key_url: Some("https://platform.claude.com/settings/keys"),
+        docs_url: "https://platform.claude.com/docs/en/build-with-claude/working-with-messages",
+        pricing_url: Some("https://claude.com/pricing"),
+        terms_url: Some("https://www.anthropic.com/legal/commercial-terms"),
+        privacy_url: Some("https://www.anthropic.com/legal/privacy"),
+        models: &[
+            text("claude-opus-5-5", "Claude Opus 5.5", PricingClass::Paid, "Default."),
+            text("claude-sonnet-5-5", "Claude Sonnet 5.5", PricingClass::Paid, "Faster, lower cost."),
+            text("claude-haiku-5-5", "Claude Haiku 5.5", PricingClass::Paid, "Fastest, lowest cost."),
+        ],
+    },
+    Provider {
+        id: "huggingface",
+        name: "Hugging Face",
+        summary: "Hosts speech models behind a token. Not connected to this app.",
+        integration: Integration::NotIntegrated,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[FileTranscription],
+        pricing: PricingClass::Unknown,
+        pricing_note: "Check your account: credits depend on the plan.",
+        checked: CHECKED,
+        data_note: "",
+        setup: "",
+        multilingual: true,
+        discovery: false,
+        test_note: "",
+        regions: &[],
+        key_url: None,
+        docs_url: "https://huggingface.co/docs/inference-providers/guides/speech-to-text",
+        pricing_url: Some("https://huggingface.co/docs/inference-providers/en/pricing"),
+        terms_url: None,
+        privacy_url: None,
+        models: &[],
+    },
+    Provider {
+        id: "cloudflare",
+        name: "Cloudflare Workers AI",
+        summary: "Hosts Whisper for Cloudflare accounts. Not connected to this app.",
+        integration: Integration::NotIntegrated,
+        auth: AuthMethod::ApiKey,
+        capabilities: &[FileTranscription],
+        pricing: PricingClass::Paid,
+        pricing_note: "Usage-based.",
+        checked: CHECKED,
+        data_note: "",
+        setup: "",
+        multilingual: true,
+        discovery: false,
+        test_note: "",
+        regions: &[],
+        key_url: None,
+        docs_url: "https://developers.cloudflare.com/workers-ai/models/whisper/",
+        pricing_url: None,
+        terms_url: None,
+        privacy_url: None,
+        models: &[],
+    },
+];
+
+impl Provider {
+    /// Official page for "key", "docs", "pricing", "terms" or "privacy".
+    pub fn link(&self, kind: &str) -> Option<&'static str> {
+        match kind {
+            "key" => self.key_url,
+            "docs" => Some(self.docs_url),
+            "pricing" => self.pricing_url,
+            "terms" => self.terms_url,
+            "privacy" => self.privacy_url,
+            _ => None,
+        }
+    }
+}
+
+pub fn provider(id: &str) -> Option<&'static Provider> {
+    PROVIDERS.iter().find(|p| p.id == id)
+}
+
+/// Whether the registry lists this model for this use ("live", "file" or "text").
+pub fn is_known(provider_id: &str, model: &str, use_for: &str) -> bool {
+    provider(provider_id).is_some_and(|p| p.models.iter().any(|m| m.id == model && m.use_for == use_for))
+}
+
+/// Whether the app can use this provider for "live", "file" or "text".
+pub fn supports(provider_id: &str, use_for: &str) -> bool {
+    let cap = match use_for {
+        "live" => LiveTranscription,
+        "file" => FileTranscription,
+        _ => TextEnhancement,
+    };
+    provider(provider_id).is_some_and(|p| p.integration == Integration::Available && p.capabilities.contains(&cap))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security::SecretProvider;
+
+    #[test]
+    fn registry_is_consistent() {
+        for p in PROVIDERS {
+            let urls = [p.key_url, Some(p.docs_url), p.pricing_url, p.terms_url, p.privacy_url];
+            assert!(urls.iter().flatten().all(|u| u.starts_with("https://")), "{}", p.id);
+            for m in p.models {
+                assert!(supports(p.id, m.use_for), "{}: {} claims an unsupported use", p.id, m.id);
+                assert_eq!(m.use_for == "live", m.streaming == Streaming::True, "{}", m.id);
+            }
+            // Every connectable cloud provider has a credential slot, and only those.
+            let needs_key = p.integration == Integration::Available && p.auth == AuthMethod::ApiKey;
+            assert_eq!(needs_key, SecretProvider::parse(p.id).is_ok(), "{}", p.id);
+        }
+        assert_eq!(SecretProvider::all().len(), 6);
+    }
+
+    #[test]
+    fn links_come_only_from_the_registry() {
+        let p = provider("gemini").unwrap();
+        assert_eq!(p.link("docs"), Some(p.docs_url));
+        assert_eq!(p.link("https://example.com"), None);
+        assert_eq!(provider("local").unwrap().link("key"), None);
+    }
+
+    #[test]
+    fn capabilities_are_not_overstated() {
+        assert!(supports("local", "live") && supports("local", "file") && !supports("local", "text"));
+        assert!(!supports("anthropic", "live") && !supports("anthropic", "file"));
+        assert!(!supports("groq", "live") && !supports("openrouter", "file"));
+        assert!(!supports("huggingface", "file"), "a provider without an adapter is never selectable");
+        assert!(is_known("gemini", "gemini-transcribe-live-1", "live"));
+        assert!(!is_known("gemini", "gemini-transcribe-live-1", "file"));
+        assert!(!is_known("openai", "gpt-realtime", "live"));
+    }
+
+    #[test]
+    fn only_the_local_engine_is_called_free_without_a_key() {
+        for p in PROVIDERS {
+            assert_eq!(p.pricing == PricingClass::FreeLocal, p.auth == AuthMethod::None, "{}", p.id);
+        }
+    }
+}

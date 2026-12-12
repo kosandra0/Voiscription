@@ -6,12 +6,14 @@ import {
   type AppSettings,
   type DictationStatePayload,
   type JobInfo,
+  type LocalStatus,
   type ProviderStatus,
   type RecordingStatus,
+  type RegistryProvider,
   type ShortcutResult,
 } from "./lib/tauri";
 
-export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings";
+export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates";
 
 export interface Toast {
   id: number;
@@ -25,6 +27,8 @@ interface Store {
   settings: AppSettings | null;
   appInfo: AppInfo | null;
   providers: ProviderStatus[];
+  registry: RegistryProvider[];
+  local: LocalStatus | null;
   dictation: DictationStatePayload | null;
   livePartial: string;
   /** Utterance the partial belongs to: a final only clears the partial of its own utterance. */
@@ -41,6 +45,9 @@ interface Store {
   dismissToast: (id: number) => void;
   loadAll: () => Promise<void>;
   refreshProviders: () => Promise<void>;
+  refreshLocal: () => Promise<void>;
+  /** Lives in the store so a download keeps reporting after the page is left. */
+  installLocal: (id: string) => Promise<void>;
   saveSettings: (next: AppSettings) => Promise<boolean>;
   updateSettings: (mut: (s: AppSettings) => void) => Promise<boolean>;
 }
@@ -53,6 +60,8 @@ export const useStore = create<Store>((set, get) => ({
   settings: null,
   appInfo: null,
   providers: [],
+  registry: [],
+  local: null,
   dictation: null,
   livePartial: "",
   livePartialId: "",
@@ -71,21 +80,44 @@ export const useStore = create<Store>((set, get) => ({
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   loadAll: async () => {
-    const [settings, appInfo, providers, recording, jobs, shortcuts] = await Promise.all([
+    const [settings, appInfo, providers, recording, jobs, registry, local, shortcuts] = await Promise.all([
       api.getSettings(),
       api.appInfo(),
       api.providerStatus(),
       api.recordingStatus(),
       api.listJobs(),
+      api.providerRegistry(),
+      api.localStatus(),
       api.registerShortcuts().catch(() => [] as ShortcutResult[]),
     ]);
-    set({ settings, appInfo, providers, recording, jobs, shortcutProblems: shortcuts.filter((r) => !r.ok) });
+    set({ settings, appInfo, providers, recording, jobs, registry, local, shortcutProblems: shortcuts.filter((r) => !r.ok) });
   },
   refreshProviders: async () => {
     try {
       set({ providers: await api.providerStatus() });
     } catch (e) {
       get().toast("error", errorMessage(e));
+    }
+  },
+  refreshLocal: async () => {
+    try {
+      set({ local: await api.localStatus() });
+    } catch (e) {
+      get().toast("error", errorMessage(e));
+    }
+  },
+  installLocal: async (id) => {
+    const name = get().local?.models.find((m) => m.id === id)?.name ?? id;
+    set((s) => (s.local ? { local: { ...s.local, installing: { modelId: id, phase: "engine", done: 0, total: 0 } } } : {}));
+    try {
+      await api.installLocalModel(id);
+      set({ settings: await api.getSettings() });
+      get().toast("success", `${name} is ready to use offline.`);
+    } catch (e) {
+      const cancelled = (e as { kind?: string })?.kind === "cancelled";
+      get().toast(cancelled ? "info" : "error", cancelled ? "Download cancelled. Nothing was kept." : errorMessage(e));
+    } finally {
+      await get().refreshLocal();
     }
   },
   saveSettings: async (next) => {
@@ -115,10 +147,6 @@ export const useStore = create<Store>((set, get) => ({
     return ok;
   },
 }));
-
-export function hasKey(providers: ProviderStatus[], id: string): boolean {
-  return providers.some((p) => p.provider === id && p.hasKey);
-}
 
 /** High-frequency audio levels live in their own store so meters don't re-render pages. */
 export const useLevel = create<{ source: string; rms: number; peak: number; at: number }>(() => ({ source: "", rms: 0, peak: 0, at: 0 }));

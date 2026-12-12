@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { ask, save } from "@tauri-apps/plugin-dialog";
 import { BookText, Copy, Download, Folder, Search, Sparkles, Star, Trash2 } from "lucide-react";
 import { api, errorMessage, type ListFilter, type TranscriptDetail, type TranscriptSummary } from "../lib/tauri";
-import { exportFileName, findMatches, formatDate, formatDuration, providerName, SOURCE_LABELS, wordCount } from "../lib/formatting";
+import { exportFileName, findMatches, formatDate, formatDuration, languageName, providerName, SOURCE_LABELS, wordCount } from "../lib/formatting";
 import { titleSchema } from "../lib/validation";
 import { useStore } from "../store";
 import { Badge, Button, Card, Empty, Modal, PageHeader, Segmented, Select } from "../components/ui";
@@ -193,9 +193,16 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
         <span>
           {providerName(t.provider)} · {t.model}
         </span>
-        {t.detectedLanguage && <span>Language: {t.detectedLanguage}</span>}
         {t.folder && <Badge>{t.folder}</Badge>}
         <span>{wordCount(text)} words</span>
+        {t.languages.length > 0 && (
+          <span className="row" style={{ gap: 6 }}>
+            {t.languages.length === 1 ? "Language" : "Languages"}
+            {t.languages.map((l) => (
+              <Badge key={l}>{languageName(l)}</Badge>
+            ))}
+          </span>
+        )}
       </div>
 
       <div className="row">
@@ -406,6 +413,9 @@ export default function Library() {
                     <span className="list-sub">
                       <span>{SOURCE_LABELS[t.sourceType] ?? t.sourceType}</span>
                       <span>{formatDate(t.createdAt)}</span>
+                      {t.languages.map((l) => (
+                        <Badge key={l}>{languageName(l)}</Badge>
+                      ))}
                       {t.hasEnhanced && <Badge tone="accent">Enhanced</Badge>}
                     </span>
                   </div>

@@ -2,12 +2,16 @@
 // and never receives API keys.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 export type Theme = "dark" | "light" | "system";
 export type Accent = "slate" | "sage" | "amber" | "rose" | "violet";
 export type InsertionMode = "live" | "onStop" | "preview";
-export type ProviderId = "openai" | "gemini" | "anthropic";
-export type TranscriptionProvider = "openai" | "gemini" | "";
+/** Cloud providers that take an API key. */
+export type ProviderId = "openai" | "gemini" | "anthropic" | "groq" | "openrouter" | "qwen";
+/** What a task can use: a cloud provider, the engine on this PC, or nothing yet. */
+export type TaskProvider = ProviderId | "local" | "";
+export type ModelUse = "live" | "file" | "text";
 
 export interface AppSettings {
   appearance: {
@@ -32,12 +36,14 @@ export interface AppSettings {
     targetPolicy: "current" | "original";
     clipboardFallback: boolean;
     saveHistory: boolean;
+    /** Punctuation, quotation marks and small grammar fixes by the live provider's text model. */
+    smartFormat: boolean;
   };
   recording: { folder: string | null; autoTitle: boolean; confirmDelete: boolean };
   ai: {
-    liveProvider: TranscriptionProvider;
-    fileProvider: TranscriptionProvider;
-    enhanceProvider: ProviderId | "";
+    liveProvider: TaskProvider;
+    fileProvider: TaskProvider;
+    enhanceProvider: TaskProvider;
     models: {
       openaiLive: string;
       openaiFile: string;
@@ -46,14 +52,23 @@ export interface AppSettings {
       geminiFile: string;
       geminiText: string;
       claudeText: string;
+      qwenLive: string;
+      qwenFile: string;
+      qwenText: string;
+      groqFile: string;
+      groqText: string;
+      openrouterText: string;
     };
     enhancementEnabled: boolean;
     openaiLiveDelay: "minimal" | "low" | "medium" | "high" | "xhigh";
+    qwenRegion: "intl" | "cn" | "eu" | "us";
+    /** Downloaded speech model used by the "local" provider ("" = none). */
+    localModel: string;
     deleteTempAudio: boolean;
   };
   performance: { lowResource: "auto" | "on" | "off"; maxConcurrentJobs: number; ffmpegThreads: number; pauseWhenHidden: boolean };
   media: { ffmpegDir: string | null };
-  general: { closeToTray: boolean; onboardingDone: boolean };
+  general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean };
 }
 
 export interface AppError {
@@ -70,7 +85,7 @@ export function errorMessage(e: unknown): string {
 }
 
 export interface ShortcutResult { action: string; accelerator: string; ok: boolean; error: string | null }
-export interface SystemInfo { totalMemoryMb: number; availableMemoryMb: number; logicalCpus: number; lowResourceRecommended: boolean }
+export interface SystemInfo { totalMemoryMb: number; availableMemoryMb: number; logicalCpus: number; lowResourceRecommended: boolean; elevated: boolean }
 export interface AppInfo {
   version: string;
   dataDir: string;
@@ -80,9 +95,70 @@ export interface AppInfo {
   system: SystemInfo;
 }
 export interface ProviderTestRecord { ok: boolean; at: string; message: string | null; models: ModelInfo[] }
-/** Key presence only (the key never reaches the UI) plus the last connection test with that key. */
-export interface ProviderStatus { provider: ProviderId; hasKey: boolean; lastTest: ProviderTestRecord | null }
-export interface ModelInfo { id: string; uses: Array<"live" | "file" | "text"> }
+/** What live sessions with the saved key have proved, each with its own time. */
+export interface LiveRecord { model: string; sessionOkAt: string | null; speechOkAt: string | null; errorAt: string | null; error: string | null }
+/** Key presence only (the key never reaches the UI) plus what has been tested with that key. */
+export interface ProviderStatus { provider: ProviderId; hasKey: boolean; lastTest: ProviderTestRecord | null; live: LiveRecord | null }
+export interface ModelInfo { id: string; uses: ModelUse[]; free: boolean }
+
+export type Capability = "liveTranscription" | "fileTranscription" | "textEnhancement" | "localOfflineTranscription";
+export type PricingClass = "freeLocal" | "freeTier" | "freeTrial" | "freeModelRouterKey" | "paid" | "unknown";
+export interface RegistryModel {
+  id: string;
+  name: string;
+  useFor: ModelUse;
+  streaming: "true" | "fileOnly" | "text";
+  pricing: PricingClass;
+  languages: string | null;
+  timestamps: boolean;
+  note: string;
+}
+export interface RegistryProvider {
+  id: string;
+  name: string;
+  summary: string;
+  integration: "available" | "notIntegrated";
+  auth: "none" | "apiKey";
+  capabilities: Capability[];
+  pricing: PricingClass;
+  pricingNote: string;
+  checked: string;
+  dataNote: string;
+  setup: string;
+  multilingual: boolean;
+  discovery: boolean;
+  testNote: string;
+  regions: Array<{ id: string; name: string; note: string }>;
+  keyUrl: string | null;
+  docsUrl: string;
+  pricingUrl: string | null;
+  termsUrl: string | null;
+  privacyUrl: string | null;
+  models: RegistryModel[];
+}
+export type ProviderLink = "key" | "docs" | "pricing" | "terms" | "privacy";
+
+export interface LocalModel {
+  id: string;
+  name: string;
+  language: string;
+  languageCode: string;
+  quality: string;
+  measured: string;
+  downloadBytes: number;
+  diskBytes: number;
+  installed: boolean;
+  loaded: boolean;
+}
+export interface InstallProgress { modelId: string; phase: "engine" | "model" | "unpacking"; done: number; total: number }
+export interface LocalStatus {
+  engineInstalled: boolean;
+  engineVersion: string;
+  engineDownloadBytes: number;
+  folder: string;
+  models: LocalModel[];
+  installing: InstallProgress | null;
+}
 export interface ProviderTest { provider: string; ok: boolean; models: ModelInfo[] }
 export interface InputDevice { id: string; name: string; isDefault: boolean; sampleRate: number | null; channels: number | null }
 
@@ -140,6 +216,8 @@ export interface TranscriptSummary {
   isFavorite: boolean;
   hasEnhanced: boolean;
   folder: string | null;
+  /** ISO 639-1 codes: named by the provider, otherwise estimated from the text on this PC. */
+  languages: string[];
 }
 export interface Segment { id: string; sequence: number; text: string; startMs: number | null; endMs: number | null; speaker: string | null; isFinal: boolean }
 export interface TranscriptDetail {
@@ -152,6 +230,7 @@ export interface TranscriptDetail {
   enhancedText: string | null;
   selectedTextVersion: "original" | "enhanced";
   detectedLanguage: string | null;
+  languages: string[];
   provider: string;
   model: string;
   durationMs: number | null;
@@ -200,9 +279,26 @@ export type Preset =
   | "actionItems"
   | "custom";
 
+export type LiveStage =
+  | "idle"
+  | "connecting"
+  | "authenticating"
+  | "sendingSetup"
+  | "awaitingSetupComplete"
+  | "loadingModel"
+  | "ready"
+  | "streaming"
+  | "reconnecting"
+  | "closing"
+  | "completed"
+  | "failed";
+
 export interface DictationStatePayload {
   sessionId: string;
   state: "connecting" | "listening" | "finishing" | "idle" | "error" | "cancelled";
+  stage: LiveStage;
+  /** How far on-device recognition is behind the speaker (a second or more). */
+  lagMs: number | null;
   provider: string;
   mode: InsertionMode;
   text: string | null;
@@ -225,6 +321,15 @@ export const api = {
   saveApiKey: (provider: ProviderId, key: string) => invoke<void>("save_api_key", { provider, key }),
   removeApiKey: (provider: ProviderId) => invoke<void>("remove_api_key", { provider }),
   testProvider: (provider: ProviderId) => invoke<ProviderTest>("test_provider", { provider }),
+  providerRegistry: () => invoke<RegistryProvider[]>("provider_registry"),
+  /** Opens one of the provider's official pages in the browser. The address comes from the registry, not the UI. */
+  openProviderLink: (provider: string, link: ProviderLink) => invoke<void>("open_provider_link", { provider, link }),
+  testLiveSession: (provider: string) => invoke<void>("test_live_session", { provider }),
+  liveDiagnosticsReport: () => invoke<string | null>("live_diagnostics_report"),
+  localStatus: () => invoke<LocalStatus>("local_status"),
+  installLocalModel: (id: string) => invoke<void>("install_local_model", { id }),
+  cancelLocalInstall: () => invoke<void>("cancel_local_install"),
+  removeLocalModel: (id: string) => invoke<void>("remove_local_model", { id }),
   listInputDevices: () => invoke<InputDevice[]>("list_input_devices"),
   startMicTest: (deviceId: string | null) => invoke<string>("start_mic_test", { deviceId }),
   stopMicTest: () => invoke<void>("stop_mic_test"),
@@ -236,6 +341,7 @@ export const api = {
   dictationSnapshot: () => invoke<DictationSnapshot>("dictation_snapshot"),
   setWidgetVisible: (visible: boolean) => invoke<void>("set_widget_visible", { visible }),
   copyText: (text: string) => invoke<void>("copy_text", { text }),
+  restartAsAdmin: () => invoke<void>("restart_as_admin"),
   quitApp: () => invoke<void>("quit_app"),
   showMainWindow: () => invoke<void>("show_main_window"),
   recordingStatus: () => invoke<RecordingStatus>("recording_status"),
@@ -286,9 +392,15 @@ export const EVENTS = {
   providerError: "provider-error",
   notice: "app-notice",
   library: "library-changed",
+  localInstall: "local-install-progress",
   closeRequested: "close-requested",
   settings: "settings-changed",
 } as const;
+
+/** Audio levels and unconfirmed words are sent to this window only while it is on screen. */
+export function onVisible<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => handler(e.payload), { target: { kind: "WebviewWindow", label: getCurrentWebviewWindow().label } });
+}
 
 export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
   return listen<T>(event, (e) => handler(e.payload));

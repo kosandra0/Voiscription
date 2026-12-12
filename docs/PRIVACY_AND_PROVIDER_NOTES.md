@@ -6,9 +6,13 @@
 - **Transcripts, edits, enhanced versions, folders and favourites:** a local SQLite database
   (`%APPDATA%\com.voiscrption.desktop\voiscrption.db`).
 - **Settings:** the same database.
+- **Offline transcription:** audio is processed on your PC and is not uploaded. The speech engine and models are downloaded
+  only after you confirm, from the Vosk project's official addresses, and their checksums are verified.
+- **Provider status:** when a key, a connection or a live session was last verified, and the last error. No audio or words.
 - **Logs:** `%APPDATA%\com.voiscrption.desktop\logs\`, capped at about 2 MB. Logs record events and error types.
   They never contain transcript text, audio or API keys. Provider error messages are scrubbed of anything that
   looks like a key before they are shown or logged.
+- **Language labels:** worked out on your PC from the text when the provider does not name the language.
 - **Voice typing timing metrics:** milliseconds and counts only, never words. The last 20 sessions are kept in
   memory and are not saved to disk.
 
@@ -17,8 +21,8 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 
 ## API keys
 
-- Stored with Windows Credential Manager as generic credentials named `Voiscrption/api-key/openai`,
-  `…/gemini` and `…/anthropic`, protected by your Windows account.
+- Stored with Windows Credential Manager as generic credentials named `Voiscrption/api-key/<provider>`
+  (openai, gemini, anthropic, groq, openrouter, qwen), protected by your Windows account.
 - Never written to the database, settings, logs or exports. The interface only learns whether a key exists.
 - Sent only to the provider it belongs to, over HTTPS/WSS, using Windows' TLS stack (SChannel).
 - **Remove key** deletes the credential. Choices that depended on it are cleared.
@@ -27,10 +31,13 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 
 | Action | Sent | To |
 |---|---|---|
-| Test connection | Your key (as authentication) and a request for the model list. No audio or text. | The provider being tested |
-| Voice typing | Microphone audio, from when you start until you stop or cancel. Your language and custom words, if set. | The live provider you chose (OpenAI or Gemini) |
-| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Language and custom words. | The file provider you chose (OpenAI or Gemini) |
-| AI enhancement | Only the text shown in the "Original" box and the chosen instruction. Never audio. | The enhancement provider you chose (Claude, OpenAI or Gemini) |
+| Test connection | Your key (as authentication) and a request for the model list. Qwen: a connection that is opened and closed. No audio or text. | The provider being tested |
+| Test live session | Your key and the session settings (model, language, custom words). The session is closed once confirmed. No audio. | The live provider you chose |
+| Copy diagnostics | Nothing. The report goes to your clipboard and contains no keys, audio, transcript text or file paths. | – |
+| Voice typing | Microphone audio, from when you start until you stop or cancel. Your language and custom words, if set. | The live provider you chose (Gemini, OpenAI or Qwen). Nobody, with an offline model |
+| Smart formatting (on by default, can be turned off) | Each recognised phrase as text, with up to 400 characters of the text before it. | Only the live provider that transcribed it. Never with an offline model |
+| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Language and custom words. | The file provider you chose (Gemini, OpenAI, Qwen or Groq). Nobody, with an offline model |
+| AI enhancement | Only the text shown in the "Original" box and the chosen instruction. Never audio. | The enhancement provider you chose (Claude, OpenAI, Gemini, Qwen, Groq or OpenRouter) |
 
 Nothing is uploaded in the background. Audio is not sent while the app is idle, while you record in the Studio, or
 during a microphone test.
@@ -38,13 +45,17 @@ during a microphone test.
 Temporary converted audio for file jobs is stored in the app cache folder. It is deleted after each job (if
 *Delete temporary audio after transcription* is on) and at every app start.
 
-Each provider's own data-use and retention policy applies to what you send them. Check your account settings with
-OpenAI, Google and Anthropic.
+Each provider's own data-use and retention policy applies to what you send them. Check your account settings
+with the provider. Google states that content sent on the Gemini API's free tier is used to improve its products, and that
+content on the paid tier is not (read 2026-12-12). OpenRouter passes text to the model's host, which has its own policy.
 
-## Provider details used by v1.0.0
+Chat subscriptions (ChatGPT, Claude, Gemini apps) do not include API access. Voiscrption does not use them and never
+automates their websites.
 
-Checked against the providers' official documentation on 2026-12-11. These were **not yet exercised with real keys**
-(see `KNOWN_LIMITATIONS.md`).
+## Provider details used by v1.1.0
+
+Checked against the providers' official documentation on 2026-12-11 and 2026-12-12. See `KNOWN_LIMITATIONS.md` for what
+has been exercised with real accounts.
 
 ### OpenAI
 - File transcription: `POST https://api.openai.com/v1/audio/transcriptions` (multipart).
@@ -61,9 +72,21 @@ Checked against the providers' official documentation on 2026-12-11. These were 
   (`…GenerativeService.BidiGenerateContent`).
   - The key is passed as the `key` query parameter.
   - Model `gemini-transcribe-live-1`, input transcription in verbatim mode, 16 kHz PCM.
-  - Supports session resumption when the server sends `goAway`.
-- File transcription and enhancement: `models/{model}:generateContent` with inline audio. Parts are at most
+  - Supports session resumption when the server sends `goAway`. After an error it reconnects and resends unanswered audio.
+- Smart formatting: `gemini-3.5-flash-lite` with minimal reasoning, `models/{model}:generateContent`.
+- File transcription and enhancement: `models/{model}:generateContent` with inline audio, default `gemini-3.6-flash`. Parts are at most
   5 minutes (about 9.6 MB), under the 20 MB inline limit. The key is sent in the `x-goog-api-key` header.
+
+### Qwen Cloud
+- Live transcription: WebSocket `/api-ws/v1/inference` on the host of the region you select, 16 kHz PCM.
+- File transcription and enhancement: HTTPS to the same region. Text only, no timestamps.
+
+### Groq
+- File transcription: `POST https://api.groq.com/openai/v1/audio/transcriptions` with segment timestamps.
+- Enhancement: Groq's chat completions endpoint.
+
+### OpenRouter
+- Enhancement only, through its chat completions endpoint. `:free` models need a key and have daily limits.
 
 ### Anthropic Claude
 - Enhancement only: `POST https://api.anthropic.com/v1/messages`.

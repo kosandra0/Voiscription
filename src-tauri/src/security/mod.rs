@@ -13,6 +13,9 @@ pub enum SecretProvider {
     Openai,
     Gemini,
     Anthropic,
+    Qwen,
+    Groq,
+    Openrouter,
 }
 
 impl SecretProvider {
@@ -21,6 +24,9 @@ impl SecretProvider {
             "openai" => Ok(Self::Openai),
             "gemini" => Ok(Self::Gemini),
             "anthropic" => Ok(Self::Anthropic),
+            "qwen" => Ok(Self::Qwen),
+            "groq" => Ok(Self::Groq),
+            "openrouter" => Ok(Self::Openrouter),
             _ => Err(AppError::Validation(format!("Unknown provider '{s}'"))),
         }
     }
@@ -29,10 +35,13 @@ impl SecretProvider {
             Self::Openai => "openai",
             Self::Gemini => "gemini",
             Self::Anthropic => "anthropic",
+            Self::Qwen => "qwen",
+            Self::Groq => "groq",
+            Self::Openrouter => "openrouter",
         }
     }
-    pub fn all() -> [SecretProvider; 3] {
-        [Self::Openai, Self::Gemini, Self::Anthropic]
+    pub fn all() -> [SecretProvider; 6] {
+        [Self::Openai, Self::Gemini, Self::Anthropic, Self::Qwen, Self::Groq, Self::Openrouter]
     }
 }
 

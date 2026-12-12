@@ -1,7 +1,10 @@
+<p align="center"><img src="app-icon.png" width="160" alt="Voiscrption logo"></p>
+
 # Voiscrption
 
 Voice typing and AI transcription for Windows. Speak in any app and your words are typed where your cursor is.
-Record audio, transcribe audio and video files, and clean up transcripts with AI, all using your own API keys.
+Record audio, transcribe audio and video files, and clean up transcripts with AI. Transcribe offline on your PC without
+an account, or use your own API keys with a cloud provider.
 
 Built with Tauri 2 (Rust) and React. Designed to stay light on older PCs (developed and tested on an Intel Pentium
 G3240 with 8 GB RAM).
@@ -15,21 +18,35 @@ G3240 with 8 GB RAM).
   - **Preview only:** nothing is typed into other apps.
 
   `Esc` cancels while dictating. A small floating widget (`Ctrl+Shift+V`) shows the live text without taking focus.
+- **Smart formatting** (cloud voice typing): punctuation, quotation marks around what somebody says and small grammar
+  fixes, phrase by phrase, before the text is typed. The recognised words are kept too. It can be turned off.
+- **Types into administrator apps** as well, if you allow Voiscrption to start as administrator.
 - **Recording Studio:** lossless WAV recording with pause/resume, live level meter, playback, rename, favourites and
   one-click transcription. FFmpeg is not included; WAV works without it. A recording interrupted by a crash or power
   loss is repaired at the next start and listed as *(recovered)*.
 - **Transcribe files:** MP3, M4A, WAV, FLAC, OGG, MP4, MOV, MKV and more. Long files are split at quiet points and
   processed part by part. Failed jobs resume from the failed part.
-- **Library and editor:** search, filter, favourites and folders; edit transcripts; export TXT and Markdown. SRT and
+- **Library and editor:** language labels, search, filter, favourites and folders; edit transcripts; export TXT and Markdown. SRT and
   VTT export is available when the provider returned real timestamps.
 - **AI enhancement:** clean-up, filler removal, tone changes, notes, email, summary, action items or a custom
   instruction. The result appears side by side with the original. The original is always kept.
-- **Providers (bring your own key):**
-  - OpenAI: live and file transcription, text enhancement.
-  - Google Gemini: live and file transcription, text enhancement.
-  - Anthropic Claude: text enhancement only.
+- **Offline transcription, no API key:** voice typing and files on your own PC with the Vosk speech engine. Download one
+  small model when you need it (most are 30 to 60 MB, plus a 14 MB engine once): English (India), English (US), Hindi and 25
+  more languages.
+- **Cloud providers (bring your own key):**
 
-  Models are configurable. Each provider shows whether its connection was tested, when, and the last error.
+  | Provider | Voice typing | Files | Text enhancement | Cost |
+  |---|---|---|---|---|
+  | Google Gemini | yes | yes | yes | Free tier for the transcription models, then usage-based |
+  | OpenAI | yes | yes | yes | Usage-based |
+  | Qwen Cloud | yes | yes | yes | Limited trial, then usage-based |
+  | Groq | no | yes | yes | Free tier with limits, then usage-based |
+  | OpenRouter | no | no | yes | Free models with daily limits; others usage-based |
+  | Anthropic Claude | no | no | yes | Usage-based |
+
+  Costs were checked on 2026-12-12 and can change; the app links to each provider's pricing page. The app shows
+  separately whether a key is saved, the connection works, a live session was confirmed and speech was recognised.
+- **Update Log:** every build's changes, inside the app.
 - **Appearance:** dark, light or match Windows; five accent colours; corner radius from 0 to 24 px; density; text
   size; animation on/off and speed.
 - **Low-resource mode:** turns on automatically on low-memory PCs. It uses one FFmpeg thread, one file at a time, slower
@@ -40,15 +57,19 @@ G3240 with 8 GB RAM).
 - Windows 10 or 11 (64-bit) with the Microsoft Edge WebView2 Runtime (included with current Windows; the installer
   can download it).
 - A microphone.
-- An API key from OpenAI and/or Google Gemini for transcription. Anthropic is optional, for enhancement.
+- For transcription: either a downloaded speech model (no account) or an API key from a supported cloud provider.
 - Optional: [FFmpeg](https://ffmpeg.org/download.html) for non-WAV media files. It is not included. Put
   `ffmpeg.exe` and `ffprobe.exe` on your PATH or choose their folder in **Settings → Media**.
 
 ## Getting started
 
-1. Install with the `Voiscrption_1.0.0_x64-setup.exe` installer (per-user install, no admin rights needed).
-2. Open **AI Providers**, paste an API key, then click **Test connection**.
-3. Choose a provider for **Voice typing** and for **File transcription**.
+The installer is not code-signed, so Windows SmartScreen may show a warning the first time. Choose **More info**, then **Run
+anyway**. The SHA-256 checksums are on the release page.
+
+1. Download `Voiscrption_1.1.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
+2. Open **AI Providers**. Either download a speech model under **Speech models on this PC**, or choose **Connect** on a
+   provider, paste your API key and save it. **Test live session** checks voice typing without sending audio.
+3. Under **Models in use**, choose what **Voice typing** and **Files and recordings** use.
 4. Click into any text box (Notepad, a browser, Word) and press `Ctrl+Shift+Space`. Speak, then press it again to
    stop.
 
@@ -59,7 +80,8 @@ exit. An active recording is saved before the app exits.
 
 - API keys are stored in **Windows Credential Manager**. They are never stored in the database, settings or logs,
   and are never sent to the UI.
-- Audio is sent to the provider you chose, and only while you dictate or transcribe.
+- With an offline model, audio never leaves your PC. With a cloud provider, audio is sent only to the provider you
+  chose, and only while you dictate or transcribe.
 - Claude only ever receives text.
 - Recordings, transcripts and settings stay on your PC.
 
@@ -87,6 +109,7 @@ npm run tauri build              # release build + NSIS installer in src-tauri/t
 | Library database, settings | `%APPDATA%\com.voiscrption.desktop\voiscrption.db` |
 | Recordings (default) | `%APPDATA%\com.voiscrption.desktop\recordings\` (changeable in Settings) |
 | Logs (no transcript text, no keys) | `%APPDATA%\com.voiscrption.desktop\logs\` |
+| Speech engine and models (if downloaded) | `%APPDATA%\com.voiscrption.desktop\speech\` |
 | Temporary job audio | app cache folder; removed after each job and at startup |
 | API keys | Windows Credential Manager, generic credentials `Voiscrption/api-key/<provider>` |
 

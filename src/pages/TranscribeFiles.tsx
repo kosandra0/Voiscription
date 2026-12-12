@@ -4,7 +4,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { CircleCheck, CircleX, FileAudio, RotateCcw, TriangleAlert, Upload, X } from "lucide-react";
 import { api, errorMessage, type FfmpegStatus, type JobInfo } from "../lib/tauri";
 import { formatDuration, providerName } from "../lib/formatting";
-import { hasKey, useStore } from "../store";
+import { modelFor, taskState, usable } from "../lib/providerState";
+import { useStore } from "../store";
 import { Badge, Button, Card, Empty, PageHeader, Progress } from "../components/ui";
 
 const AUDIO = ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
@@ -79,6 +80,8 @@ function JobRow({ job }: { job: JobInfo }) {
 export default function TranscribeFiles() {
   const settings = useStore((s) => s.settings)!;
   const providers = useStore((s) => s.providers);
+  const registry = useStore((s) => s.registry);
+  const local = useStore((s) => s.local);
   const jobs = useStore((s) => s.jobs);
   const toast = useStore((s) => s.toast);
   const go = useStore((s) => s.go);
@@ -87,8 +90,10 @@ export default function TranscribeFiles() {
   const [busy, setBusy] = useState(false);
 
   const provider = settings.ai.fileProvider;
-  const model = provider === "openai" ? settings.ai.models.openaiFile : provider === "gemini" ? settings.ai.models.geminiFile : "";
-  const ready = provider !== "" && hasKey(providers, provider) && model !== "";
+  const isLocal = provider === "local";
+  const model = modelFor(settings.ai, provider, "file");
+  const modelName = (isLocal ? local?.models.find((m) => m.id === model)?.name : registry.find((p) => p.id === provider)?.models.find((m) => m.useFor === "file" && m.id === model)?.name) ?? model;
+  const ready = usable(taskState(providers, local, settings.ai, "file"));
 
   useEffect(() => {
     api.ffmpegStatus().then(setFfmpeg).catch(() => {});
@@ -145,8 +150,23 @@ export default function TranscribeFiles() {
     <div className="page">
       <PageHeader
         title="Transcribe Files"
-        subtitle="Audio and video files are converted to speech-only audio on this PC, split into parts and sent to your provider."
-        actions={ready ? <Badge tone="good">{providerName(provider)} · {model}</Badge> : null}
+        subtitle={
+          isLocal
+            ? "Audio and video files are converted and transcribed on this PC. Nothing is uploaded."
+            : "Audio and video files are converted to speech-only audio on this PC, split into parts and sent to your provider."
+        }
+        actions={
+          ready ? (
+            <>
+              <Badge tone="outline">
+                {isLocal ? "Local / offline" : providerName(provider)} · {modelName}
+              </Badge>
+              <Button size="sm" variant="ghost" onClick={() => go("providers")}>
+                Change
+              </Button>
+            </>
+          ) : null
+        }
       />
 
       {!ready && (
@@ -154,7 +174,7 @@ export default function TranscribeFiles() {
           <TriangleAlert size={18} />
           <div>
             <strong>Choose a file transcription provider and model.</strong>
-            <p className="muted">OpenAI or Gemini, under AI Providers.</p>
+            <p className="muted">Work offline with a downloaded speech model, or connect a cloud provider with your own key.</p>
             <div className="row">
               <Button size="sm" variant="primary" onClick={() => go("providers")}>
                 Set up AI providers

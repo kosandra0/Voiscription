@@ -22,8 +22,9 @@ use crate::security::{self, SecretProvider};
 use crate::state::AppState;
 use crate::storage::transcripts::{self, NewSegment, NewTranscript};
 use crate::transcription::http::with_retries;
+use crate::transcription::local::{self, SpeechDir};
 use crate::transcription::types::{FileTranscription, TranscriptionOptions};
-use crate::transcription::{gemini, openai};
+use crate::transcription::{compat, gemini, openai, qwen};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -309,6 +310,38 @@ async fn run_job(app: &AppHandle, id: &str) {
     }
 }
 
+/// Length of one part, below each provider's documented upload limit.
+fn chunk_secs(provider: &str) -> u32 {
+    match provider {
+        "local" => local::FILE_CHUNK_SECS,
+        "openai" => openai::FILE_CHUNK_SECS,
+        "groq" => compat::GROQ_CHUNK_SECS,
+        "qwen" => qwen::FILE_CHUNK_SECS,
+        _ => gemini::FILE_CHUNK_SECS,
+    }
+}
+
+/// Recognises one part on this PC. Only one file is recognised at a time, with one thread, whatever the job limit.
+async fn local_chunk(
+    dir: SpeechDir,
+    model: &str,
+    path: &Path,
+    cancel: &CancellationToken,
+) -> AppResult<FileTranscription> {
+    static ONE: Semaphore = Semaphore::const_new(1);
+    let permit = tokio::select! {
+        p = ONE.acquire() => p.map_err(|_| AppError::Internal("local engine queue closed".into()))?,
+        _ = cancel.cancelled() => return Err(AppError::Cancelled),
+    };
+    let (model, path, c) = (model.to_string(), path.to_path_buf(), cancel.clone());
+    let res =
+        tauri::async_runtime::spawn_blocking(move || local::transcribe_wav(&dir, &model, &path, &|| c.is_cancelled()))
+            .await
+            .map_err(|_| AppError::Internal("the local speech engine crashed".into()))?;
+    drop(permit);
+    res
+}
+
 async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppResult<String> {
     let state = app.state::<AppState>();
     let mgr = &state.jobs;
@@ -320,8 +353,9 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
     };
     let source = PathBuf::from(&info.source_path);
     let provider = info.provider.clone();
-    let key = security::require_key(SecretProvider::parse(&provider)?)?;
-    let chunk_secs = if provider == "openai" { openai::FILE_CHUNK_SECS } else { gemini::FILE_CHUNK_SECS };
+    let is_local = provider == "local";
+    let key = if is_local { String::new() } else { security::require_key(SecretProvider::parse(&provider)?)? };
+    let chunk_secs = chunk_secs(&provider);
 
     if !have_chunks {
         mgr.update(app, id, |i| {
@@ -396,10 +430,7 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
         });
     }
 
-    let opts = TranscriptionOptions {
-        language: Some(settings.voice.language.clone()).filter(|l| !l.is_empty()),
-        vocabulary: settings.voice.vocabulary.clone(),
-    };
+    let opts = TranscriptionOptions::new(&settings.voice.language, settings.voice.vocabulary.clone());
     loop {
         let next = {
             let jobs = mgr.jobs.lock().unwrap_or_else(|e| e.into_inner());
@@ -416,13 +447,27 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
                 crate::transcription::types::display_name(&provider)
             );
         });
+        if is_local {
+            let res = local_chunk(SpeechDir(state.paths.speech_dir.clone()), &info.model, &chunk.path, cancel).await?;
+            {
+                let mut jobs = mgr.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(j) = jobs.get_mut(id) {
+                    j.results.push(res);
+                }
+            }
+            mgr.update(app, id, |i| i.chunks_done = idx + 1);
+            continue;
+        }
         let bytes = tokio::fs::read(&chunk.path).await?;
+        let region = settings.ai.qwen_region.as_str();
         let (p, k, m, o) = (provider.clone(), key.clone(), info.model.clone(), opts.clone());
         let fut = with_retries(3, || {
             let (p, k, m, o, b) = (p.clone(), k.clone(), m.clone(), o.clone(), bytes.clone());
             async move {
                 match p.as_str() {
                     "openai" => openai::transcribe_file(&k, &m, b, &o).await,
+                    "groq" => compat::groq_transcribe(&k, &m, b, &o).await,
+                    "qwen" => qwen::transcribe_file(&k, &m, b, &o, region).await,
                     _ => gemini::transcribe_file(&k, &m, b, &o).await,
                 }
             }
@@ -448,6 +493,10 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
     };
     let combined = combine(&chunks, &results);
     let duration = chunks.last().map(|c| c.end_ms);
+    let language = combined.language.clone().or_else(|| {
+        let found = crate::language::detect(&combined.text, &opts.languages);
+        (!found.is_empty()).then(|| found.join(", "))
+    });
     let tid = transcripts::insert_completed(
         &state.db,
         &NewTranscript {
@@ -456,7 +505,7 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
             source_id: info.source_id.clone(),
             source_path: Some(info.source_path.clone()),
             text: combined.text,
-            detected_language: combined.language,
+            detected_language: language,
             provider: provider.clone(),
             model: info.model.clone(),
             duration_ms: duration,

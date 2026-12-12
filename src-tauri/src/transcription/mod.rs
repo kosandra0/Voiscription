@@ -1,7 +1,13 @@
+pub mod compat;
 pub mod enhancement;
 pub mod gemini;
 pub mod http;
 pub mod live;
+pub mod local;
 pub mod openai;
 pub mod protocol;
+pub mod qwen;
+pub mod registry;
+pub mod session;
+pub mod smart;
 pub mod types;

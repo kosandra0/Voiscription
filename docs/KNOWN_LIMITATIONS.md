@@ -1,25 +1,61 @@
-# Known limitations (v1.0.0)
+# Known limitations (v1.1.0)
 
 ## Not yet verified against the real provider services
 
-Version 1.0.0 was built and tested without access to real API keys. The following were implemented from the
-providers' official documentation and covered by request/response unit tests, but **have not been exercised
-against the live services**:
+- **Verified in real use:** Gemini voice typing (`gemini-transcribe-live-1`).
+- **Not exercised with a real account:** file transcription and text enhancement with any provider, smart formatting, and
+  live voice typing with OpenAI and Qwen. They follow the providers' official documentation and are covered by
+  request/response tests with simulated servers.
 
-- OpenAI live transcription (Realtime API, transcription session, `gpt-live-transcribe`).
-- Gemini live transcription (Live API, `gemini-transcribe-live-1`), including session resumption after the
-  ~10-minute connection limit.
-- File transcription with OpenAI and Gemini.
-- Text enhancement with Claude, OpenAI and Gemini.
-- Model listing used by **Test connection**.
+The app reports provider errors in plain language and never saves a fake result.
 
-Expect possible protocol issues the first time each provider is used. The app reports provider errors in plain
-language and never saves a fake result.
+## Smart formatting
+
+- It works with cloud voice typing only when the same provider also has a text model (Gemini and Qwen have one set; for
+  OpenAI choose one under AI Providers). Offline models do not use it.
+- Each phrase waits for the text model, usually about a second. After six seconds it is typed as recognised.
+- It uses extra requests, which count towards the provider's limits. If a limit is reached, formatting stops for that
+  session and your words are typed as recognised.
+- A text model can still change a word you did not want changed. The recognised words are kept as *Original* in the Library.
+
+## Languages
+
+- If you switch languages while speaking, name them all in the Language field (for example `hi-IN, en-IN`). The provider
+  decides which script it writes; the app cannot force it.
+- Language labels in the Library come from the provider when it names the language, otherwise from an estimate on your PC.
+  Very short or mixed texts can be labelled wrongly or not at all.
+
+## Offline transcription
+
+- The models are small. They work well for clear dictation but are less accurate than cloud models. Their text has no
+  punctuation or capital letters.
+- Each model understands one language. Custom words are not used.
+- English (India) and English (US) ran about three times faster than real time on the reference Pentium G3240, measured
+  with one synthetic speech clip. Speed and accuracy with **Hindi speech have not been measured**; it may fall behind on
+  older PCs.
+- If the PC cannot keep up, the app shows how far behind it is. Audio waits in memory and is not dropped silently.
+- 28 models are offered. Each was loaded and run once with a short English clip, which proves that it works but says nothing
+  about its accuracy. Some (for example Japanese, French, Chinese and Gujarati) may be slower than speech on an older PC.
+- There is no offline Bengali, Ukrainian, Swedish or standard Arabic model: none exists, its licence is not stated, or it
+  needs too much space.
+
+## Providers
+
+- Qwen keys work only in the region where they were created. Its long-file models need a public web address for the file,
+  so they cannot be used here.
+- Groq and OpenRouter have no live voice typing in this app.
+- Hugging Face and Cloudflare Workers AI are listed for information only.
+- The app does not know your remaining free quota and does not estimate charges.
 
 ## Text insertion (voice typing)
 
-- Windows does not let a normal app type into an app running **as administrator** (UIPI). In that case nothing is
-  typed. The text is copied to the clipboard if *Copy to clipboard if typing fails* is on.
+- Windows does not let a normal app type into an app running **as administrator** (UIPI). Turn on *Type into administrator
+  apps* to start Voiscrption as administrator; Windows asks you each time. Without it nothing is typed there, and the text
+  is copied to the clipboard if *Copy to clipboard if typing fails* is on.
+- Hold to talk does not work while an administrator app is in front, unless Voiscrption runs as administrator too. Windows
+  hides the keys. The app says so; the start/stop shortcut still works.
+- While Voiscrption runs as administrator, files cannot be dragged into it from Explorer (use *Choose files*). Opening it
+  a second time shows a message that points to its tray icon.
 - Password detection only recognises classic Windows password boxes (`ES_PASSWORD`). Password fields inside
   browsers and many modern apps cannot be detected. Don't dictate while a password field has focus.
 - Some programs (games, remote-desktop windows, some terminals) may ignore or reorder simulated Unicode keystrokes.
@@ -31,21 +67,23 @@ language and never saves a fake result.
 - Typing happens only after a phrase is final, so there is a short delay after each pause.
 - If a voice typing session ends with an error, nothing more is typed. Words already transcribed are kept in the
   library (if saving dictations is on) and, with *Copy to clipboard if typing fails* on, copied to the clipboard when
-  some of them were not typed. A cancelled session is never saved or copied.
+  some of them were not typed. A cancelled session is saved to the library but never copied.
+- When a provider drops the connection or is overloaded, Voiscrption reconnects several times and sends the audio that had
+  no answer again (up to 60 seconds). If the provider stays unavailable, the session ends with the reason.
 
 ## Transcription
 
-- **Timestamps / subtitles:** SRT and VTT export needs timestamps from the provider. OpenAI `whisper-1` returns them
-  (that model is deprecated by OpenAI, with shutdown scheduled for 2027-02-26). `gpt-transcribe` and Gemini return
+- **Timestamps / subtitles:** SRT and VTT export needs timestamps from the provider. Offline models, Groq and OpenAI
+  `whisper-1` return them (`whisper-1` is deprecated by OpenAI, with shutdown scheduled for 2027-02-26). `gpt-transcribe` and Gemini return
   text only, so subtitle export is disabled for those transcripts.
-- **Gemini file model:** there is no default. `gemini-transcribe-1` is documented for Google Cloud project/region
-  credentials rather than AI Studio API keys, so pick a model from the list your key returns.
+- **Gemini file model:** the default is `gemini-3.6-flash`. `gemini-transcribe-1` uses a different Google interface that this
+  app does not support yet. Agent models such as `antigravity-preview` are not offered because they refuse these requests.
 - **FFmpeg is not included.** Without it, only WAV files and the app's own recordings can be transcribed.
 - **The job queue is kept in memory.** Quitting cancels queued and running jobs. Finished transcripts are already
   saved; unfinished parts are discarded.
 - A change to *Files transcribed at once* applies to the next file that starts; files already running are not
   interrupted. Low-resource mode always uses one at a time.
-- Speaker labels (diarisation) are not supported in v1.0.0.
+- Speaker labels (diarisation) are not supported.
 
 ## Audio
 
@@ -61,7 +99,6 @@ language and never saves a fake result.
 
 - Windows only. Tested on Windows 10 Enterprise 22H2 (build 19045).
 - The installer is not code-signed, so Windows SmartScreen may warn on first run.
-- No offline/local speech recognition: transcription always uses a cloud provider you configure.
 - The app interface is English only. Transcription languages depend on the provider.
 - While you record a new shortcut in Settings, Voiscrption's own global shortcuts are paused, until the field loses
   focus.

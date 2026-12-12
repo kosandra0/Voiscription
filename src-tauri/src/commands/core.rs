@@ -11,12 +11,13 @@ use crate::events::{self, emit};
 use crate::hotkeys::{self, ShortcutResult};
 use crate::security::{self, SecretProvider};
 use crate::state::AppState;
-use crate::storage::provider_tests::{self, ProviderTestRecord, StoredModel};
+use crate::storage::provider_tests::{self, LiveRecord, ProviderTestRecord, StoredModel};
 use crate::storage::settings::{self, AppSettings};
 use crate::system::{self, SystemInfo};
 use crate::transcription::http::ModelInfo;
 use crate::transcription::live::LatencyMetrics;
-use crate::transcription::{enhancement, gemini, openai};
+use crate::transcription::local::{self, LocalStatus, SpeechDir};
+use crate::transcription::{compat, enhancement, gemini, openai, qwen, registry};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,18 +117,22 @@ pub struct ProviderStatus {
     pub has_key: bool,
     /// Result of the last connection test with the current key; None = not tested.
     pub last_test: Option<ProviderTestRecord>,
+    /// What live sessions with the current key have proved.
+    pub live: Option<LiveRecord>,
 }
 
 #[tauri::command]
 pub async fn provider_status(state: State<'_, AppState>) -> AppResult<Vec<ProviderStatus>> {
     let mut tests = provider_tests::load_all(&state.db)?;
+    let mut live = provider_tests::load_live(&state.db)?;
     Ok(SecretProvider::all()
         .iter()
         .map(|p| {
             let has_key = security::has_key(*p);
             // A test result only describes a key that still exists.
             let last_test = if has_key { tests.remove(p.as_str()) } else { None };
-            ProviderStatus { provider: p.as_str(), has_key, last_test }
+            let live = if has_key { live.remove(p.as_str()) } else { None };
+            ProviderStatus { provider: p.as_str(), has_key, last_test, live }
         })
         .collect())
 }
@@ -157,10 +162,7 @@ pub async fn remove_api_key(app: AppHandle, state: State<'_, AppState>, provider
     if s.ai.enhance_provider == name {
         s.ai.enhance_provider.clear();
     }
-    settings::save(&state.db, &s)?;
-    *state.settings.write().map_err(|_| AppError::Internal("settings lock".into()))? = s.clone();
-    emit(&app, "settings-changed", s);
-    Ok(())
+    store_settings(&app, &state, s)
 }
 
 #[derive(Serialize)]
@@ -180,12 +182,20 @@ pub async fn test_provider(state: State<'_, AppState>, provider: String) -> AppR
         SecretProvider::Openai => openai::list_models(&key).await,
         SecretProvider::Gemini => gemini::list_models(&key).await,
         SecretProvider::Anthropic => enhancement::list_claude_models(&key).await,
+        SecretProvider::Groq => compat::list_groq_models(&key).await,
+        SecretProvider::Openrouter => compat::list_openrouter_models(&key).await,
+        // No documented model list: this proves the key and region only.
+        SecretProvider::Qwen => qwen::check_key(&key, &state.settings().ai.qwen_region).await.map(|()| Vec::new()),
     };
     let rec = match &result {
         Ok(models) => ProviderTestRecord::success(
             models
                 .iter()
-                .map(|m| StoredModel { id: m.id.clone(), uses: m.uses.iter().map(|u| u.to_string()).collect() })
+                .map(|m| StoredModel {
+                    id: m.id.clone(),
+                    uses: m.uses.iter().map(|u| u.to_string()).collect(),
+                    free: m.free,
+                })
                 .collect(),
         ),
         // AppError messages are user-facing and already scrubbed of secrets.
@@ -195,6 +205,122 @@ pub async fn test_provider(state: State<'_, AppState>, provider: String) -> AppR
         tracing::warn!("could not store the provider test result: {e}");
     }
     Ok(ProviderTest { provider, ok: true, models: result? })
+}
+
+/// The curated provider and model registry (static data, no network).
+#[tauri::command]
+pub async fn provider_registry() -> AppResult<&'static [registry::Provider]> {
+    Ok(registry::PROVIDERS)
+}
+
+/// Opens an official provider page in the default browser. The UI names the page; it never passes an address.
+#[tauri::command]
+pub async fn open_provider_link(app: AppHandle, provider: String, link: String) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = registry::provider(&provider)
+        .and_then(|p| p.link(&link))
+        .ok_or_else(|| AppError::NotFound("This provider has no such page.".into()))?;
+    if system::open_unelevated(url) {
+        return Ok(());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| AppError::Io(format!("could not open the browser: {e}")))
+}
+
+/// Opens a live session up to the provider's confirmation and closes it. Sends no audio.
+#[tauri::command]
+pub async fn test_live_session(app: AppHandle, provider: String) -> AppResult<()> {
+    crate::transcription::live::test_session(&app, &provider).await.map(|_| ())
+}
+
+/// Plain-text facts about the last live session. No key, audio, transcript text or file path.
+#[tauri::command]
+pub async fn live_diagnostics_report(state: State<'_, AppState>) -> AppResult<Option<String>> {
+    Ok(state.dictation.diagnostics().map(|d| d.report(env!("CARGO_PKG_VERSION"), &system::windows_version())))
+}
+
+/// Restarts Voiscrption with administrator rights after the Windows question was accepted.
+#[tauri::command]
+pub async fn restart_as_admin(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let recording = state.recording.lock().map(|r| r.is_some()).unwrap_or(false);
+    if recording || state.dictation.is_running() || state.jobs.has_active() {
+        return Err(AppError::Busy("Finish the current recording, voice typing or transcription first".into()));
+    }
+    if system::is_elevated() {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(system::relaunch_elevated)
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+    tracing::info!("restarting as administrator");
+    crate::shutdown(&app).await;
+    Ok(())
+}
+
+// ---------- local speech engine ----------
+
+fn speech_dir(state: &AppState) -> SpeechDir {
+    SpeechDir(state.paths.speech_dir.clone())
+}
+
+#[tauri::command]
+pub async fn local_status(state: State<'_, AppState>) -> AppResult<LocalStatus> {
+    Ok(local::status(&speech_dir(&state)))
+}
+
+/// Downloads one model (and the engine the first time). The UI asks for confirmation before calling this.
+#[tauri::command]
+pub async fn install_local_model(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    local::install(&speech_dir(&state), &id, &|p| emit(&app, events::LOCAL_INSTALL, p.clone())).await?;
+    // The first model becomes the selected one, and is used where no provider is chosen yet. A chosen provider stays.
+    let before = state.settings();
+    let mut s = before.clone();
+    if s.ai.local_model.is_empty() || !speech_dir(&state).model_installed(&s.ai.local_model) {
+        s.ai.local_model = id;
+    }
+    s.ai.fill_unset_with_local();
+    if s != before {
+        store_settings(&app, &state, s)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_local_install() -> AppResult<()> {
+    local::cancel_install();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_local_model(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let dir = speech_dir(&state);
+    let (d, i) = (dir.clone(), id.clone());
+    tauri::async_runtime::spawn_blocking(move || local::remove(&d, &i))
+        .await
+        .map_err(|_| AppError::Internal("removing the model crashed".into()))??;
+    let mut s = state.settings();
+    if s.ai.local_model == id {
+        // Move to another installed model, or stop using the local engine.
+        match local::MODELS.iter().find(|m| dir.model_installed(m.id)) {
+            Some(m) => s.ai.local_model = m.id.into(),
+            None => {
+                s.ai.local_model.clear();
+                for p in [&mut s.ai.live_provider, &mut s.ai.file_provider] {
+                    if p == "local" {
+                        p.clear();
+                    }
+                }
+            }
+        }
+        store_settings(&app, &state, s)?;
+    }
+    Ok(())
+}
+
+fn store_settings(app: &AppHandle, state: &AppState, s: AppSettings) -> AppResult<()> {
+    settings::save(&state.db, &s)?;
+    *state.settings.write().map_err(|_| AppError::Internal("settings lock".into()))? = s.clone();
+    emit(app, "settings-changed", s);
+    Ok(())
 }
 
 // ---------- audio devices / mic test ----------
@@ -224,7 +350,11 @@ pub async fn start_mic_test(
             stream: None,
             level_interval_ms: 60,
             on_level: Some(Box::new(move |rms, peak| {
-                emit(&level_app, events::AUDIO_LEVEL, events::LevelPayload { source: "monitor", rms, peak });
+                events::emit_visible(
+                    &level_app,
+                    events::AUDIO_LEVEL,
+                    events::LevelPayload { source: "monitor", rms, peak },
+                );
             })),
             on_error: None,
         })
@@ -301,10 +431,6 @@ pub async fn quit_app(app: AppHandle) -> AppResult<()> {
 
 #[tauri::command]
 pub async fn show_main_window(app: AppHandle) -> AppResult<()> {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
-    Ok(())
+    let app2 = app.clone();
+    app.run_on_main_thread(move || crate::show_main(&app2)).map_err(|e| AppError::Internal(e.to_string()))
 }

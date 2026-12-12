@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AudioLines, BookText, ChevronRight, FileAudio, Gauge, KeyRound, Mic, Sparkles, TriangleAlert } from "lucide-react";
 import { api, errorMessage, type LibraryStats, type TranscriptSummary } from "../lib/tauri";
 import { formatDate, formatDuration, providerName, SOURCE_LABELS } from "../lib/formatting";
-import { providerState, usable } from "../lib/providerState";
+import { modelFor, taskState, usable } from "../lib/providerState";
 import { useStore } from "../store";
 import { Badge, Button, Card, Empty, Kbd, PageHeader } from "../components/ui";
 
@@ -14,6 +14,7 @@ function greeting(now = new Date()): string {
 export default function Dashboard() {
   const settings = useStore((s) => s.settings)!;
   const providers = useStore((s) => s.providers);
+  const local = useStore((s) => s.local);
   const appInfo = useStore((s) => s.appInfo);
   const go = useStore((s) => s.go);
   const toast = useStore((s) => s.toast);
@@ -32,12 +33,12 @@ export default function Dashboard() {
       .catch(() => setRecent([]));
   }, [libraryVersion]);
 
-  const live = providerState(providers, settings.ai.liveProvider);
-  const file = providerState(providers, settings.ai.fileProvider);
+  const live = taskState(providers, local, settings.ai, "live");
+  const file = taskState(providers, local, settings.ai, "file");
   const enhance = settings.ai.enhancementEnabled
-    ? providerState(providers, settings.ai.enhanceProvider)
+    ? taskState(providers, local, settings.ai, "text")
     : { kind: "notSelected" as const, label: "Turned off", tone: "neutral" as const };
-  const anyKey = providers.some((p) => p.hasKey);
+  const anySource = providers.some((p) => p.hasKey) || !!local?.models.some((m) => m.installed);
   const liveReady = usable(live);
   const recActive = recording && recording.state !== "idle";
 
@@ -54,29 +55,29 @@ export default function Dashboard() {
     }
   };
 
-  const services: Array<{ name: string; provider: string; state: ReturnType<typeof providerState> }> = [
-    { name: "Voice typing", provider: settings.ai.liveProvider, state: live },
-    { name: "File transcription", provider: settings.ai.fileProvider, state: file },
-    { name: "Text enhancement", provider: settings.ai.enhanceProvider, state: enhance },
+  const services: Array<{ name: string; provider: string; model: string; state: ReturnType<typeof taskState> }> = [
+    { name: "Voice typing", provider: settings.ai.liveProvider, model: modelFor(settings.ai, settings.ai.liveProvider, "live"), state: live },
+    { name: "File transcription", provider: settings.ai.fileProvider, model: modelFor(settings.ai, settings.ai.fileProvider, "file"), state: file },
+    { name: "Text enhancement", provider: settings.ai.enhanceProvider, model: modelFor(settings.ai, settings.ai.enhanceProvider, "text"), state: enhance },
   ];
 
   return (
     <div className="page">
       <PageHeader title={greeting()} subtitle="Voice typing, recordings and transcripts, all in one calm place." />
 
-      {(!anyKey || !liveReady) && (
-        <Card title="Get started" description="Three short steps. You bring your own API key and pay the provider directly.">
+      {(!anySource || !liveReady) && (
+        <Card title="Get started" description="Three short steps. Work offline for free, or use your own cloud account.">
           <ol className="steps">
-            <li className={anyKey ? "done" : ""}>
+            <li className={anySource ? "done" : ""}>
               <div>
-                <strong>Add an API key</strong>
-                <p className="muted">OpenAI or Google Gemini for transcription; Anthropic Claude (optional) for text enhancement. Keys are stored in Windows Credential Manager.</p>
+                <strong>Download a speech model or connect a provider</strong>
+                <p className="muted">A speech model works offline without an API key. Cloud providers need a key, which is stored in Windows Credential Manager.</p>
               </div>
             </li>
             <li className={liveReady ? "done" : ""}>
               <div>
-                <strong>Choose a voice typing provider and test it</strong>
-                <p className="muted">Under AI Providers, pick OpenAI or Gemini for voice typing and press Test connection.</p>
+                <strong>Choose what voice typing uses</strong>
+                <p className="muted">Under AI Providers, set it in "Models in use". With a cloud provider, press Test live session.</p>
               </div>
             </li>
             <li>
@@ -174,8 +175,9 @@ export default function Dashboard() {
               <div key={s.name} className="row nowrap" style={{ justifyContent: "space-between" }}>
                 <div className="stack" style={{ gap: 0, minWidth: 0 }}>
                   <span>{s.name}</span>
-                  <span className="hint" style={{ marginTop: 0 }}>
+                  <span className="hint wrap-any" style={{ marginTop: 0 }}>
                     {s.provider ? providerName(s.provider) : "No provider chosen"}
+                    {s.model && ` · ${s.model}`}
                   </span>
                 </div>
                 <Badge tone={s.state.tone}>{s.state.label}</Badge>

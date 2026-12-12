@@ -2,7 +2,7 @@
 //! never audio buffers, never secrets.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const AUDIO_LEVEL: &str = "audio-level";
 pub const RECORDING_STATE: &str = "recording-state";
@@ -14,6 +14,7 @@ pub const JOB_PROGRESS: &str = "job-progress";
 pub const PROVIDER_ERROR: &str = "provider-error";
 pub const NOTICE: &str = "app-notice";
 pub const LIBRARY_CHANGED: &str = "library-changed";
+pub const LOCAL_INSTALL: &str = "local-install-progress";
 pub const CLOSE_REQUESTED: &str = "close-requested";
 
 #[derive(Serialize, Clone)]
@@ -34,6 +35,19 @@ pub struct NoticePayload {
 pub fn emit<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
     if let Err(e) = app.emit(event, payload) {
         tracing::warn!("failed to emit {event}: {e}");
+    }
+}
+
+/// For frequent, replaceable updates (audio levels, unconfirmed words): only windows that are on screen get them, so
+/// a window hidden in the tray costs nothing. The windows listen for these events under their own label.
+pub fn emit_visible<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
+    let hidden = app.state::<crate::state::AppState>().main_hidden.load(std::sync::atomic::Ordering::Relaxed);
+    for (label, shown) in [("main", !hidden), (crate::widget::LABEL, crate::widget::is_on_screen())] {
+        if shown {
+            if let Err(e) = app.emit_to(tauri::EventTarget::webview_window(label), event, payload.clone()) {
+                tracing::warn!("failed to emit {event}: {e}");
+            }
+        }
     }
 }
 
