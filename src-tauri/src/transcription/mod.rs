@@ -10,4 +10,5 @@ pub mod qwen;
 pub mod registry;
 pub mod session;
 pub mod smart;
+pub mod speakers;
 pub mod types;

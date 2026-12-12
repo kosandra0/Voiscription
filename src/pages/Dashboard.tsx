@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AudioLines, BookText, ChevronRight, FileAudio, Gauge, KeyRound, Mic, Sparkles, TriangleAlert } from "lucide-react";
-import { api, errorMessage, type LibraryStats, type TranscriptSummary } from "../lib/tauri";
-import { formatDate, formatDuration, providerName, SOURCE_LABELS } from "../lib/formatting";
+import { api, errorMessage, type TranscriptSummary, type UsageSummary } from "../lib/tauri";
+import { formatDate, formatDuration, formatSpan, providerName, SOURCE_LABELS } from "../lib/formatting";
 import { modelFor, taskState, usable } from "../lib/providerState";
 import { useStore } from "../store";
 import { Badge, Button, Card, Empty, Kbd, PageHeader } from "../components/ui";
@@ -21,12 +21,12 @@ export default function Dashboard() {
   const recording = useStore((s) => s.recording);
   const libraryVersion = useStore((s) => s.libraryVersion);
   const shortcutProblems = useStore((s) => s.shortcutProblems);
-  const [stats, setStats] = useState<LibraryStats | null>(null);
+  const [week, setWeek] = useState<UsageSummary | null>(null);
   const [recent, setRecent] = useState<TranscriptSummary[] | null>(null);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
-    api.libraryStats().then(setStats).catch(() => {});
+    api.usageSummary(7).then(setWeek).catch(() => {});
     api
       .listTranscripts({ limit: 5, sort: "newest" })
       .then(setRecent)
@@ -63,7 +63,19 @@ export default function Dashboard() {
 
   return (
     <div className="page">
-      <PageHeader title={greeting()} subtitle="Voice typing, recordings and transcripts, all in one calm place." />
+      <PageHeader
+        title={greeting()}
+        subtitle={
+          week && week.words > 0
+            ? `You dictated and transcribed ${week.words.toLocaleString()} words in ${formatSpan(week.ms)} over the last 7 days.`
+            : "Voice typing, recordings and transcripts in one calm place."
+        }
+        actions={
+          <Button size="sm" variant="ghost" onClick={() => go("statistics")}>
+            See statistics
+          </Button>
+        }
+      />
 
       {(!anySource || !liveReady) && (
         <Card title="Get started" description="Three short steps. Work offline for free, or use your own cloud account.">
@@ -168,9 +180,8 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      <div className="grid-2">
-        <Card title="AI services" actions={<Button size="sm" variant="ghost" onClick={() => go("providers")}>Manage</Button>}>
-          <div className="stack" style={{ gap: 10 }}>
+      <Card title="AI services" actions={<Button size="sm" variant="ghost" onClick={() => go("providers")}>Manage</Button>}>
+          <div className="grid-3">
             {services.map((s) => (
               <div key={s.name} className="row nowrap" style={{ justifyContent: "space-between" }}>
                 <div className="stack" style={{ gap: 0, minWidth: 0 }}>
@@ -184,28 +195,7 @@ export default function Dashboard() {
               </div>
             ))}
           </div>
-        </Card>
-        <Card title="Your library">
-          <div className="grid-2" style={{ rowGap: 14 }}>
-            <div className="stat">
-              <span className="stat-value">{stats?.transcripts ?? "–"}</span>
-              <span className="stat-label">Transcripts</span>
-            </div>
-            <div className="stat">
-              <span className="stat-value">{stats?.dictations ?? "–"}</span>
-              <span className="stat-label">Dictations</span>
-            </div>
-            <div className="stat">
-              <span className="stat-value">{stats?.recordings ?? "–"}</span>
-              <span className="stat-label">Recordings</span>
-            </div>
-            <div className="stat">
-              <span className="stat-value">{stats ? stats.totalWords.toLocaleString() : "–"}</span>
-              <span className="stat-label">Words transcribed</span>
-            </div>
-          </div>
-        </Card>
-      </div>
+      </Card>
 
       <Card title="Recent transcripts" className="flush" actions={<Button size="sm" variant="ghost" onClick={() => go("library")}>View library</Button>}>
         {recent == null ? (

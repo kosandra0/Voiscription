@@ -81,8 +81,8 @@ pub struct CaptureHandle {
     pub info: CaptureInfo,
 }
 
-/// Bounded queue between the callback and the worker (~100 callbacks ≈ 1 s at 10 ms buffers).
-const CALLBACK_QUEUE: usize = 128;
+/// Bounded queue between the callback and the worker: about 30 s at 10 ms per callback, for a disk or a PC that stalls.
+const CALLBACK_QUEUE: usize = 3000;
 
 pub fn start(cfg: CaptureConfig) -> AppResult<CaptureHandle> {
     let (data_tx, data_rx) = sync_channel::<Vec<f32>>(CALLBACK_QUEUE);
@@ -214,6 +214,9 @@ fn build_stream(
     let sample_rate = supported.sample_rate();
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
+    // Windows keeps this much sound for us if the PC is busy. Its default is about 20 ms, which slow PCs overrun.
+    // Sound still arrives every 10 ms or so; the size adds no delay.
+    let roomy = cpal::StreamConfig { buffer_size: cpal::BufferSize::Fixed(sample_rate / 2), ..config };
 
     let glitches = dropped.clone();
     let err_fn = move |err: cpal::Error| {
@@ -242,14 +245,20 @@ fn build_stream(
 
     macro_rules! build {
         ($t:ty) => {{
-            let tx = data_tx.clone();
-            let dropped = dropped.clone();
-            device.build_input_stream(
-                config.clone(),
-                move |data: &[$t], _: &cpal::InputCallbackInfo| push_mono::<$t>(data, channels, &tx, &dropped),
-                err_fn,
-                None,
-            )
+            let open = |config: &cpal::StreamConfig| {
+                let tx = data_tx.clone();
+                let dropped = dropped.clone();
+                device.build_input_stream(
+                    config.clone(),
+                    move |data: &[$t], _: &cpal::InputCallbackInfo| push_mono::<$t>(data, channels, &tx, &dropped),
+                    err_fn.clone(),
+                    None,
+                )
+            };
+            open(&roomy).or_else(|e| {
+                tracing::info!("the microphone refused a larger buffer ({e}); using the default");
+                open(&config)
+            })
         }};
     }
 
@@ -476,6 +485,10 @@ fn run_worker(
         if let Ok(g) = stream_error.lock() {
             error = g.clone();
         }
+    }
+    let gaps = dropped.load(Ordering::Relaxed);
+    if gaps > 0 {
+        tracing::warn!("microphone: {gaps} gap(s) in {} s of sound", frames / u64::from(rate.max(1)));
     }
     CaptureOutcome {
         sample_rate: rate,

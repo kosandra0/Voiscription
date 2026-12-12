@@ -235,7 +235,12 @@ fn parse_file(v: &Value) -> Result<FileTranscription, ProviderError> {
     // `annotations` is documented as one object; accept a list as well.
     let language = m["annotations"]["language"].as_str().or_else(|| m["annotations"][0]["language"].as_str());
     // This endpoint returns no timestamps, so none are stored.
-    Ok(FileTranscription { text: text.trim().into(), segments: vec![], language: language.map(String::from) })
+    Ok(FileTranscription {
+        text: text.trim().into(),
+        segments: vec![],
+        language: language.map(String::from),
+        turns: vec![],
+    })
 }
 
 #[cfg(test)]

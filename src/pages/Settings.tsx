@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Mic, RefreshCw, Square } from "lucide-react";
-import { api, errorMessage, type Accent, type AppSettings, type FfmpegStatus, type InputDevice } from "../lib/tauri";
+import { api, errorMessage, type AppSettings, type FfmpegStatus, type InputDevice, type Theme, type TitleBar } from "../lib/tauri";
+import { ACCENTS, THEMES } from "../lib/themes";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Field, LevelMeter, PageHeader, Segmented, Select, Toggle } from "../components/ui";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
 import { LearnedCard } from "../components/Output";
 
-const ACCENTS: Array<{ value: Accent; label: string; color: string }> = [
-  { value: "slate", label: "Calm blue", color: "#82a6cf" },
-  { value: "sage", label: "Sage", color: "#86b897" },
-  { value: "amber", label: "Amber", color: "#d6aa60" },
-  { value: "rose", label: "Rose", color: "#cf919b" },
-  { value: "violet", label: "Violet", color: "#a69ad6" },
+const TITLE_BARS: Array<{ value: TitleBar; label: string }> = [
+  { value: "windows", label: "Windows" },
+  { value: "traffic", label: "Traffic lights" },
+  { value: "pill", label: "Glass pill" },
+  { value: "minimal", label: "Minimal" },
+  { value: "system", label: "Original Windows bar" },
 ];
 
-const APPEARANCE_DEFAULTS = { theme: "dark", accent: "violet", cornerRadius: 10, density: "comfortable", fontScale: 1, animations: true, animationSpeed: "normal" } as const;
+const APPEARANCE_DEFAULTS = { theme: "dark", accent: "violet", cornerRadius: 10, windowRadius: 10, titleBar: "windows", density: "comfortable", fontScale: 1, animations: true, animationSpeed: "normal" } as const;
 
 const SECTIONS = [
   ["appearance", "Appearance"],
@@ -121,82 +122,96 @@ function AudioCard() {
   );
 }
 
+/** A 0 to 24 px slider. The app follows at once through the CSS variable; the value is saved when the slider rests. */
+function RadiusField({ id, label, variable, value, fallback, onSave, hint, disabled }: { id: string; label: string; variable: string; value: number; fallback: number; onSave: (v: number) => void; hint: string; disabled?: boolean }) {
+  const [radius, setRadius] = useState(value);
+  const timer = useRef<number>(0);
+  useEffect(() => setRadius(value), [value]);
+  const change = (v: number) => {
+    setRadius(v);
+    document.documentElement.style.setProperty(variable, `${v}px`);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => onSave(v), 400);
+  };
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        {label}
+      </label>
+      <div className="radius-row">
+        <input id={id} className="range" type="range" min={0} max={24} step={1} value={radius} disabled={disabled} aria-valuetext={`${radius} pixels`} aria-describedby={`${id}-hint`} onChange={(e) => change(Number(e.target.value))} />
+        <output className="radius-value" htmlFor={id}>
+          {radius} px
+        </output>
+        <Button size="sm" aria-label={`Reset ${label.toLowerCase()}`} disabled={disabled || radius === fallback} onClick={() => change(fallback)}>
+          Reset
+        </Button>
+      </div>
+      <p className="hint" id={`${id}-hint`}>
+        {hint}
+      </p>
+    </div>
+  );
+}
+
+/** A small picture of the app in the colours of a theme. */
+function ThemeButton({ value, label, preview, active, onClick }: { value: Theme; label: string; preview: [string, string, string]; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={active} className="theme" data-value={value} onClick={onClick}>
+      <span className="theme-view" style={{ background: `radial-gradient(circle at 85% 0%, ${preview[1]}, transparent 75%), ${preview[0]}` }} aria-hidden>
+        <i />
+        <b style={{ background: preview[2] }} />
+      </span>
+      <span>{label}</span>
+    </button>
+  );
+}
+
 function AppearanceCard() {
   const settings = useStore((s) => s.settings)!;
   const update = useStore((s) => s.updateSettings);
   const a = settings.appearance;
-  const [radius, setRadius] = useState(a.cornerRadius);
-  const timer = useRef<number>(0);
-  useEffect(() => setRadius(a.cornerRadius), [a.cornerRadius]);
   const set = (mut: (x: AppSettings["appearance"]) => void) => update((s) => mut(s.appearance));
-  // The whole app follows the slider at once; the value is saved when the slider rests.
-  const changeRadius = (v: number) => {
-    setRadius(v);
-    document.documentElement.style.setProperty("--radius", `${v}px`);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => set((x) => void (x.cornerRadius = v)), 400);
-  };
+  // A theme comes with the accent that suits it; another one can be chosen afterwards.
+  const choose = (theme: Theme) => set((x) => Object.assign(x, { theme, accent: "theme" }));
 
   return (
     <Card title="Appearance" id="appearance" actions={<Button size="sm" variant="ghost" onClick={() => set((x) => Object.assign(x, APPEARANCE_DEFAULTS))}>Reset appearance</Button>}>
       <Field label="Theme">
-        <Segmented
-          ariaLabel="Theme"
-          value={a.theme}
-          onChange={(v) => set((x) => void (x.theme = v))}
-          options={[
-            { value: "dark", label: "Dark" },
-            { value: "light", label: "Light" },
-            { value: "system", label: "Match Windows" },
-          ]}
-        />
+        <div className="themes" role="radiogroup" aria-label="Theme">
+          {THEMES.map((t) => (
+            <ThemeButton key={t.value} {...t} active={a.theme === t.value} onClick={() => choose(t.value)} />
+          ))}
+          <ThemeButton value="system" label="Match Windows" preview={["#12161c", "#f2f1ed", "#82a6cf"]} active={a.theme === "system"} onClick={() => choose("system")} />
+        </div>
       </Field>
       <Field label="Accent colour">
         <div className="swatches" role="radiogroup" aria-label="Accent colour">
           {ACCENTS.map((c) => (
-            <button key={c.value} type="button" role="radio" aria-checked={a.accent === c.value} aria-label={c.label} title={c.label} className="swatch" style={{ background: c.color }} onClick={() => set((x) => void (x.accent = c.value))} />
+            <button key={c.value} type="button" role="radio" aria-checked={a.accent === c.value} aria-label={c.label} title={c.label} className={`swatch ${c.color ? "" : "swatch-theme"}`} style={c.color ? { background: c.color } : undefined} onClick={() => set((x) => void (x.accent = c.value))} />
           ))}
         </div>
       </Field>
-      <div className="field">
-        <label className="field-label" htmlFor="corner-radius">
-          Corner radius
-        </label>
-        <div className="radius-row">
-          <span className="hint" aria-hidden>
-            0 px
-          </span>
-          <input
-            id="corner-radius"
-            className="range"
-            type="range"
-            min={0}
-            max={24}
-            step={1}
-            value={radius}
-            aria-valuetext={`${radius} pixels`}
-            aria-describedby="corner-radius-hint"
-            onChange={(e) => changeRadius(Number(e.target.value))}
-          />
-          <span className="hint" aria-hidden>
-            24 px
-          </span>
-          <output className="radius-value" htmlFor="corner-radius">
-            {radius} px
-          </output>
-          <Button size="sm" aria-label="Reset corner radius" disabled={radius === APPEARANCE_DEFAULTS.cornerRadius} onClick={() => changeRadius(APPEARANCE_DEFAULTS.cornerRadius)}>
-            Reset
-          </Button>
-        </div>
-        <div className="radius-sample" aria-hidden="true">
-          <span className="btn btn-primary">Button</span>
-          <span className="btn btn-secondary">Button</span>
-          <span className="input radius-field">Text field</span>
-          <Badge tone="accent">Badge</Badge>
-        </div>
-        <p className="hint" id="corner-radius-hint">
-          0 is square, 24 is very round, {APPEARANCE_DEFAULTS.cornerRadius} is the default. The whole app follows at once, including the widget.
-        </p>
+      <div className="grid-2">
+        <RadiusField
+          id="window-radius"
+          label="Window corners"
+          variable="--win-radius"
+          value={a.windowRadius}
+          fallback={APPEARANCE_DEFAULTS.windowRadius}
+          disabled={a.titleBar === "system"}
+          onSave={(v) => set((x) => void (x.windowRadius = v))}
+          hint={a.titleBar === "system" ? "Not used with the original Windows bar." : "The outline of the app window itself. Square while the window is maximised."}
+        />
+        <RadiusField
+          id="corner-radius"
+          label="Corner radius inside"
+          variable="--radius"
+          value={a.cornerRadius}
+          fallback={APPEARANCE_DEFAULTS.cornerRadius}
+          onSave={(v) => set((x) => void (x.cornerRadius = v))}
+          hint="Buttons, cards and fields, and the widget. 0 is square, 24 is very round."
+        />
       </div>
       <div className="grid-2">
         <Field label="Density">
@@ -224,6 +239,9 @@ function AppearanceCard() {
           />
         </Field>
       </div>
+      <Field label="Window buttons" hint={a.titleBar === "system" ? "Windows draws this bar itself, so it keeps its own corners." : undefined}>
+        <Segmented ariaLabel="Window buttons" value={a.titleBar} onChange={(v) => set((x) => void (x.titleBar = v))} options={TITLE_BARS} />
+      </Field>
       <Toggle label="Animations" hint="Windows 'reduce motion' settings are always respected." checked={a.animations} onChange={(v) => set((x) => void (x.animations = v))} />
       {a.animations && (
         <Field label="Animation speed">

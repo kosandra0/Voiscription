@@ -13,7 +13,7 @@ import {
   type ShortcutResult,
 } from "./lib/tauri";
 
-export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates";
+export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates" | "statistics";
 
 export interface Toast {
   id: number;
@@ -33,7 +33,8 @@ interface Store {
   livePartial: string;
   /** Utterance the partial belongs to: a final only clears the partial of its own utterance. */
   livePartialId: string;
-  liveFinals: string[];
+  /** Confirmed words of the running or last session. */
+  liveText: string;
   recording: RecordingStatus | null;
   jobs: JobInfo[];
   shortcutProblems: ShortcutResult[];
@@ -65,7 +66,7 @@ export const useStore = create<Store>((set, get) => ({
   dictation: null,
   livePartial: "",
   livePartialId: "",
-  liveFinals: [],
+  liveText: "",
   recording: null,
   jobs: [],
   shortcutProblems: [],

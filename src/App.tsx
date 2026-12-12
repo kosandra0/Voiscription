@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AudioLines,
+  ChartColumn,
+  PanelLeftClose,
+  PanelLeftOpen,
   BookText,
   FileAudio,
   History,
@@ -19,8 +22,10 @@ import {
 import logo from "./assets/logo.png";
 import { api, errorMessage, EVENTS, on, onVisible, type DictationStatePayload, type InstallProgress, type JobInfo, type LevelPayload, type NoticePayload, type RecordingStatus, type TextPayload, type AppSettings } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
+import { joinPhrase } from "./lib/formatting";
 import { useLevel, useStore, type Page } from "./store";
 import { Button, Modal } from "./components/ui";
+import { WindowFrame } from "./components/WindowFrame";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import Dashboard from "./pages/Dashboard";
 import VoiceTyping from "./pages/VoiceTyping";
@@ -30,6 +35,7 @@ import Library from "./pages/Library";
 import Enhance from "./pages/Enhance";
 import Providers from "./pages/Providers";
 import Settings from "./pages/Settings";
+import Statistics from "./pages/Statistics";
 import Updates from "./pages/Updates";
 
 const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
@@ -39,6 +45,7 @@ const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "files", label: "Transcribe Files", icon: FileAudio },
   { id: "library", label: "Library", icon: BookText },
   { id: "enhance", label: "AI Enhancement", icon: Sparkles },
+  { id: "statistics", label: "Statistics", icon: ChartColumn },
   "sep",
   { id: "providers", label: "AI Providers", icon: KeyRound },
   { id: "settings", label: "Settings", icon: SettingsIcon },
@@ -57,7 +64,7 @@ function useBackendEvents() {
       on<DictationStatePayload>(EVENTS.dictation, (p) => {
         // "connecting" is sent once per connection step, so only a new session clears the text.
         if (p.state === "connecting" && s.getState().dictation?.sessionId !== p.sessionId) {
-          s.setState({ livePartial: "", livePartialId: "", liveFinals: [] });
+          s.setState({ livePartial: "", livePartialId: "", liveText: "" });
         }
         // A finished session shows no unconfirmed words (an utterance that never got a final is not kept).
         if (p.state === "idle" || p.state === "cancelled" || p.state === "error") s.setState({ livePartial: "", livePartialId: "" });
@@ -67,7 +74,7 @@ function useBackendEvents() {
       onVisible<TextPayload>(EVENTS.partial, (p) => s.setState({ livePartial: p.text, livePartialId: p.itemId })),
       on<TextPayload>(EVENTS.final, (p) =>
         s.setState((st) => ({
-          liveFinals: [...st.liveFinals, p.text],
+          liveText: joinPhrase(st.liveText, p.text, p.goesOn),
           // Finals come in typing order and may trail a newer utterance: keep that utterance's partial.
           ...(st.livePartialId === p.itemId ? { livePartial: "", livePartialId: "" } : {}),
         })),
@@ -175,6 +182,7 @@ export default function App() {
   const recording = useStore((s) => s.recording);
   const lowRes = useStore((s) => s.appInfo?.lowResourceActive ?? false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const updateSettings = useStore((s) => s.updateSettings);
   const mainRef = useRef<HTMLElement>(null);
   useBackendEvents();
   // Each page starts at the top.
@@ -198,41 +206,51 @@ export default function App() {
 
   if (loadError) {
     return (
-      <div className="page" role="alert">
-        <h1>Voiscrption could not start</h1>
-        <p className="muted">{loadError}</p>
-        <div className="row">
-          <Button variant="primary" onClick={() => location.reload()}>
-            Try again
-          </Button>
+      <WindowFrame titleBar="windows">
+        <div className="page" role="alert">
+          <h1>Voiscrption could not start</h1>
+          <p className="muted">{loadError}</p>
+          <div className="row">
+            <Button variant="primary" onClick={() => location.reload()}>
+              Try again
+            </Button>
+          </div>
         </div>
-      </div>
+      </WindowFrame>
     );
   }
   if (!settings)
     return (
-      <div className="page muted" aria-busy="true">
-        <span className="row">
-          <span className="spinner" aria-hidden /> Loading…
-        </span>
-      </div>
+      <WindowFrame titleBar="system">
+        <div className="page muted" aria-busy="true">
+          <span className="row">
+            <span className="spinner" aria-hidden /> Loading…
+          </span>
+        </div>
+      </WindowFrame>
     );
 
   const listening = dictation && ["connecting", "listening", "finishing"].includes(dictation.state);
   const isRec = recording && recording.state !== "idle";
+  const collapsed = settings.appearance.sidebarCollapsed;
+  const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
-    <div className="app">
+    <WindowFrame titleBar={settings.appearance.titleBar}>
+    <div className="app" data-collapsed={collapsed || undefined}>
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
           <img className="brand-mark" src={logo} alt="" width={34} height={34} />
           <span>Voiscrption</span>
+          <button type="button" className="icon-btn sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} onClick={() => updateSettings((s) => void (s.appearance.sidebarCollapsed = !collapsed))}>
+            {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
+          </button>
         </div>
         {NAV.map((n, i) =>
           n === "sep" ? (
             <div className="nav-sep" key={i} />
           ) : (
-            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={n.label} onClick={() => go(n.id)}>
+            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={n.label} aria-label={n.label} onClick={() => go(n.id)}>
               <n.icon size={18} aria-hidden />
               <span>{n.label}</span>
             </button>
@@ -240,13 +258,13 @@ export default function App() {
         )}
         <div className="sidebar-foot">
           {listening && (
-            <button className="nav-item" onClick={() => go("voice")}>
+            <button className="nav-item" title="Go to voice typing" onClick={() => go("voice")}>
               <span className="status-dot live" aria-hidden />
               <span className="label">{dictation?.stage === "reconnecting" ? "Reconnecting" : dictation?.state === "listening" ? "Listening" : dictation?.state === "connecting" ? "Connecting" : "Finishing"}</span>
             </button>
           )}
           {isRec && (
-            <button className="nav-item" onClick={() => go("studio")}>
+            <button className="nav-item" title="Go to the recording" onClick={() => go("studio")}>
               <CircleDot size={14} color="var(--bad)" />
               <span className="label">{recording?.state === "paused" ? "Recording paused" : "Recording"}</span>
             </button>
@@ -263,11 +281,13 @@ export default function App() {
         {page === "enhance" && <Enhance />}
         {page === "providers" && <Providers />}
         {page === "settings" && <Settings />}
+        {page === "statistics" && <Statistics />}
         {page === "updates" && <Updates />}
         </ErrorBoundary>
       </main>
       <Toasts />
       <CloseDialog />
     </div>
+    </WindowFrame>
   );
 }

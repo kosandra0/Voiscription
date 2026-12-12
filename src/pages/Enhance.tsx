@@ -24,6 +24,14 @@ const PRESETS: Array<{ value: Preset; label: string }> = [
   { value: "custom", label: "Custom instruction" },
 ];
 
+/** Starting points: a click fills the box, where they can be changed. */
+const EXAMPLES: Array<[string, string]> = [
+  ["Professional English", "Write this in fluent, professional English, as an articulate native speaker would say it."],
+  ["Polite message", "Turn this into a short, polite message I can send to my manager."],
+  ["Simple words", "Rewrite this in simple words and short sentences that anybody understands."],
+  ["Social post", "Turn this into an engaging social media post."],
+];
+
 export default function Enhance() {
   const settings = useStore((s) => s.settings)!;
   const providers = useStore((s) => s.providers);
@@ -136,8 +144,15 @@ export default function Enhance() {
           </Field>
         )}
         {preset === "custom" && (
-          <Field label="Your instruction" hint="For example: Translate to Spanish, keep names unchanged.">
-            <input className="input" maxLength={2000} value={custom} onChange={(e) => setCustom(e.target.value)} />
+          <Field label="Your instruction" hint="Say in your own words, in any language, what the text should become.">
+            <textarea className="textarea" rows={3} maxLength={4000} value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="For example: turn this into professional English" aria-label="Your instruction" />
+            <div className="caps">
+              {EXAMPLES.map(([label, text]) => (
+                <button key={label} type="button" className="chip" onClick={() => setCustom(text)}>
+                  {label}
+                </button>
+              ))}
+            </div>
           </Field>
         )}
         <div className="compare">

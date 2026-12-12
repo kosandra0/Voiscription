@@ -17,7 +17,7 @@ import {
   type TextPayload,
 } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
-import { formatDuration, languageName, levelToUnit, providerName, tailText } from "./lib/formatting";
+import { formatDuration, joinPhrase, languageName, levelToUnit, providerName, tailText } from "./lib/formatting";
 import { NO_WORDS, shortProvider } from "./lib/live";
 import "./styles.css";
 
@@ -102,7 +102,7 @@ function Widget() {
         setPartial(p.text);
       }),
       on<TextPayload>(EVENTS.final, (p) => {
-        setText((t) => (t ? `${t} ${p.text}` : p.text).slice(-400));
+        setText((t) => joinPhrase(t, p.text, p.goesOn).slice(-400));
         // Only clear the partial of the same utterance; a final may trail a newer one.
         if (partialId.current === p.itemId) setPartial("");
       }),

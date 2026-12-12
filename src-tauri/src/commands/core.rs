@@ -88,6 +88,10 @@ pub async fn save_settings(
     };
     let low = compute_low_resource(&new);
     state.low_resource.store(low, std::sync::atomic::Ordering::Relaxed);
+    let own = |s: &AppSettings| s.appearance.title_bar != "system";
+    if own(&old) != own(&new) {
+        crate::set_frame(&app, own(&new));
+    }
     emit(&app, "settings-changed", new.clone());
     Ok(SaveSettingsResult { settings: new, shortcuts, low_resource_active: low })
 }

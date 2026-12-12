@@ -40,6 +40,31 @@ export function formatDay(day: string): string {
   return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }
 
+/** Adds a confirmed phrase. `goesOn`: it continues the last sentence, so the full stop typed too early goes. */
+export function joinPhrase(text: string, next: string, goesOn: boolean): string {
+  const before = goesOn ? text.replace(/(?<!\.)[.।۔。]$/, "") : text;
+  return before && !/^[,.;:!?।、，。)]/.test(next) ? `${before} ${next}` : before + next;
+}
+
+/** "2 h 5 min", "12 min" or "40 s". */
+export function formatSpan(ms: number): string {
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return `${Math.round(ms / 1000)} s`;
+  if (min < 60) return `${min} min`;
+  return min % 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min / 60} h`;
+}
+
+/** Names at the start of a paragraph, as in "Speaker 1: …", when at least two people speak. */
+export function speakersOf(text: string): string[] {
+  const names: string[] = [];
+  for (const line of text.split(/\n{2,}/)) {
+    const name = /^([^\n:]{1,40}):\s/.exec(line)?.[1];
+    if (!name) return [];
+    if (!names.includes(name)) names.push(name);
+  }
+  return names.length > 1 ? names : [];
+}
+
 export function wordCount(text: string): number {
   const t = text.trim();
   return t ? t.split(/\s+/).length : 0;

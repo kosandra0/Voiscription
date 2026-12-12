@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::http::{client, send_json, ModelInfo, GEMINI_BASE};
 use super::protocol::{build_request, LiveEvent, LiveProtocol};
+use super::speakers::{self, Known};
 use super::types::{FileTranscription, ProviderError, ProviderErrorKind, TranscriptionOptions};
 
 const P: &str = "gemini";
@@ -78,11 +79,72 @@ pub async fn list_models(key: &str) -> Result<Vec<ModelInfo>, ProviderError> {
     Ok(out)
 }
 
+/// What to write and how, for a part of a recording. With `known` the voices are told apart.
+fn file_instruction(opts: &TranscriptionOptions, known: Option<&Known>) -> String {
+    let mut s = String::from(
+        "Transcribe the speech in this audio verbatim, with natural punctuation and correct spelling. Do not add \
+         commentary, headings or translations.",
+    );
+    s.push_str(match known {
+        None => " Output only the transcript text with paragraph breaks, without timestamps or speaker names.",
+        Some(_) => "",
+    });
+    s.push_str(
+        " Keep the speaker's own words in every language: no synonyms, no more formal words, with the exact vowel signs and \
+         endings of words in Indian and other languages, and with the English words people mix into them. Expect \
+         accents, fast or unclear speech and phone or room sound: where a word is unclear, write the word that sounds like \
+         it and makes sense in the sentence and the conversation. Let the feeling show through punctuation: a question \
+         mark, an exclamation mark, an ellipsis. A pause for thought does not end a sentence. If there is no speech, \
+         output nothing.",
+    );
+    s.push_str(if opts.latin {
+        " Write every language in English (Latin) letters, the way people type it in a chat, for example \"main abhi so \
+         raha hun\" for Hindi. Do not translate."
+    } else {
+        " Write each language in its own script, for example Hindi in Devanagari and English in Latin letters."
+    });
+    if let Some(l) = &opts.language {
+        s.push_str(&format!(" The expected language is {l}."));
+    } else if !opts.languages.is_empty() {
+        s.push_str(&format!(
+            " The speakers switch between these languages: {}. Write each part in the language that is spoken.",
+            opts.languages.join(", ")
+        ));
+    }
+    if !opts.vocabulary.is_empty() {
+        s.push_str(&format!(" Spell these terms exactly when they occur: {}.", opts.vocabulary.join(", ")));
+    }
+    if let Some(known) = known {
+        s.push_str(&known.instructions());
+    }
+    s
+}
+
+/// The request for one part. Samples of known voices come before the part itself.
+fn file_body(wav: &[u8], opts: &TranscriptionOptions, known: Option<&Known>) -> Value {
+    let sound = |wav: &[u8]| {
+        let data = base64::engine::general_purpose::STANDARD.encode(wav);
+        json!({ "inlineData": { "mimeType": "audio/wav", "data": data } })
+    };
+    let mut parts = vec![json!({ "text": file_instruction(opts, known) })];
+    for v in known.iter().flat_map(|k| k.samples()) {
+        parts.push(json!({ "text": format!("Sample of the voice of {}:", v.name) }));
+        parts.push(sound(&crate::audio::wav::wav_bytes(&v.sample, LIVE_RATE)));
+    }
+    if parts.len() > 1 {
+        parts.push(json!({ "text": "The audio to transcribe:" }));
+    }
+    parts.push(sound(wav));
+    json!({ "contents": [{ "role": "user", "parts": parts }] })
+}
+
+/// `known`: tell the voices apart, with what is known from the parts before.
 pub async fn transcribe_file(
     key: &str,
     model: &str,
     wav: Vec<u8>,
     opts: &TranscriptionOptions,
+    known: Option<&Known>,
 ) -> Result<FileTranscription, ProviderError> {
     if model.is_empty() {
         return Err(ProviderError::new(
@@ -91,38 +153,7 @@ pub async fn transcribe_file(
             "Choose a Gemini file transcription model under AI Providers (test the key to load the list).",
         ));
     }
-    let mut instruction = String::from(
-        "Transcribe the speech in this audio verbatim. Output only the transcript text with natural punctuation and \
-         paragraph breaks. Do not add commentary, headings, timestamps, translations or speaker names. Where a word is \
-         unclear, write the word that sounds like it and makes sense in the sentence and the conversation. If there is \
-         no speech, output nothing.",
-    );
-    instruction.push_str(if opts.latin {
-        " Write every language in English (Latin) letters, the way people type it in a chat, for example \"main abhi so \
-         raha hun\" for Hindi. Do not translate."
-    } else {
-        " Write each language in its own script, for example Hindi in Devanagari and English in Latin letters."
-    });
-    if let Some(l) = &opts.language {
-        instruction.push_str(&format!(" The expected language is {l}."));
-    } else if !opts.languages.is_empty() {
-        instruction.push_str(&format!(
-            " The speaker switches between these languages: {}. Write each part in the language that is spoken.",
-            opts.languages.join(", ")
-        ));
-    }
-    if !opts.vocabulary.is_empty() {
-        instruction.push_str(&format!(" Spell these terms exactly when they occur: {}.", opts.vocabulary.join(", ")));
-    }
-    let body = json!({
-        "contents": [{
-            "role": "user",
-            "parts": [
-                { "text": instruction },
-                { "inlineData": { "mimeType": "audio/wav", "data": base64::engine::general_purpose::STANDARD.encode(&wav) } }
-            ]
-        }]
-    });
+    let body = file_body(&wav, opts, known);
     drop(wav);
     let req = client()
         .post(format!("{GEMINI_BASE}/models/{model}:generateContent"))
@@ -131,7 +162,9 @@ pub async fn transcribe_file(
         .json(&body);
     let v = send_json(P, req).await?;
     let text = extract_text(&v)?;
-    Ok(FileTranscription { text, segments: Vec::new(), language: None })
+    let turns = if known.is_some() { speakers::parse(&text) } else { Vec::new() };
+    let text = if known.is_some() { speakers::write(&turns) } else { text };
+    Ok(FileTranscription { text, segments: Vec::new(), language: None, turns })
 }
 
 /// Reads `candidates[0].content.parts[].text`; maps safety blocks to a clear error.
@@ -447,5 +480,35 @@ mod tests {
         assert_eq!(extract_text(&v).unwrap(), "Hello there.");
         let blocked: Value = serde_json::from_str(r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#).unwrap();
         assert_eq!(extract_text(&blocked).unwrap_err().kind, ProviderErrorKind::Refused);
+    }
+
+    #[test]
+    fn speaker_requests_carry_samples_before_the_part() {
+        use crate::transcription::speakers::Voice;
+        let opts = TranscriptionOptions::new("", vec![]);
+        let plain = file_body(b"RIFF", &opts, None);
+        let parts = plain["contents"][0]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0]["text"].as_str().unwrap().contains("without timestamps or speaker names"));
+        let voice = |name: &str, sample| Voice { name: name.into(), sample };
+        let known = Known {
+            voices: vec![voice("Speaker 1", vec![0; 64]), voice("Speaker 2", vec![])],
+            tail: "Speaker 2: so".into(),
+        };
+        let body = file_body(b"RIFF", &opts, Some(&known));
+        let parts = body["contents"][0]["parts"].as_array().unwrap();
+        // Rules, "sample of", the sample, "the audio to transcribe", the part.
+        assert_eq!(parts.len(), 5);
+        assert!(parts[0]["text"].as_str().unwrap().contains("beginning with Speaker 3"));
+        assert!(parts[1]["text"].as_str().unwrap().contains("Speaker 1"));
+        assert!(parts[2]["inlineData"]["data"].as_str().unwrap().len() > 100);
+    }
+
+    /// A meeting with the most voices still fits in one request (20 MB).
+    #[test]
+    fn a_full_meeting_part_stays_below_the_limit() {
+        let part = FILE_CHUNK_SECS as usize * 32_000;
+        let samples = 20 * 4 * 32_000;
+        assert!((part + samples) * 4 / 3 < 20_000_000);
     }
 }

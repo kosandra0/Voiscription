@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyAppearance } from "./appearance";
 import type { AppSettings } from "./tauri";
+import { THEMES } from "./themes";
 
 // A minimal stand-in for the DOM pieces applyAppearance touches (the test environment has no browser).
 function fakeDom(prefersLight: boolean) {
@@ -21,6 +22,9 @@ const base: AppSettings["appearance"] = {
   theme: "dark",
   accent: "slate",
   cornerRadius: 10,
+  windowRadius: 10,
+  titleBar: "windows",
+  sidebarCollapsed: false,
   density: "comfortable",
   fontScale: 1,
   animations: true,
@@ -42,6 +46,21 @@ describe("appearance", () => {
     expect(d.vars["--radius"]).toBe("0px");
   });
 
+  it("rounds the window separately, up to 24 px", () => {
+    const d = fakeDom(false);
+    applyAppearance({ ...base, cornerRadius: 4, windowRadius: 60 });
+    expect(d.vars["--win-radius"]).toBe("24px");
+    expect(d.vars["--radius"]).toBe("4px");
+  });
+
+  it("knows whether a theme is light or dark", () => {
+    const d = fakeDom(false);
+    for (const t of THEMES) {
+      applyAppearance({ ...base, theme: t.value });
+      expect(d.root.dataset).toMatchObject({ theme: t.value, tone: t.tone });
+    }
+  });
+
   it("applies theme, accent, density and the animation switch", () => {
     const d = fakeDom(false);
     applyAppearance({ ...base, theme: "light", accent: "violet", density: "compact", animations: false, animationSpeed: "fast" });
@@ -53,6 +72,7 @@ describe("appearance", () => {
     const d = fakeDom(true);
     applyAppearance({ ...base, theme: "system" });
     expect(d.root.dataset.theme).toBe("light");
+    expect(d.root.dataset.tone).toBe("light");
     expect(d.listeners.size).toBe(1);
     d.mq.matches = false;
     d.listeners.forEach((f) => f());

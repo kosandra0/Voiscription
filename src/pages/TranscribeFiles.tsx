@@ -265,6 +265,18 @@ export default function TranscribeFiles() {
             checked={settings.media.correct}
             onChange={(v) => update((s) => void (s.media.correct = v))}
           />
+          <Toggle
+            label="Tell speakers apart"
+            hint={
+              provider === "gemini"
+                ? "For meetings, interviews and calls: each person's words are written as \"Speaker 1: …\", \"Speaker 2: …\". You can put in the real names in the Library. Very similar voices and people talking over each other can be mixed up."
+                : provider === "openai"
+                  ? "With OpenAI, choose a model whose name contains \"diarize\". Speakers are named only in recordings short enough for one part. Gemini also does it for long meetings."
+                  : "Works with Gemini. This provider writes one continuous text."
+            }
+            checked={settings.media.speakers}
+            onChange={(v) => update((s) => void (s.media.speakers = v))}
+          />
         </Card>
       )}
 

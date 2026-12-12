@@ -23,6 +23,10 @@ use crate::storage::learned::Learned;
 const CONTEXT_CHARS: usize = 600;
 /// How long nothing is sent after the provider said its limit was reached.
 const PAUSE: Duration = Duration::from_secs(60);
+/// Before a phrase that continues the sentence before it. The app then takes back the full stop it typed.
+const GOES_ON: &str = "[+]";
+/// Longest phrase whose sound is sent along (seconds).
+const MAX_SOUND_SECS: usize = 45;
 /// Size of one part of a file transcript.
 const PART_CHARS: usize = 3000;
 
@@ -50,6 +54,31 @@ pub struct Style {
     /// The user's own word list.
     pub vocabulary: Vec<String>,
 }
+
+/// A phrase as the text step wrote it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub text: String,
+    /// It continues the last sentence, so that sentence's full stop does not belong there.
+    pub goes_on: bool,
+}
+
+const FEELING: &str = "\
+- Let the speaker's feeling show the way careful subtitles do: a question mark when the voice asks, an exclamation mark for \
+excitement, anger or surprise, an ellipsis for hesitation that matters, and their own warm, blunt, joking or polite words. \
+Never add words, emojis or descriptions for it.\n";
+
+const ORIGINAL_WORDS: &str = "\
+- Keep the original words in every language. Hindi, Bengali, Odia, Marathi, Spanish or any other language stays as that \
+person speaks it, with its exact spelling, vowel signs and gender and verb endings: no synonyms, no more formal or bookish \
+words, and English words that are part of their speech (phone, time, office) stay. Change a word only because it was misheard \
+or is grammatically wrong.\n";
+
+const LISTEN: &str = "\
+- The sound of the phrase is attached. The text in <phrase> is only what a recogniser made of it: listen yourself, and where \
+it differs from what you hear, write what the speaker really said, in the language they said it. Expect an accent, for \
+example an Indian one (v and w, s and sh, short and long vowels, p and f, retroflex t and d) and a switch of language in the \
+middle of a sentence. The sound can start or end with words of the phrases around it: leave those out.\n";
 
 const QUOTES: &str = "\
 - When the speaker says what somebody says, said, asked, thought or wrote, put those words in quotation marks with the \
@@ -120,8 +149,20 @@ impl Style {
         );
         if !whole_text {
             s.push_str(
-                "- Add the punctuation and capital letters a careful writer would use. Do not capitalise or close the \
-                 phrase as a full sentence when it clearly continues the text before it or stops in the middle.\n",
+                "- Add the punctuation and capital letters a careful writer would use.\n\
+                 - People stop to think in the middle of a sentence, and the recogniser then ends the text with a full \
+                 stop too early. Decide from the meaning. If the phrase carries on the last sentence of the text before \
+                 it, begin the reply with [+] and write the phrase so that both together are one correct sentence: first \
+                 word in lower case unless it is a name, with a comma first if one is needed. The app removes the early \
+                 full stop. Example: before \"I went to the market.\", phrase \"and bought two shirts\" -> [+]and bought \
+                 two shirts. Example: before \"मैं कल आऊँगा।\", phrase \"अगर बारिश नहीं हुई\" -> [+], अगर बारिश नहीं हुई। Without \
+                 [+] the phrase starts a new sentence.\n\
+                 - If the phrase itself stops in the middle of a sentence, leave the full stop out.\n",
+            );
+        } else {
+            s.push_str(
+                "- A line that begins with a speaker label, such as \"Speaker 1:\", keeps that label exactly, also in a \
+                 translation.\n",
             );
         }
         match self.level {
@@ -152,12 +193,17 @@ impl Style {
                 );
             }
         }
+        s.push_str(FEELING);
+        if self.translate.is_none() {
+            s.push_str(ORIGINAL_WORDS);
+        }
         s.push_str("- Never add information, comments or explanations, and never summarise.\n");
         match self.translate.as_deref().and_then(language::target) {
             Some((name, own_latin)) => {
                 s.push_str(&format!(
                     "- Translate into {name}. The speaker may mix several languages; the whole reply is in {name}, as a \
-                     native speaker would naturally say it, with the same meaning, tone and politeness. If the phrase is \
+                     native speaker with the same feeling would say it: the same meaning, warmth, anger, humour and \
+                     politeness, and idioms by their meaning, not word for word. If the phrase is \
                      already {name}, keep it in {name}. Keep names of people, products and places, and numbers.\n"
                 ));
                 if self.latin && !own_latin {
@@ -204,7 +250,9 @@ impl Style {
     }
 
     /// The model's text, if it has the content of `raw`: an answer, a summary or an unwanted translation is never used.
-    fn accept(&self, raw: &str, out: &str) -> Option<String> {
+    ///
+    /// `heard`: the model had the sound too, so it may correct more of the words.
+    fn accept(&self, raw: &str, out: &str, heard: bool) -> Option<String> {
         let out = out.replace("<phrase>", "").replace("</phrase>", "");
         let out = out.trim();
         if out.is_empty() || (out.contains('<') && !raw.contains('<')) {
@@ -225,7 +273,13 @@ impl Style {
         }
         if is_indic(raw) && latin_share(raw) < 0.5 && latin_share(out) > 0.5 {
             // Respelled in English letters, or English that had been written in an Indian script.
-            let enough = if self.level == Level::Full { 0.3 } else { 0.4 };
+            let enough = if heard {
+                0.2
+            } else if self.level == Level::Full {
+                0.3
+            } else {
+                0.4
+            };
             return (resemblance(raw, out) >= enough).then(|| out.to_string());
         }
         if same_script(raw, out) {
@@ -239,7 +293,14 @@ impl Style {
             }
             let kept = ow.iter().filter(|w| rw.iter().any(|r| r == *w || (full && same_stem(r, w)))).count();
             // Whole sentences may change; about a third of the words still has to come back.
-            if kept * 100 < ow.len().min(rw.len()) * if full { 34 } else { 60 } {
+            let least = if heard {
+                20
+            } else if full {
+                34
+            } else {
+                60
+            };
+            if kept * 100 < ow.len().min(rw.len()) * least {
                 return None;
             }
         }
@@ -276,9 +337,21 @@ fn same_stem(a: &str, b: &str) -> bool {
 
 fn message(before: &str, phrase: &str) -> String {
     let clean = |s: &str| s.replace(['<', '>'], " ");
-    let n = before.chars().count();
-    let tail: String = before.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect();
-    format!("<before>{}</before>\n<phrase>{}</phrase>", clean(tail.trim()), clean(phrase))
+    format!("<before>{}</before>\n<phrase>{}</phrase>", clean(tail(before).trim()), clean(phrase))
+}
+
+fn tail(text: &str) -> String {
+    let n = text.chars().count();
+    text.chars().skip(n.saturating_sub(CONTEXT_CHARS)).collect()
+}
+
+/// Takes the mark for a continued sentence off an answer.
+fn split_mark(out: &str) -> (String, bool) {
+    let trimmed = out.trim().trim_start_matches("<phrase>").trim_start();
+    match trimmed.strip_prefix(GOES_ON) {
+        Some(rest) => (rest.trim().to_string(), true),
+        None => (trimmed.replace(GOES_ON, "").trim().to_string(), false),
+    }
 }
 
 /// The provider and models the text step uses, in order.
@@ -303,6 +376,7 @@ impl TextModel {
         if !model.is_empty() && !models.iter().any(|m| m == model) {
             models.push(model.to_string());
         }
+        // Only Gemini takes sound together with instructions here.
         (!models.is_empty()).then(|| TextModel {
             provider: provider.into(),
             key: key.into(),
@@ -311,11 +385,22 @@ impl TextModel {
         })
     }
 
+    pub fn listens(&self) -> bool {
+        self.provider == "gemini"
+    }
+
     /// Asks the first model, and the next one of the same provider when that one is busy, at its limit or not available.
-    async fn ask(&self, system: &str, user: &str) -> Result<String, ProviderError> {
+    /// `sound` is the phrase as a WAV file, for models that can listen.
+    async fn ask(&self, system: &str, user: &str, sound: Option<&[u8]>) -> Result<String, ProviderError> {
         let mut result = Err(ProviderError::malformed(&self.provider, "no text model"));
         for model in &self.models {
-            result = enhancement::request(&self.provider, &self.key, model, system, user, &self.region, true).await;
+            let ask =
+                |sound| enhancement::request(&self.provider, &self.key, model, system, user, sound, &self.region, true);
+            result = ask(sound).await;
+            // A model that does not take sound can still correct the text.
+            if sound.is_some() && matches!(&result, Err(e) if e.kind == ProviderErrorKind::BadRequest) {
+                result = ask(None).await;
+            }
             match &result {
                 Err(e) if enhancement::other_model_may_help(e.kind) => continue,
                 _ => break,
@@ -334,36 +419,60 @@ pub struct Formatter {
     model: TextModel,
     style: Arc<Style>,
     system: Arc<str>,
+    /// The instructions when the sound is sent too.
+    listen: Arc<str>,
     /// Switched off for the rest of the session after the provider refused.
     off: Arc<AtomicBool>,
     paused_until: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Formatter {
-    pub fn new(app: &AppHandle, model: TextModel, style: Style) -> Self {
+    /// `listen`: send the sound of each phrase along, if the model can use it.
+    pub fn new(app: &AppHandle, model: TextModel, style: Style, listen: bool) -> Self {
+        let system = style.system(false);
         Formatter {
             app: app.clone(),
+            listen: if listen && model.listens() { format!("{system}\n{LISTEN}").into() } else { "".into() },
             model,
-            system: style.system(false).into(),
+            system: system.into(),
             style: Arc::new(style),
             off: Arc::default(),
             paused_until: Arc::default(),
         }
     }
 
-    /// Starts working on a phrase. `None` when it is typed as it is.
-    pub fn start(&self, before: &str, phrase: &str) -> Option<JoinHandle<Option<String>>> {
+    pub fn listens(&self) -> bool {
+        !self.listen.is_empty()
+    }
+
+    /// Starts working on a phrase. `None` when it is typed as it is. `sound` is its PCM16 audio and the sample rate.
+    pub fn start(
+        &self,
+        before: &str,
+        phrase: &str,
+        sound: Option<(Vec<u8>, u32)>,
+    ) -> Option<JoinHandle<Option<Written>>> {
         let paused = self.paused_until.lock().ok().and_then(|p| *p).is_some_and(|until| Instant::now() < until);
         if paused || self.off.load(Ordering::Relaxed) || !self.style.worth_it(phrase) {
             return None;
         }
-        let (model, style, system) = (self.model.clone(), self.style.clone(), self.system.clone());
+        let sound = sound
+            .filter(|(pcm, rate)| self.listens() && !pcm.is_empty() && pcm.len() <= *rate as usize * 2 * MAX_SOUND_SECS)
+            .map(|(pcm, rate)| crate::audio::wav::wav_bytes(&pcm, rate));
+        let system = if sound.is_some() { self.listen.clone() } else { self.system.clone() };
+        let (model, style) = (self.model.clone(), self.style.clone());
         let (app, off, paused_until) = (self.app.clone(), self.off.clone(), self.paused_until.clone());
         let phrase = phrase.to_string();
         let user = message(before, &phrase);
         let translating = style.translate.is_some();
         // The speaker waits for each phrase; a translation is worth waiting a little longer for.
-        let limit = Duration::from_secs(if translating { 12 } else { 7 });
+        let limit = Duration::from_secs(if translating {
+            12
+        } else if sound.is_some() {
+            9
+        } else {
+            7
+        });
         Some(tokio::spawn(async move {
             let missed = |why: &str| {
                 tracing::info!("text step: {why}, kept the recognised words");
@@ -372,8 +481,14 @@ impl Formatter {
                 }
                 None
             };
-            match tokio::time::timeout(limit, model.ask(&system, &user)).await {
-                Ok(Ok(out)) => style.accept(&phrase, &out).or_else(|| missed("the answer was not the same content")),
+            match tokio::time::timeout(limit, model.ask(&system, &user, sound.as_deref())).await {
+                Ok(Ok(out)) => {
+                    let (out, goes_on) = split_mark(&out);
+                    match style.accept(&phrase, &out, sound.is_some()) {
+                        Some(text) => Some(Written { text, goes_on }),
+                        None => missed("the answer was not the same content"),
+                    }
+                }
                 Ok(Err(e)) => {
                     tracing::info!("text step failed: {}", e.kind.as_str());
                     use ProviderErrorKind::*;
@@ -460,10 +575,10 @@ pub async fn rewrite(
         let user = message(&before, part.trim());
         let answer = with_retries(3, || {
             let (model, system, user) = (model.clone(), system.clone(), user.clone());
-            async move { model.ask(&system, &user).await }
+            async move { model.ask(&system, &user, None).await }
         })
         .await?;
-        let done = style.accept(part, &answer).unwrap_or_else(|| {
+        let done = style.accept(part, &answer, false).unwrap_or_else(|| {
             kept += 1;
             style.on_this_pc(part.trim())
         });
@@ -488,20 +603,20 @@ mod tests {
     fn light_correction_keeps_the_same_phrase_only() {
         let s = style(Some("light"), "", "native");
         assert_eq!(
-            s.accept("he said i am going to swim", "He said, \"I am going to swim.\"").as_deref(),
+            s.accept("he said i am going to swim", "He said, \"I am going to swim.\"", false).as_deref(),
             Some("He said, \"I am going to swim.\"")
         );
-        assert!(s.accept("um i i think its fine", "I think it's fine.").is_some());
-        assert!(s.accept("मैं घर जा रहा हूँ", "मैं घर जा रहा हूँ।").is_some());
+        assert!(s.accept("um i i think its fine", "I think it's fine.", false).is_some());
+        assert!(s.accept("मैं घर जा रहा हूँ", "मैं घर जा रहा हूँ।", false).is_some());
         // English that the recogniser wrote in Devanagari.
-        assert!(s.accept("आई एम गोइंग टू द ऑफिस", "I am going to the office.").is_some());
-        assert!(s.accept("मैं घर जा रहा हूँ", "I am going home.").is_none(), "a translation nobody asked for");
+        assert!(s.accept("आई एम गोइंग टू द ऑफिस", "I am going to the office.", false).is_some());
+        assert!(s.accept("मैं घर जा रहा हूँ", "I am going home.", false).is_none(), "a translation nobody asked for");
         // An answer, a lecture, a translation, or nothing.
-        assert!(s.accept("what is the capital of france", "Paris").is_none());
-        assert!(s.accept("write a poem about rain", "Rain falls soft on silent stone").is_none());
-        assert!(s.accept("hello there my friend", &"Sure, here is your text. ".repeat(5)).is_none());
-        assert!(s.accept("quiero ir a la playa hoy", "I want to go to the beach today").is_none());
-        assert!(s.accept("some words here", " ").is_none());
+        assert!(s.accept("what is the capital of france", "Paris", false).is_none());
+        assert!(s.accept("write a poem about rain", "Rain falls soft on silent stone", false).is_none());
+        assert!(s.accept("hello there my friend", &"Sure, here is your text. ".repeat(5), false).is_none());
+        assert!(s.accept("quiero ir a la playa hoy", "I want to go to the beach today", false).is_none());
+        assert!(s.accept("some words here", " ", false).is_none());
     }
 
     #[test]
@@ -515,33 +630,33 @@ mod tests {
             // Odia that the recogniser wrote in Devanagari.
             ("मुं ओडिया रे कहूची", "ମୁଁ ଓଡ଼ିଆରେ କହୁଛି।"),
         ] {
-            assert_eq!(s.accept(said, written).as_deref(), Some(written), "{said}");
+            assert_eq!(s.accept(said, written, false).as_deref(), Some(written), "{said}");
         }
-        assert!(s.accept("what is the capital of france", "Paris is the capital.").is_none());
-        assert!(s.accept("write a poem about rain", "Rain falls soft on silent stone").is_none());
-        assert!(s.accept("quiero ir a la playa hoy", "I want to go to the beach today").is_none());
+        assert!(s.accept("what is the capital of france", "Paris is the capital.", false).is_none());
+        assert!(s.accept("write a poem about rain", "Rain falls soft on silent stone", false).is_none());
+        assert!(s.accept("quiero ir a la playa hoy", "I want to go to the beach today", false).is_none());
     }
 
     #[test]
     fn translations_need_the_right_script_and_size() {
         let zh = style(Some("full"), "zh-Hans", "native");
-        assert!(zh.accept("I am going to the office tomorrow morning", "我明天早上要去办公室。").is_some());
-        assert!(zh.accept("I am going to the office tomorrow morning", "I am going there.").is_none());
-        assert!(zh.accept("write a poem about rain", &"雨落在寂静的石头上。".repeat(12)).is_none());
+        assert!(zh.accept("I am going to the office tomorrow morning", "我明天早上要去办公室。", false).is_some());
+        assert!(zh.accept("I am going to the office tomorrow morning", "I am going there.", false).is_none());
+        assert!(zh.accept("write a poem about rain", &"雨落在寂静的石头上。".repeat(12), false).is_none());
         let id = style(None, "id", "native");
-        assert!(id.accept("मैं कल दफ़्तर जाऊँगा", "Saya akan pergi ke kantor besok.").is_some());
-        assert!(id.accept("yes", "Ya").is_some());
+        assert!(id.accept("मैं कल दफ़्तर जाऊँगा", "Saya akan pergi ke kantor besok.", false).is_some());
+        assert!(id.accept("yes", "Ya", false).is_some());
         let hi_latin = style(None, "hi", "latin");
-        assert!(hi_latin.accept("I am sleeping now", "Main abhi so raha hun.").is_some());
-        assert!(hi_latin.accept("I am sleeping now", "मैं अभी सो रहा हूँ।").is_none());
+        assert!(hi_latin.accept("I am sleeping now", "Main abhi so raha hun.", false).is_some());
+        assert!(hi_latin.accept("I am sleeping now", "मैं अभी सो रहा हूँ।", false).is_none());
     }
 
     #[test]
     fn english_letters_respell_and_do_not_translate() {
         let s = style(Some("full"), "", "latin");
-        assert!(s.accept("मैं अभी सो रहा हूँ", "Main abhi so raha hoon.").is_some());
-        assert!(s.accept("मैं अभी सो रहा हूँ", "I am sleeping now.").is_none());
-        assert!(s.accept("मैं अभी सो रहा हूँ", "मैं अभी सो रहा हूँ।").is_none());
+        assert!(s.accept("मैं अभी सो रहा हूँ", "Main abhi so raha hoon.", false).is_some());
+        assert!(s.accept("मैं अभी सो रहा हूँ", "I am sleeping now.", false).is_none());
+        assert!(s.accept("मैं अभी सो रहा हूँ", "मैं अभी सो रहा हूँ।", false).is_none());
         // Without a model, or when it fails, the rules on this PC do it.
         assert_eq!(s.on_this_pc("मैं अभी सो रहा हूँ।"), "Main abhi so raha hun.");
         assert_eq!(style(None, "", "native").on_this_pc("मैं"), "मैं");
@@ -566,6 +681,25 @@ mod tests {
         let s = Style::new(Some("full"), "", "native", learned, &["hi-IN".into(), "en-IN".into()], &["Tauri".into()]);
         let text = s.system(false);
         assert!(text.contains("usually speaks: Hindi, English") && text.contains("Tauri") && text.contains("Sourav"));
+    }
+
+    #[test]
+    fn a_continued_sentence_is_marked() {
+        assert_eq!(split_mark("[+]and bought two shirts."), ("and bought two shirts.".into(), true));
+        assert_eq!(split_mark(" <phrase>[+] , अगर बारिश नहीं हुई।"), (", अगर बारिश नहीं हुई।".into(), true));
+        assert_eq!(split_mark("Then I went home."), ("Then I went home.".into(), false));
+        let text = style(Some("full"), "", "native").system(false);
+        assert!(text.contains("[+]and bought two shirts") && text.contains("Keep the original words"));
+        assert!(!style(Some("full"), "", "native").system(true).contains("[+]"), "files are corrected as a whole");
+    }
+
+    #[test]
+    fn a_model_that_listened_may_correct_more_words() {
+        let s = style(Some("full"), "", "native");
+        let (said, real) = ("मैं कल बाजार गाया तक", "मैं कल बाज़ार गया था और सब्ज़ी ली।");
+        assert!(s.accept(said, real, true).is_some());
+        assert!(s.accept("what is the capital of france", "Paris.", true).is_none());
+        assert!(s.accept("मैं घर जा रहा हूँ", "I am going home.", true).is_none());
     }
 
     #[test]

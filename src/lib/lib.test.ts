@@ -1,3 +1,4 @@
+import { formatSpan, joinPhrase, speakersOf } from "./formatting";
 import { describe, expect, it } from "vitest";
 import { exportFileName, findMatches, formatBytes, formatDuration, hintCodes, jobEstimate, levelToUnit, tailText, wordCount } from "./formatting";
 import { acceleratorFromEvent } from "./shortcut";
@@ -111,5 +112,26 @@ describe("provider state", async () => {
   it("treats any saved key as usable", () => {
     expect(usable(providerState([{ provider: "openai", hasKey: true, lastTest: null, live: null }], "openai"))).toBe(true);
     expect(usable(providerState([{ provider: "openai", hasKey: false, lastTest: null, live: null }], "openai"))).toBe(false);
+  });
+});
+
+describe("phrases, spans and speakers", () => {
+  it("continues a sentence that was closed too early", () => {
+    expect(joinPhrase("", "Hello.", false)).toBe("Hello.");
+    expect(joinPhrase("Hello.", "Bye.", false)).toBe("Hello. Bye.");
+    expect(joinPhrase("I bought apples.", "and pears.", true)).toBe("I bought apples and pears.");
+    expect(joinPhrase("I bought apples.", ", which were cheap.", true)).toBe("I bought apples, which were cheap.");
+    expect(joinPhrase("मैं घर गया।", "और सो गया।", true)).toBe("मैं घर गया और सो गया।");
+    expect(joinPhrase("Well...", "yes.", true)).toBe("Well... yes.");
+  });
+
+  it("writes spans of time", () => {
+    expect([4_000, 12 * 60_000, 125 * 60_000, 120 * 60_000].map(formatSpan)).toEqual(["4 s", "12 min", "2 h 5 min", "2 h"]);
+  });
+
+  it("finds speakers only when every paragraph has one", () => {
+    expect(speakersOf("Speaker 1: Hi.\n\nSpeaker 2: Hello.\n\nSpeaker 1: So.")).toEqual(["Speaker 1", "Speaker 2"]);
+    expect(speakersOf("Note: buy milk.")).toEqual([]);
+    expect(speakersOf("Speaker 1: Hi.\n\nNo name here.")).toEqual([]);
   });
 });

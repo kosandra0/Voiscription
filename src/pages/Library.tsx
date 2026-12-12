@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { ask, save } from "@tauri-apps/plugin-dialog";
 import { BookText, Copy, Download, Folder, Search, Sparkles, Star, Trash2 } from "lucide-react";
 import { api, errorMessage, type ListFilter, type TranscriptDetail, type TranscriptSummary } from "../lib/tauri";
-import { exportFileName, findMatches, formatDate, formatDuration, languageName, providerName, SOURCE_LABELS, wordCount } from "../lib/formatting";
+import { exportFileName, findMatches, formatDate, formatDuration, languageName, providerName, SOURCE_LABELS, speakersOf, wordCount } from "../lib/formatting";
 import { titleSchema } from "../lib/validation";
 import { useStore } from "../store";
 import { Badge, Button, Card, Empty, Modal, PageHeader, Segmented, Select } from "../components/ui";
@@ -60,6 +60,34 @@ function FolderDialog({ t, folders, onClose }: { t: TranscriptDetail; folders: s
         ))}
       </datalist>
     </Modal>
+  );
+}
+
+/** The people in a recording. A real name replaces "Speaker 1" everywhere in the transcript. */
+function Speakers({ text, disabled, onRename }: { text: string; disabled: boolean; onRename: (from: string, to: string) => Promise<void> }) {
+  const names = useMemo(() => speakersOf(text), [text]);
+  const [who, setWho] = useState("");
+  const [name, setName] = useState("");
+  if (names.length === 0) return null;
+  const from = names.includes(who) ? who : names[0];
+  return (
+    <form
+      className="row"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        await onRename(from, name.trim());
+        setName("");
+      }}
+    >
+      <span className="muted">{names.length} speakers</span>
+      <div style={{ width: 170 }}>
+        <Select ariaLabel="Speaker" value={from} onChange={setWho} options={names.map((n) => ({ value: n, label: n }))} />
+      </div>
+      <input className="input" style={{ width: 170 }} placeholder="Real name" aria-label="Real name" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+      <button type="submit" className="btn btn-secondary btn-sm" disabled={disabled || !name.trim() || name.includes(":")} title={disabled ? "Save your changes first" : undefined}>
+        Rename speaker
+      </button>
+    </form>
   );
 }
 
@@ -230,6 +258,19 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
           )}
         </div>
       </div>
+
+      <Speakers
+        text={text}
+        disabled={dirty}
+        onRename={async (from, to) => {
+          try {
+            await api.renameSpeaker(t.id, from, to);
+            await load();
+          } catch (e) {
+            toast("error", errorMessage(e));
+          }
+        }}
+      />
 
       <textarea className="textarea editor-text" aria-label="Transcript text" value={text} onChange={(e) => setText(e.target.value)} spellCheck />
 

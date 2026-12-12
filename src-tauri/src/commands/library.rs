@@ -14,7 +14,8 @@ use crate::security::{self, SecretProvider};
 use crate::state::AppState;
 use crate::storage::learned::{self, Learned};
 use crate::storage::recordings::{self, Recording};
-use crate::storage::transcripts::{self, LibraryStats, ListFilter, TranscriptDetail, TranscriptSummary};
+use crate::storage::transcripts::{self, ListFilter, TranscriptDetail, TranscriptSummary};
+use crate::storage::usage;
 use crate::transcription::enhancement::{self, Enhanced, Preset};
 use crate::transcription::local::SpeechDir;
 use crate::transcription::registry;
@@ -376,9 +377,29 @@ pub async fn clear_history(app: AppHandle, state: State<'_, AppState>) -> AppRes
     Ok(n)
 }
 
+/// Statistics of the last `days` days; 0 = everything.
 #[tauri::command]
-pub async fn library_stats(state: State<'_, AppState>) -> AppResult<LibraryStats> {
-    transcripts::stats(&state.db)
+pub async fn usage_summary(state: State<'_, AppState>, days: u32) -> AppResult<usage::Summary> {
+    usage::summary(&state.db, days.min(3660))
+}
+
+#[tauri::command]
+pub async fn clear_usage(state: State<'_, AppState>) -> AppResult<()> {
+    usage::clear(&state.db)
+}
+
+/// "Speaker 1" becomes a name in the whole transcript, in both versions.
+#[tauri::command]
+pub async fn rename_speaker(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    from: String,
+    to: String,
+) -> AppResult<()> {
+    transcripts::rename_speaker(&state.db, &id, &from, &to)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -421,7 +442,7 @@ pub async fn enhance_text(
     let key = security::require_key(SecretProvider::parse(&provider)?)?;
     let mut system = enhancement::instructions(preset, custom.as_deref())?;
     system.push_str(&learned::load(&state.db)?.hints(&s.voice.vocabulary));
-    Ok(enhancement::enhance(&provider, &key, &model, &system, &text, &s.ai.qwen_region, preset.in_parts()).await?)
+    Ok(enhancement::enhance(&provider, &key, &model, &system, &text, &s.ai.qwen_region, preset).await?)
 }
 
 #[tauri::command]

@@ -221,6 +221,8 @@ pub struct FileTranscription {
     /// Segments with real provider timestamps (relative to the submitted audio), if returned.
     pub segments: Vec<TimedSegment>,
     pub language: Option<String>,
+    /// Who said what, when the provider was asked to tell the voices apart.
+    pub turns: Vec<super::speakers::Turn>,
 }
 
 #[derive(Debug, Clone)]

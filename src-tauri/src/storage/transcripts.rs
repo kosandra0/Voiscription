@@ -151,7 +151,7 @@ pub struct ListFilter {
 
 /// Gemini names no language for files, so what was saved with those transcripts was worked out from the text. Build 8
 /// and 9 took Hindi in English letters for Spanish or Indonesian; working it out again corrects the label.
-fn language_is_estimate(provider: &str, source_type: &str) -> bool {
+pub(super) fn language_is_estimate(provider: &str, source_type: &str) -> bool {
     provider == "gemini" && source_type != "dictation"
 }
 
@@ -387,30 +387,39 @@ pub fn delete_all(db: &Db) -> AppResult<usize> {
     Ok(n)
 }
 
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct LibraryStats {
-    pub transcripts: i64,
-    pub dictations: i64,
-    pub recordings: i64,
-    pub total_words: i64,
-}
-
-pub fn stats(db: &Db) -> AppResult<LibraryStats> {
-    let conn = db.conn()?;
-    let transcripts: i64 = conn.query_row("SELECT COUNT(*) FROM transcripts", [], |r| r.get(0))?;
-    let dictations: i64 =
-        conn.query_row("SELECT COUNT(*) FROM transcripts WHERE source_type = 'dictation'", [], |r| r.get(0))?;
-    let recordings: i64 = conn.query_row("SELECT COUNT(*) FROM recordings", [], |r| r.get(0))?;
-    // Approximate word count: spaces + 1 per non-empty transcript.
-    let total_words: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(CASE WHEN length(trim(original_text)) = 0 THEN 0
-            ELSE length(trim(original_text)) - length(replace(trim(original_text), ' ', '')) + 1 END), 0)
-         FROM transcripts",
-        [],
-        |r| r.get(0),
+/// Gives a speaker another name: at the start of every paragraph, in both versions and in the segments.
+pub fn rename_speaker(db: &Db, id: &str, from: &str, to: &str) -> AppResult<()> {
+    let to = to.trim();
+    if to.is_empty() || to.chars().count() > 40 || to.contains([':', '\n', '\r']) {
+        return Err(AppError::Validation("Use a name of 1 to 40 characters without a colon.".into()));
+    }
+    let swap = |text: &str| {
+        text.split('\n')
+            .map(|line| match line.strip_prefix(from).filter(|rest| rest.starts_with(':')) {
+                Some(rest) => format!("{to}{rest}"),
+                None => line.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    let (original, enhanced): (String, Option<String>) = tx
+        .query_row("SELECT original_text, enhanced_text FROM transcripts WHERE id = ?1", params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?
+        .ok_or_else(|| AppError::NotFound("Transcript not found".into()))?;
+    tx.execute(
+        "UPDATE transcripts SET original_text = ?2, enhanced_text = ?3, updated_at = ?4 WHERE id = ?1",
+        params![id, swap(&original), enhanced.as_deref().map(swap), now_iso()],
     )?;
-    Ok(LibraryStats { transcripts, dictations, recordings, total_words })
+    tx.execute(
+        "UPDATE transcript_segments SET speaker_label = ?3 WHERE transcript_id = ?1 AND speaker_label = ?2",
+        params![id, from, to],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -540,12 +549,26 @@ mod tests {
             list(&db, &ListFilter { sort: "title".into(), limit: 200, ..Default::default() }).unwrap().len()
         });
         time("open big transcript", &|| get(&db, &big).unwrap().segments.len());
-        time("stats", &|| stats(&db).unwrap().transcripts as usize);
         assert_eq!(
             list(&db, &ListFilter { query: "zebracode".into(), limit: 200, ..Default::default() }).unwrap().len(),
             30
         );
         assert_eq!(get(&db, &big).unwrap().segments.len(), 2400);
+    }
+
+    #[test]
+    fn a_speaker_gets_a_name_in_both_versions() {
+        let db = Db::open_in_memory().unwrap();
+        let id = sample(&db, "Call", vec![]);
+        update_text(&db, &id, "original", "Speaker 1: Hi, Speaker 1: me.\n\nSpeaker 10: Yes.\n\nSpeaker 1: Bye.")
+            .unwrap();
+        accept_enhanced(&db, &id, "Speaker 1: Hello.").unwrap();
+        rename_speaker(&db, &id, "Speaker 1", " Asha ").unwrap();
+        let t = get(&db, &id).unwrap();
+        assert_eq!(t.original_text, "Asha: Hi, Speaker 1: me.\n\nSpeaker 10: Yes.\n\nAsha: Bye.");
+        assert_eq!(t.enhanced_text.as_deref(), Some("Asha: Hello."));
+        assert!(rename_speaker(&db, &id, "Asha", "a: b").is_err());
+        assert!(rename_speaker(&db, "none", "Asha", "B").is_err());
     }
 
     #[test]
@@ -565,7 +588,6 @@ mod tests {
         assert_eq!(folders(&db).unwrap(), vec!["Work".to_string()]);
         delete(&db, &a).unwrap();
         assert!(get(&db, &a).is_err());
-        assert_eq!(stats(&db).unwrap().transcripts, 1);
         assert_eq!(delete_all(&db).unwrap(), 1);
     }
 }

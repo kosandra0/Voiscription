@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { AudioPlayer } from "../components/AudioPlayer";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { AudioLines, Circle, FileText, FolderOpen, Mic, Pause, Pencil, Play, Search, Square, Star, Trash2, X } from "lucide-react";
 import { api, errorMessage, type InputDevice, type Recording } from "../lib/tauri";
@@ -288,7 +289,7 @@ export default function Studio() {
                 </div>
                 {playing === r.id && (
                   <div className="list-player">
-                    <audio controls autoPlay src={convertFileSrc(r.filePath)} onError={() => toast("error", "This recording could not be played.")} />
+                    <AudioPlayer src={convertFileSrc(r.filePath)} title={r.title} durationMs={r.durationMs} onError={() => toast("error", "This recording could not be played.")} />
                   </div>
                 )}
               </div>

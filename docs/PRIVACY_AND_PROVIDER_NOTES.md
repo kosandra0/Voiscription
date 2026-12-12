@@ -16,6 +16,9 @@
 - **What Voiscrption learned:** pairs of misheard and meant words, names and languages you use often, in the same database. You
   can see, delete and switch this off under *What Voiscrption has learned from you*.
 - **Transcription speed** per model, for the time estimate. Numbers only.
+- **Statistics:** for each dictation and transcript the date, number of words, duration, languages, provider and the name of the
+  app the text was typed into (for example "Google Chrome"). Never the words, the window title or the address of a page. You can
+  turn it off and delete it on the *Statistics* page.
 - **Voice typing timing metrics:** milliseconds and counts only, never words. The last 20 sessions are kept in
   memory and are not saved to disk.
 
@@ -38,8 +41,8 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 | Test live session | Your key and the session settings (model, language, custom words). The session is closed once confirmed. No audio. | The live provider you chose |
 | Copy diagnostics | Nothing. The report goes to your clipboard and contains no keys, audio, transcript text or file paths. | – |
 | Voice typing | Microphone audio, from when you start until you stop or cancel. Your languages and custom words, and names and words it learned. | The live provider you chose (Gemini, OpenAI or Qwen). Nobody, with an offline model |
-| Smart formatting (on by default, can be turned off), translation and English letters | Each recognised phrase as text, with up to 600 characters of the text before it, the languages you usually speak, and a short list of words and names it learned. | Only the live provider that transcribed it. Never with an offline model |
-| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Languages, custom words and learned words. With translation, correction or English letters on, the finished text is sent once more. | The file provider you chose (Gemini, OpenAI, Qwen or Groq). Nobody, with an offline model |
+| Smart formatting (on by default, can be turned off), translation and English letters | Each recognised phrase as text, with up to 600 characters of the text before it, the languages you usually speak, and a short list of words and names it learned. With *Listen again* (on by default), also the audio of that phrase. | Only the live provider that transcribed it; audio only to Gemini. Never with an offline model |
+| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Languages, custom words and learned words. With translation, correction or English letters on, the finished text is sent once more. With *Tell speakers apart* and Gemini, a few seconds of each voice from earlier parts go along with every further part. The voice samples are kept in memory for the job only. | The file provider you chose (Gemini, OpenAI, Qwen or Groq). Nobody, with an offline model |
 | AI enhancement | Only the text shown in the "Original" box the chosen instruction, and a short list of learned words. Never audio. | The enhancement provider you chose (Claude, OpenAI, Gemini, Qwen, Groq or OpenRouter) |
 
 Nothing is uploaded in the background. Audio is not sent while the app is idle, while you record in the Studio, or
@@ -55,7 +58,7 @@ content on the paid tier is not (read 2026-12-12). OpenRouter passes text to the
 Chat subscriptions (ChatGPT, Claude, Gemini apps) do not include API access. Voiscrption does not use them and never
 automates their websites.
 
-## Provider details used by v1.2.0
+## Provider details used by v1.3.0
 
 Checked against the providers' official documentation on 2026-12-11 and 2026-12-12. See `KNOWN_LIMITATIONS.md` for what
 has been exercised with real accounts.

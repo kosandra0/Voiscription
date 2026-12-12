@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
@@ -27,18 +27,19 @@ use super::openai::OpenAiLive;
 use super::protocol::{LiveEvent, LiveProtocol};
 use super::qwen::QwenLive;
 use super::session::{self, Incoming, LiveDiagnostics, LiveStage, Timeouts};
-use super::smart::{Formatter, Style, TextModel};
+use super::smart::{Formatter, Style, TextModel, Written};
 use super::types::{split_languages, ProviderError, ProviderErrorKind, TranscriptionOptions};
 use crate::audio::capture::{self, AudioMsg, CaptureConfig, CaptureHandle, StreamTarget};
 use crate::error::{AppError, AppResult};
 use crate::events::{self, emit, notice};
-use crate::insertion::{self, Destination, Focus, InsertOutcome, WindowTarget};
+use crate::insertion::{self, Destination, Focus, Goes, InsertOutcome, Stamp, WindowTarget};
 use crate::security::{self, SecretProvider};
 use crate::state::AppState;
 use crate::storage::learned::{self, Learned};
 use crate::storage::provider_tests;
 use crate::storage::settings::AppSettings;
 use crate::storage::transcripts::{self, NewSegment, NewTranscript};
+use crate::storage::usage;
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +81,8 @@ struct TextPayload<'a> {
     session_id: &'a str,
     item_id: &'a str,
     text: &'a str,
+    /// The text continues the sentence before it, whose full stop goes.
+    goes_on: bool,
 }
 
 enum Control {
@@ -146,21 +149,31 @@ impl DictationSnapshot {
     }
 
     /// Appends finalized text and keeps only the last `SNAPSHOT_TAIL_CHARS` characters.
-    pub fn apply_final(&mut self, text: &str) {
+    pub fn apply_final(&mut self, text: &str, goes_on: bool) {
         let text = text.trim();
         if text.is_empty() {
             return;
         }
-        if !self.final_text.is_empty() {
-            self.final_text.push(' ');
+        if goes_on {
+            reopen(&mut self.final_text);
         }
-        self.final_text.push_str(text);
+        let piece = insertion::join_piece(self.final_text.chars().last(), text);
+        self.final_text.push_str(&piece);
         let n = self.final_text.chars().count();
         if n > SNAPSHOT_TAIL_CHARS {
             self.final_text = self.final_text.chars().skip(n - SNAPSHOT_TAIL_CHARS).collect();
         }
         self.partial.clear();
     }
+}
+
+/// Takes the full stop off the end of a text whose last sentence goes on. False when it does not end with one.
+fn reopen(text: &mut String) -> bool {
+    let ends = text.ends_with(['.', '।', '۔', '。']) && !text.ends_with("..");
+    if ends {
+        text.pop();
+    }
+    ends
 }
 
 impl DictationController {
@@ -231,13 +244,120 @@ struct SessionCtx {
     hold: bool,
     started: Instant,
     device: String,
-    style: Style,
-    smart: Option<Formatter>,
+    /// How the words are written. Follows the settings while the session runs.
+    writing: Mutex<Writing>,
     /// The languages named in the settings, then those the user usually speaks.
     expected: Vec<String>,
     /// Stop after this long without words.
     idle: Option<Duration>,
     learn: bool,
+}
+
+/// How the recognised words are written: corrected, translated, in which letters.
+#[derive(Clone)]
+struct Writing {
+    style: Arc<Style>,
+    smart: Option<Arc<Formatter>>,
+    /// The settings it was made from.
+    from: WritingSettings,
+}
+
+#[derive(Clone, PartialEq)]
+struct WritingSettings {
+    smart_format: bool,
+    correction: String,
+    translate_to: String,
+    script: String,
+    listen_again: bool,
+    enhancement: bool,
+}
+
+impl WritingSettings {
+    fn of(s: &AppSettings) -> Self {
+        WritingSettings {
+            smart_format: s.voice.smart_format,
+            correction: s.voice.correction.clone(),
+            translate_to: s.voice.translate_to.clone(),
+            script: s.voice.script.clone(),
+            listen_again: s.voice.listen_again,
+            enhancement: s.ai.enhancement_enabled,
+        }
+    }
+}
+
+/// Prepares the text step from the settings. `key` is the provider's key; it is not needed for local models.
+fn writing(app: &AppHandle, settings: &AppSettings, provider: &str, key: &str) -> AppResult<Writing> {
+    let state = app.state::<AppState>();
+    let lessons = learned::load(&state.db).unwrap_or_else(|e| {
+        tracing::warn!("could not read what was learned: {e}");
+        Learned::default()
+    });
+    let v = &settings.voice;
+    let style = Style::new(
+        (v.smart_format && settings.ai.enhancement_enabled).then_some(v.correction.as_str()),
+        &v.translate_to,
+        &v.script,
+        lessons,
+        &split_languages(&v.language),
+        &v.vocabulary,
+    );
+    // Words in the wrong language must not be typed into somebody's chat: say what is missing instead.
+    if style.translate.is_some() && (provider == "local" || !settings.ai.enhancement_enabled) {
+        return Err(AppError::Validation(
+            if provider == "local" {
+                "Offline models cannot translate. On the Voice Typing page, choose a cloud provider or set the \
+                 translation to \"Do not translate\"."
+            } else {
+                "Translation needs \"Enable AI text enhancement\" under AI Providers. Turn it on, or set the translation \
+                 to \"Do not translate\"."
+            }
+            .into(),
+        ));
+    }
+    let mut smart = None;
+    if provider != "local" && style.wanted() && settings.ai.enhancement_enabled {
+        let model = settings.ai.model_for(provider, "text");
+        smart = TextModel::new(provider, key, model, &settings.ai.qwen_region)
+            .map(|m| Arc::new(Formatter::new(app, m, style.clone(), v.listen_again)));
+        if smart.is_none() && style.translate.is_some() {
+            return Err(AppError::Validation(format!(
+                "To translate with {}, choose its text model under AI Providers > Text enhancement first.",
+                super::types::display_name(provider)
+            )));
+        }
+    }
+    Ok(Writing { style: Arc::new(style), smart, from: WritingSettings::of(settings) })
+}
+
+impl SessionCtx {
+    fn writing(&self) -> Writing {
+        self.writing.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The text step for the next phrase. A change in the settings counts at once, without a new session.
+    fn current_writing(&self, app: &AppHandle) -> Writing {
+        let now = app.state::<AppState>().settings();
+        let mut held = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        let wanted = WritingSettings::of(&now);
+        if held.from != wanted {
+            let key = match SecretProvider::parse(&self.provider) {
+                Ok(p) => security::require_key(p).unwrap_or_default(),
+                Err(_) => String::new(),
+            };
+            match writing(app, &now, &self.provider, &key) {
+                Ok(w) => {
+                    tracing::info!("voice typing: new text settings applied while listening");
+                    *held = w;
+                }
+                Err(e) => {
+                    // Said once; the session goes on as before.
+                    held.from = wanted;
+                    notice(app, "warning", e.to_string());
+                }
+            }
+        }
+        held.clone()
+    }
 }
 
 /// Records the state in the snapshot, then emits it to all windows.
@@ -305,36 +425,14 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
                 .into(),
         ));
     }
-    let lessons = learned::load(&state.db).unwrap_or_else(|e| {
-        tracing::warn!("could not read what was learned: {e}");
-        Learned::default()
-    });
+    let key = match provider.as_str() {
+        "local" => String::new(),
+        p => security::require_key(SecretProvider::parse(p)?)?,
+    };
+    let writing = writing(app, &settings, &provider, &key)?;
     let mut expected = split_languages(&settings.voice.language);
-    expected.extend(lessons.usual_languages());
-    let v = &settings.voice;
-    let style = Style::new(
-        (v.smart_format && settings.ai.enhancement_enabled).then_some(v.correction.as_str()),
-        &v.translate_to,
-        &v.script,
-        lessons,
-        &split_languages(&v.language),
-        &v.vocabulary,
-    );
-    // Words in the wrong language must not be typed into somebody's chat: say what is missing instead.
-    if style.translate.is_some() && (provider == "local" || !settings.ai.enhancement_enabled) {
-        return Err(AppError::Validation(
-            if provider == "local" {
-                "Offline models cannot translate. On the Voice Typing page, choose a cloud provider or set the \
-                 translation to \"Do not translate\"."
-            } else {
-                "Translation needs \"Enable AI text enhancement\" under AI Providers. Turn it on, or set the translation \
-                 to \"Do not translate\"."
-            }
-            .into(),
-        ));
-    }
-    settings.voice.vocabulary = style.learned.vocabulary(&settings.voice.vocabulary);
-    let mut smart = None;
+    expected.extend(writing.style.learned.usual_languages());
+    settings.voice.vocabulary = writing.style.learned.vocabulary(&settings.voice.vocabulary);
     let engine = if provider == "local" {
         let model_id = settings.ai.local_model.clone();
         let dir = local::SpeechDir(state.paths.speech_dir.clone());
@@ -346,18 +444,6 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
         }
         Engine::Local(LocalLive { dir, model_id })
     } else {
-        let key = security::require_key(SecretProvider::parse(&provider)?)?;
-        if style.wanted() && settings.ai.enhancement_enabled {
-            let model = settings.ai.model_for(&provider, "text");
-            smart = TextModel::new(&provider, &key, model, &settings.ai.qwen_region)
-                .map(|m| Formatter::new(app, m, style.clone()));
-            if smart.is_none() && style.translate.is_some() {
-                return Err(AppError::Validation(format!(
-                    "To translate with {}, choose its text model under AI Providers > Text enhancement first.",
-                    super::types::display_name(&provider)
-                )));
-            }
-        }
         Engine::Cloud(build_protocol(&settings, &provider, key)?)
     };
     let (rate, frame_ms, vad, model) = match &engine {
@@ -429,8 +515,7 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
         hold: origin == PUSH_TO_TALK,
         started: t0,
         device: capture.info.device_name.clone(),
-        style,
-        smart,
+        writing: Mutex::new(writing),
         expected,
         idle: match settings.voice.idle_stop_minutes {
             0 => None,
@@ -503,8 +588,19 @@ pub async fn toggle(app: &AppHandle, origin: &str) -> AppResult<()> {
 struct Outgoing {
     item_id: String,
     text: String,
+    /// It continues the sentence before it, so that sentence's full stop goes.
+    goes_on: bool,
     /// Being worked on; until then `text` is what was recognised.
-    formatting: Option<tokio::task::JoinHandle<Option<String>>>,
+    formatting: Option<tokio::task::JoinHandle<Option<Written>>>,
+}
+
+/// A phrase ready to be shown and typed.
+struct Ready {
+    item_id: String,
+    text: String,
+    /// Spaced as typed.
+    piece: String,
+    goes_on: bool,
 }
 
 struct Transcript {
@@ -520,6 +616,14 @@ struct Transcript {
     languages: Vec<String>,
     /// Confirmed text not yet typed: the shortcut keys are still held.
     untyped: String,
+    /// `untyped` continues the sentence typed before it, whose full stop has to go.
+    untyped_goes_on: bool,
+    /// Where and when text was typed last.
+    typed_at: Option<Stamp>,
+    /// Sound of the phrase that is being confirmed now, with its sample rate.
+    sound: Option<(Vec<u8>, u32)>,
+    /// Words typed into each app.
+    apps: HashMap<String, i64>,
     commits_sent: u32,
     finals_received: u32,
     preview_notice_sent: bool,
@@ -541,6 +645,10 @@ impl Transcript {
             out_text: String::new(),
             languages: Vec::new(),
             untyped: String::new(),
+            untyped_goes_on: false,
+            typed_at: None,
+            sound: None,
+            apps: HashMap::new(),
             commits_sent: 0,
             finals_received: 0,
             preview_notice_sent: false,
@@ -583,14 +691,14 @@ impl Transcript {
         let Some(o) = self.outgoing.front_mut() else { return std::future::pending().await };
         let Some(task) = o.formatting.as_mut() else { return std::future::pending().await };
         if let Ok(Some(better)) = task.await {
-            o.text = better;
+            o.text = better.text;
+            o.goes_on = better.goes_on;
         }
         o.formatting = None;
     }
 
-    /// The next phrase in order that is ready to go out: `(item id, text, piece spaced as typed)`.
-    /// `as_is` stops waiting for the formatting.
-    fn next_out(&mut self, as_is: bool) -> Option<(String, String, String)> {
+    /// The next phrase in order that is ready to go out. `as_is` stops waiting for the formatting.
+    fn next_out(&mut self, as_is: bool) -> Option<Ready> {
         if self.outgoing.front()?.formatting.is_some() && !as_is {
             return None;
         }
@@ -598,9 +706,25 @@ impl Transcript {
         if let Some(task) = o.formatting {
             task.abort();
         }
-        let piece = insertion::join_piece(self.out_text.chars().last(), &o.text);
+        let goes_on = o.goes_on && reopen(&mut self.out_text);
+        let text = if o.goes_on && !goes_on && self.out_text.is_empty() {
+            insertion::capitalised(o.text.trim_start_matches([',', ' ']))
+        } else {
+            o.text
+        };
+        let piece = insertion::join_piece(self.out_text.chars().last(), &text);
         self.out_text.push_str(&piece);
-        Some((o.item_id, o.text, piece))
+        Some(Ready { item_id: o.item_id, text, piece, goes_on })
+    }
+
+    /// Adds a piece to what still has to be typed.
+    fn queue_typing(&mut self, r: &Ready) {
+        if r.goes_on && self.untyped.is_empty() {
+            self.untyped_goes_on = true;
+        } else if r.goes_on {
+            reopen(&mut self.untyped);
+        }
+        self.untyped.push_str(&r.piece);
     }
 
     /// Forgets what the broken connection had not confirmed; the audio is sent again on the next one.
@@ -708,13 +832,14 @@ async fn run_session(
         remember_outcome(&state, &diag, t.finals_received > 0);
     }
 
+    let style = ctx.writing().style;
     if outcome.is_ok() || !t.full_text.is_empty() {
         // Flush everything finalized (in order) for live mode; insert all for on-stop mode.
         if matches!(outcome, Ok(true)) {
             flush_inserts(&app, &ctx, &mut t, true).await;
             if ctx.mode == "onStop" && !t.out_text.trim().is_empty() {
                 let text = t.out_text.trim().to_string();
-                insert_with_policy(&app, &ctx, &mut t, text).await;
+                insert_with_policy(&app, &ctx, &mut t, text, None).await;
             }
         }
     }
@@ -723,11 +848,12 @@ async fn run_session(
     let mut untyped_finals = !t.untyped.is_empty();
     if !matches!(outcome, Ok(true)) {
         for (item_id, piece) in t.take_ready(true) {
-            t.outgoing.push_back(Outgoing { item_id, text: ctx.style.on_this_pc(piece.trim()), formatting: None });
+            let text = style.on_this_pc(piece.trim());
+            t.outgoing.push_back(Outgoing { item_id, text, goes_on: false, formatting: None });
         }
-        while let Some((item_id, text, _)) = t.next_out(true) {
+        while let Some(r) = t.next_out(true) {
             untyped_finals = true;
-            show_final(&app, &ctx, &item_id, &text);
+            show_final(&app, &ctx, &r);
         }
     }
     // Errors are reported once, through the final dictation state below.
@@ -743,9 +869,30 @@ async fn run_session(
     {
         copy_to_clipboard(&app, &text);
     }
+    let mut languages: Vec<String> = Vec::new();
+    // Those the provider named, then any other found in the words: it does not name one for every phrase.
+    let found = crate::language::detect(&recognised, &ctx.expected);
+    for l in t.languages.iter().map(|l| crate::language::short(l)).chain(found) {
+        if !l.is_empty() && !languages.contains(&l) {
+            languages.push(l);
+        }
+    }
+    if !text.is_empty() {
+        let done = usage::Entry {
+            source: "dictation",
+            provider: &ctx.provider,
+            languages: &languages,
+            words: usage::word_count(&text),
+            duration_ms: ctx.started.elapsed().as_millis() as i64,
+            translated: style.translate.is_some(),
+        };
+        if let Err(e) = usage::record(&state.db, &done, &t.apps) {
+            tracing::warn!("statistics not saved: {e}");
+        }
+    }
     if ctx.save_history && !text.is_empty() {
         let when = chrono::Local::now().format("%Y-%m-%d %H:%M");
-        let into = ctx.style.translate.as_deref().and_then(crate::language::target);
+        let into = style.translate.as_deref().and_then(crate::language::target);
         let into = into.map(|(name, _)| format!(" in {name}")).unwrap_or_default();
         let title = format!("Dictation {when}{into}{}", if ending == Ending::Cancelled { " (cancelled)" } else { "" });
         let segments: Vec<NewSegment> = t
@@ -755,16 +902,8 @@ async fn run_session(
             .filter(|s| !s.trim().is_empty())
             .map(|s| NewSegment { text: s.trim().to_string(), start_ms: None, end_ms: None, speaker: None })
             .collect();
-        let mut languages: Vec<String> = Vec::new();
-        // Those the provider named, then any other found in the words: it does not name one for every phrase.
-        let found = crate::language::detect(&recognised, &ctx.expected);
-        for l in t.languages.iter().map(|l| crate::language::short(l)).chain(found) {
-            if !l.is_empty() && !languages.contains(&l) {
-                languages.push(l);
-            }
-        }
         if ctx.learn {
-            let own_words = if ctx.style.translate.is_some() { &recognised } else { &text };
+            let own_words = if style.translate.is_some() { &recognised } else { &text };
             if let Err(e) = learned::from_session(&state.db, own_words, &languages) {
                 tracing::warn!("learning from the session failed: {e}");
             }
@@ -885,6 +1024,10 @@ trait Host: Sync {
     /// The session is ready for the first time.
     fn listening(&self);
     fn elapsed_ms(&self) -> u64;
+    /// Whether the text step listens to the phrases itself.
+    fn wants_sound(&self) -> bool {
+        false
+    }
     fn flush(&self, t: &mut Transcript, finishing: bool) -> impl std::future::Future<Output = ()> + Send;
 }
 
@@ -920,7 +1063,7 @@ impl Host for AppHost<'_> {
         events::emit_visible(
             self.app,
             events::TRANSCRIPTION_PARTIAL,
-            TextPayload { session_id: &self.ctx.session_id, item_id, text },
+            TextPayload { session_id: &self.ctx.session_id, item_id, text, goes_on: false },
         );
         self.app.state::<AppState>().dictation.update_snapshot(|s| s.apply_partial(text));
     }
@@ -930,6 +1073,9 @@ impl Host for AppHost<'_> {
     }
     fn elapsed_ms(&self) -> u64 {
         self.ctx.started.elapsed().as_millis() as u64
+    }
+    fn wants_sound(&self) -> bool {
+        self.ctx.writing().smart.is_some_and(|s| s.listens())
     }
     async fn flush(&self, t: &mut Transcript, finishing: bool) {
         flush_inserts(self.app, self.ctx, t, finishing).await;
@@ -1001,13 +1147,9 @@ impl Replay {
         }
     }
 
-    /// A final arrived: its audio is done. With client commits that is everything up to the oldest commit; otherwise
+    /// How many entries belong to a phrase that was just confirmed, and where its speech begins: without client commits
     /// everything up to the last pause, because what follows the pause belongs to the next phrase.
-    fn settled(&mut self, client_commits: bool) {
-        if client_commits {
-            while self.pop() {}
-            return;
-        }
+    fn phrase_end(&self) -> usize {
         let (mut run, mut keep_from) = (0, self.sent.len());
         for (i, s) in self.sent.iter().enumerate() {
             match s {
@@ -1020,9 +1162,33 @@ impl Replay {
                 _ => run = 0,
             }
         }
-        for _ in 0..keep_from {
+        keep_from
+    }
+
+    /// A final arrived: its audio is done. With client commits that is everything up to the oldest commit.
+    fn settled(&mut self, client_commits: bool) {
+        if client_commits {
+            while self.pop() {}
+            return;
+        }
+        for _ in 0..self.phrase_end() {
             self.pop();
         }
+    }
+
+    /// The sound of the phrase that was just confirmed, without the silence before it. Empty when there was no speech.
+    fn phrase(&self) -> Vec<u8> {
+        let sent = || self.sent.iter().take(self.phrase_end());
+        let Some(first) = sent().position(|s| matches!(s, Sent::Pcm { loud: true, .. })) else { return Vec::new() };
+        // A little before the first loud frame: soft consonants.
+        sent()
+            .skip(first.saturating_sub(3))
+            .filter_map(|s| match s {
+                Sent::Pcm { bytes, .. } => Some(bytes.as_slice()),
+                Sent::Commit => None,
+            })
+            .collect::<Vec<_>>()
+            .concat()
     }
 
     /// At least 200 ms of sound clearly above the background.
@@ -1259,6 +1425,9 @@ async fn session_loop<H: Host>(
                                 }
                                 other => {
                                     let is_final = matches!(other, LiveEvent::Final { .. });
+                                    if is_final && host.wants_sound() && !protocol.client_commits() {
+                                        t.sound = Some((replay.phrase(), protocol.sample_rate()));
+                                    }
                                     handle_event(host, metrics, t, other).await;
                                     if is_final {
                                         // After goAway the provider was asked to finish everything it had.
@@ -1478,16 +1647,24 @@ async fn handle_event<H: Host>(host: &H, metrics: &mut LatencyMetrics, t: &mut T
 /// Finals are shown (app, widget snapshot) in the same order as they are typed, not in arrival order: a provider
 /// may finish a later utterance first.
 async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, finishing: bool) {
-    let mut before = t.full_text.clone();
-    for (item_id, piece) in t.take_ready(finishing) {
-        app.state::<AppState>().dictation.words_arrived();
-        let heard = ctx.style.learned.apply(piece.trim());
-        let formatting = ctx.smart.as_ref().and_then(|s| s.start(&before, &heard));
-        before.push_str(&piece);
-        t.outgoing.push_back(Outgoing { item_id, text: ctx.style.on_this_pc(&heard), formatting });
+    // What was written last, as the reader sees it; what was recognised, while phrases are still being worked on.
+    let mut before = if t.outgoing.is_empty() { t.out_text.clone() } else { t.full_text.clone() };
+    let ready = t.take_ready(finishing);
+    // The sound belongs to one phrase only.
+    let mut sound = t.sound.take().filter(|_| ready.len() == 1);
+    if !ready.is_empty() {
+        let Writing { style, smart, .. } = ctx.current_writing(app);
+        for (item_id, piece) in ready {
+            app.state::<AppState>().dictation.words_arrived();
+            let heard = style.learned.apply(piece.trim());
+            let formatting = smart.as_ref().and_then(|s| s.start(&before, &heard, sound.take()));
+            let goes_on = continues(&before, &heard);
+            before.push_str(&piece);
+            t.outgoing.push_back(Outgoing { item_id, text: style.on_this_pc(&heard), goes_on, formatting });
+        }
     }
     loop {
-        let Some((item_id, text, piece)) = t.next_out(false) else {
+        let Some(r) = t.next_out(false) else {
             if finishing && !t.outgoing.is_empty() {
                 // Each phrase has its own time limit, and they are formatted at the same time.
                 t.formatted().await;
@@ -1495,9 +1672,9 @@ async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, fi
             }
             break;
         };
-        show_final(app, ctx, &item_id, &text);
+        show_final(app, ctx, &r);
         if ctx.mode == "live" {
-            t.untyped.push_str(&piece);
+            t.queue_typing(&r);
         }
     }
     if t.untyped.is_empty() || (ctx.hold && !finishing) {
@@ -1506,7 +1683,9 @@ async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, fi
     // Each try waits about 1.5 s for the shortcut keys to be released.
     for _ in 0..if finishing { 4 } else { 1 } {
         let text = std::mem::take(&mut t.untyped);
-        insert_with_policy(app, ctx, t, text).await;
+        let goes_on = std::mem::take(&mut t.untyped_goes_on);
+        let goes_on = goes_on.then(|| t.typed_at.map_or(Goes::Unknown, Goes::After));
+        insert_with_policy(app, ctx, t, text, goes_on).await;
         if t.untyped.is_empty() {
             return;
         }
@@ -1514,6 +1693,12 @@ async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, fi
     if finishing {
         t.insertion_failed = true;
     }
+}
+
+/// Without a text model: a phrase that the recogniser began in lower case after a full stop continues that sentence.
+fn continues(before: &str, phrase: &str) -> bool {
+    before.trim_end().ends_with('.')
+        && phrase.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_lowercase() || ",'’".contains(c)))
 }
 
 /// Builds the live adapter for a cloud provider from the current settings.
@@ -1569,11 +1754,22 @@ fn remember_outcome(state: &AppState, diag: &LiveDiagnostics, got_text: bool) {
 }
 
 /// Types `text`, or puts it back into `t.untyped` when shortcut keys are still held.
-async fn insert_with_policy(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, text: String) {
+async fn insert_with_policy(
+    app: &AppHandle,
+    ctx: &SessionCtx,
+    t: &mut Transcript,
+    text: String,
+    goes_on: Option<Goes>,
+) {
     let original = ctx.target;
     let policy = ctx.target_policy.clone();
     let retry = text.clone();
-    let res = tauri::async_runtime::spawn_blocking(move || -> AppResult<InsertOutcome> {
+    let res = tauri::async_runtime::spawn_blocking(move || -> AppResult<(InsertOutcome, Option<String>)> {
+        let typed = |into: Option<WindowTarget>| {
+            let outcome = insertion::insert_text(into, &text, goes_on)?;
+            let done = matches!(outcome, InsertOutcome::Inserted(_));
+            Ok((outcome, into.filter(|_| done).and_then(insertion::app_name)))
+        };
         let start = original.filter(|w| insertion::is_valid(*w) && !insertion::belongs_to_current_process(*w));
         let current = insertion::foreground();
         let focus = match current {
@@ -1583,26 +1779,40 @@ async fn insert_with_policy(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcrip
             Some(_) => Focus::Other,
         };
         match insertion::destination(start.is_some(), focus, &policy) {
-            Destination::Focused => insertion::insert_text(current, &text),
+            Destination::Focused => typed(current),
             Destination::BackToStart => {
                 if let Some(s) = start {
                     insertion::focus(s);
                     std::thread::sleep(Duration::from_millis(120));
                 }
-                insertion::insert_text(start, &text)
+                typed(start)
             }
-            Destination::KeepHere => Ok(InsertOutcome::NoTarget),
+            Destination::KeepHere => Ok((InsertOutcome::NoTarget, None)),
         }
     })
     .await;
+    let res = res.map(|r| {
+        r.map(|(outcome, name)| {
+            if let Some(name) = name {
+                *t.apps.entry(name).or_default() += usage::word_count(&retry);
+            }
+            outcome
+        })
+    });
     let tail = if ctx.clipboard_fallback {
         "Your words will be copied when you stop, so you can paste them."
     } else {
         "The text is kept in Voiscrption."
     };
     match res {
-        Ok(Ok(InsertOutcome::Inserted)) => t.inserted_any = true,
-        Ok(Ok(InsertOutcome::KeysHeld)) => t.untyped.insert_str(0, &retry),
+        Ok(Ok(InsertOutcome::Inserted(stamp))) => {
+            t.inserted_any = true;
+            t.typed_at = Some(stamp);
+        }
+        Ok(Ok(InsertOutcome::KeysHeld)) => {
+            t.untyped.insert_str(0, &retry);
+            t.untyped_goes_on = goes_on.is_some();
+        }
         Ok(Ok(InsertOutcome::SkippedPassword)) => {
             notice(app, "warning", "Text was not typed because a password field has focus. It is kept in Voiscrption.")
         }
@@ -1640,9 +1850,10 @@ async fn insert_with_policy(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcrip
     }
 }
 
-fn show_final(app: &AppHandle, ctx: &SessionCtx, item_id: &str, text: &str) {
-    emit(app, events::TRANSCRIPTION_FINAL, TextPayload { session_id: &ctx.session_id, item_id, text });
-    app.state::<AppState>().dictation.update_snapshot(|s| s.apply_final(text));
+fn show_final(app: &AppHandle, ctx: &SessionCtx, r: &Ready) {
+    let payload = TextPayload { session_id: &ctx.session_id, item_id: &r.item_id, text: &r.text, goes_on: r.goes_on };
+    emit(app, events::TRANSCRIPTION_FINAL, payload);
+    app.state::<AppState>().dictation.update_snapshot(|s| s.apply_final(&r.text, r.goes_on));
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1711,10 +1922,12 @@ mod tests {
         s.apply_state(&payload("listening"));
         assert_eq!(s.started_at_ms, started, "a reconnect does not restart the timer");
         s.apply_partial("hel");
-        s.apply_final("Hello.");
+        s.apply_final("Hello.", false);
         s.apply_partial("wor");
-        s.apply_final("World.");
+        s.apply_final("World.", false);
         assert_eq!(s.final_text, "Hello. World.");
+        s.apply_final("and goes on.", true);
+        assert_eq!(s.final_text, "Hello. World and goes on.");
         assert_eq!(s.partial, "");
         s.apply_partial("pending");
         s.apply_state(&payload("idle"));
@@ -1729,11 +1942,11 @@ mod tests {
     fn snapshot_keeps_only_a_bounded_tail() {
         let mut s = DictationSnapshot::default();
         for _ in 0..100 {
-            s.apply_final("ééééé wörds");
+            s.apply_final("ééééé wörds", false);
         }
         assert_eq!(s.final_text.chars().count(), SNAPSHOT_TAIL_CHARS);
         assert!(s.final_text.ends_with("wörds"));
-        s.apply_final("   ");
+        s.apply_final("   ", false);
         assert!(s.final_text.ends_with("wörds"), "blank finals are ignored");
     }
 
@@ -2040,6 +2253,8 @@ mod tests {
         push(&mut r, loud(), 10);
         push(&mut r, quiet(), 6);
         push(&mut r, loud(), 4);
+        // The sound for the second listening: the phrase with a little before it, without the long silence.
+        assert_eq!(r.phrase().len(), (3 + 10 + 6) * 3200);
         r.settled(false);
         assert_eq!(r.sent.len(), 4, "what follows the pause belongs to the next phrase");
         assert!(r.has_speech());
@@ -2321,23 +2536,65 @@ mod tests {
         let mut t = Transcript::new();
         let slow = tokio::spawn(async {
             tokio::time::sleep(Duration::from_millis(30)).await;
-            Some("He said, \"Go.\"".to_string())
+            Some(Written { text: "He said, \"Go.\"".into(), goes_on: false })
         });
-        let out = |id: &str, text: &str, formatting| Outgoing { item_id: id.into(), text: text.into(), formatting };
+        let out = |id: &str, text: &str, formatting| Outgoing {
+            item_id: id.into(),
+            text: text.into(),
+            goes_on: false,
+            formatting,
+        };
         t.outgoing.push_back(out("a", "he said go", Some(slow)));
         t.outgoing.push_back(out("b", "then we left", Some(tokio::spawn(async { None }))));
         t.outgoing.push_back(out("c", "last", Some(tokio::spawn(std::future::pending()))));
         assert!(t.next_out(false).is_none(), "the first phrase is not ready");
         t.formatted().await;
-        assert_eq!(t.next_out(false).unwrap().2, "He said, \"Go.\"");
+        assert_eq!(t.next_out(false).unwrap().piece, "He said, \"Go.\"");
         t.formatted().await;
         // Formatting failed: the recognised words are used.
-        assert_eq!(t.next_out(false).unwrap().2, " then we left");
+        assert_eq!(t.next_out(false).unwrap().piece, " then we left");
         assert!(t.next_out(false).is_none());
         // Cancelled or failed session: nothing is lost.
-        assert_eq!(t.next_out(true).unwrap().1, "last");
+        assert_eq!(t.next_out(true).unwrap().text, "last");
         assert_eq!(t.out_text, "He said, \"Go.\" then we left last");
         assert!(t.next_out(true).is_none());
+    }
+
+    #[test]
+    fn a_sentence_goes_on_after_an_early_full_stop() {
+        let mut t = Transcript::new();
+        let say = |t: &mut Transcript, text: &str, goes_on: bool| {
+            t.outgoing.push_back(Outgoing { item_id: id("x"), text: text.into(), goes_on, formatting: None });
+            let r = t.next_out(false).unwrap();
+            t.queue_typing(&r);
+            r
+        };
+        say(&mut t, "I went to the market.", false);
+        // Not typed yet: the full stop is simply left out.
+        say(&mut t, "and bought two shirts.", true);
+        assert_eq!(t.untyped, "I went to the market and bought two shirts.");
+        assert!(!t.untyped_goes_on);
+        // Typed: the next words have to take the full stop back first.
+        t.untyped.clear();
+        let r = say(&mut t, ", which were cheap.", true);
+        assert_eq!((r.piece.as_str(), r.goes_on), (", which were cheap.", true));
+        assert!(t.untyped_goes_on);
+        assert_eq!(t.out_text, "I went to the market and bought two shirts, which were cheap.");
+        // There is no full stop to take back after a question.
+        t.untyped.clear();
+        t.untyped_goes_on = false;
+        say(&mut t, "Really?", false);
+        assert!(!say(&mut t, "yes.", true).goes_on);
+        assert!(!t.untyped_goes_on);
+    }
+
+    #[test]
+    fn a_continued_phrase_is_recognised_without_a_model() {
+        assert!(continues("I went home.", "and slept"));
+        assert!(!continues("I went home.", "And slept"));
+        assert!(!continues("I went home", "and slept"), "there is no full stop in the way");
+        assert!(!continues("मैं घर गया।", "और सो गया"), "no capital letters: cannot be known");
+        assert!(!continues("", "and"));
     }
 
     #[test]

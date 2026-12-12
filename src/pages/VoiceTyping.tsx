@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { Activity, Copy, Keyboard, Mic, RotateCcw, ShieldCheck, Square, X } from "lucide-react";
 import { api, errorMessage, type InputDevice, type LatencyMetrics } from "../lib/tauri";
 import { providerName } from "../lib/formatting";
@@ -27,9 +27,8 @@ const LANGUAGE_PRESETS = [
 /** Its own component: words arrive several times a second and must not redraw the whole page. */
 const LiveTranscript = memo(function LiveTranscript({ note }: { note: ReactNode }) {
   const partial = useStore((s) => s.livePartial);
-  const finals = useStore((s) => s.liveFinals);
+  const fullText = useStore((s) => s.liveText);
   const toast = useStore((s) => s.toast);
-  const fullText = useMemo(() => finals.join(" "), [finals]);
   return (
     <>
         <div className="transcript-live" aria-live="polite" aria-label="Live transcript">
@@ -225,7 +224,7 @@ export default function VoiceTyping() {
           <EngineSelect use="live" />
           <OutputFields scope="voice" />
         </div>
-        {active && <p className="hint">Changes here apply the next time you start.</p>}
+        {active && <p className="hint">Translation and letters change at once, also for the sentence you are speaking. Another provider is used the next time you start.</p>}
 
         <LiveTranscript note={privacyNote} />
       </Card>

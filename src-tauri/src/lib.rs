@@ -4,6 +4,7 @@ pub mod audio;
 pub mod commands;
 pub mod error;
 pub mod events;
+pub mod frame;
 pub mod hotkeys;
 pub mod insertion;
 pub mod language;
@@ -24,7 +25,7 @@ use std::sync::{Mutex, RwLock};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::media::jobs::JobManager;
 use crate::paths::AppPaths;
@@ -61,6 +62,9 @@ pub fn run() {
             transcription::local::SpeechDir(paths.speech_dir.clone()).clean_tmp();
             let db = Db::open(&paths.db_file)?;
             let settings = storage::settings::load(&db)?;
+            if let Err(e) = storage::usage::count_older(&db) {
+                tracing::warn!("older transcripts could not be counted: {e}");
+            }
             if settings.general.run_as_admin && !system::is_elevated() {
                 match system::relaunch_elevated() {
                     Ok(()) => {
@@ -80,6 +84,7 @@ pub fn run() {
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| paths.default_recordings_dir.clone());
             let _ = app.asset_protocol_scope().allow_directory(&recordings_dir, false);
+            let own_frame = settings.appearance.title_bar != "system";
             let shortcuts = settings.voice.shortcuts.clone();
             let ptt = settings.voice.push_to_talk_enabled;
             app.manage(AppState {
@@ -100,11 +105,20 @@ pub fn run() {
             for r in results.iter().filter(|r| !r.ok) {
                 tracing::warn!("shortcut {} not registered: {:?}", r.action, r.error);
             }
+            // Created only now: the page asks for the settings as soon as it is loaded, and the Windows question about
+            // administrator rights above can stay open for minutes.
+            build_main(&handle, own_frame)?;
             // The floating widget is created lazily on first show (see widget.rs).
             build_tray(&handle)?;
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(
+                event,
+                WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::ScaleFactorChanged { .. }
+            ) {
+                frame::clean_corner(window.app_handle());
+            }
             if window.label() != "main" {
                 return;
             }
@@ -204,7 +218,9 @@ pub fn run() {
             commands::library::list_folders,
             commands::library::delete_transcript,
             commands::library::clear_history,
-            commands::library::library_stats,
+            commands::library::usage_summary,
+            commands::library::clear_usage,
+            commands::library::rename_speaker,
             commands::library::select_text_version,
             commands::library::accept_enhanced,
             commands::library::enhance_text,
@@ -212,6 +228,31 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Voiscrption");
+}
+
+/// The main window. With its own frame it is transparent, so that the page can round its corners; the page also draws
+/// the title bar then.
+fn build_main(app: &AppHandle, own_frame: bool) -> tauri::Result<()> {
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Voiscrption")
+        .inner_size(1180.0, 760.0)
+        .min_inner_size(860.0, 560.0)
+        .center()
+        .transparent(true)
+        .decorations(!own_frame)
+        .shadow(!own_frame)
+        .on_page_load(|w, _| frame::clean_corner(w.app_handle()))
+        .build()?;
+    Ok(())
+}
+
+/// Changes between the title bar of Windows and the app's own.
+pub(crate) fn set_frame(app: &AppHandle, own_frame: bool) {
+    if let Some(w) = app.get_webview_window("main") {
+        if let Err(e) = w.set_decorations(!own_frame).and_then(|()| w.set_shadow(!own_frame)) {
+            tracing::warn!("title bar not changed: {e}");
+        }
+    }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -264,7 +305,10 @@ pub(crate) fn show_main(app: &AppHandle) {
             raise(h.0 as _);
         }
     }
-    app.state::<AppState>().main_hidden.store(false, Ordering::Relaxed);
+    // Not there yet while Windows asks about administrator rights at the start.
+    if let Some(state) = app.try_state::<AppState>() {
+        state.main_hidden.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Tells WebView2 that a window is hidden: it stops drawing and gives memory back to Windows. Scripts and events keep

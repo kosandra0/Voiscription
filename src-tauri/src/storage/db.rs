@@ -67,6 +67,21 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS idx_segments_transcript_id ON transcript_segments(transcript_id, sequence);
     CREATE INDEX IF NOT EXISTS idx_recordings_created_at ON recordings(created_at DESC);
     "#,
+    // v2: statistics (see usage.rs). Adds a table; nothing existing changes.
+    r#"
+    CREATE TABLE IF NOT EXISTS usage (
+      id INTEGER PRIMARY KEY,
+      at TEXT NOT NULL,
+      source TEXT NOT NULL,
+      app TEXT,
+      provider TEXT NOT NULL,
+      languages TEXT NOT NULL DEFAULT '',
+      words INTEGER NOT NULL,
+      duration_ms INTEGER NOT NULL,
+      translated INTEGER NOT NULL DEFAULT 0,
+      sessions INTEGER NOT NULL DEFAULT 1
+    );
+    "#,
 ];
 
 pub struct Db {

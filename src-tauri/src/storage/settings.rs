@@ -25,13 +25,20 @@ pub struct AppSettings {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppearanceSettings {
-    /// "dark" | "light" | "system"
+    /// One of `THEMES`, or "system" (dark or light, as in Windows)
     pub theme: String,
     /// "slate" | "sage" | "amber" | "rose" | "violet"
     pub accent: String,
     /// 0 to 24 px. A damaged stored value is corrected instead of resetting every setting.
     #[serde(deserialize_with = "lenient_radius")]
     pub corner_radius: u8,
+    /// Corners of the app window itself, 0 to 24 px.
+    #[serde(deserialize_with = "lenient_radius")]
+    pub window_radius: u8,
+    /// Buttons of the window: "windows" | "traffic" | "pill" | "minimal" | "system" (the title bar of Windows)
+    pub title_bar: String,
+    /// The sidebar shows only its icons.
+    pub sidebar_collapsed: bool,
     /// "comfortable" | "compact"
     pub density: String,
     pub animations: bool,
@@ -42,6 +49,10 @@ pub struct AppearanceSettings {
 }
 
 const DEFAULT_RADIUS: u8 = 10;
+
+pub const THEMES: &[&str] =
+    &["dark", "light", "system", "lagoon", "dusk", "forest", "rosewood", "ember", "mist", "blossom"];
+pub const TITLE_BARS: &[&str] = &["windows", "traffic", "pill", "minimal", "system"];
 
 fn lenient_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     let v = serde_json::Value::deserialize(d)?;
@@ -54,6 +65,9 @@ impl Default for AppearanceSettings {
             theme: "dark".into(),
             accent: "violet".into(),
             corner_radius: DEFAULT_RADIUS,
+            window_radius: DEFAULT_RADIUS,
+            title_bar: "windows".into(),
+            sidebar_collapsed: false,
             density: "comfortable".into(),
             animations: true,
             animation_speed: "normal".into(),
@@ -126,6 +140,8 @@ pub struct VoiceSettings {
     pub script: String,
     /// Voice typing stops by itself after this many minutes without words; 0 = never.
     pub idle_stop_minutes: u8,
+    /// Let the text model hear each phrase again (Gemini only): better words in every language, accents and feeling.
+    pub listen_again: bool,
     /// Learn misheard words, names and languages from the user's own text (kept on this PC).
     pub learn: bool,
 }
@@ -148,6 +164,7 @@ impl Default for VoiceSettings {
             translate_to: String::new(),
             script: "native".into(),
             idle_stop_minutes: 2,
+            listen_again: true,
             learn: true,
         }
     }
@@ -309,11 +326,19 @@ pub struct MediaSettings {
     pub script: String,
     /// Correct grammar and misheard words of the finished transcript. The original is kept.
     pub correct: bool,
+    /// Tell the voices apart and begin each turn with "Speaker 1:", where the provider can.
+    pub speakers: bool,
 }
 
 impl Default for MediaSettings {
     fn default() -> Self {
-        MediaSettings { ffmpeg_dir: None, translate_to: String::new(), script: "native".into(), correct: false }
+        MediaSettings {
+            ffmpeg_dir: None,
+            translate_to: String::new(),
+            script: "native".into(),
+            correct: false,
+            speakers: true,
+        }
     }
 }
 
@@ -324,11 +349,13 @@ pub struct GeneralSettings {
     pub onboarding_done: bool,
     /// Start as administrator (Windows asks each time), so that text can be typed into administrator windows.
     pub run_as_admin: bool,
+    /// Count words, time, languages and apps for the Statistics page (numbers only, on this PC).
+    pub statistics: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        GeneralSettings { close_to_tray: true, onboarding_done: false, run_as_admin: false }
+        GeneralSettings { close_to_tray: true, onboarding_done: false, run_as_admin: false, statistics: true }
     }
 }
 
@@ -348,8 +375,10 @@ impl AppSettings {
             }
         }
         let a = &mut self.appearance;
-        one_of(&mut a.theme, &["dark", "light", "system"], "dark");
-        one_of(&mut a.accent, &["slate", "sage", "amber", "rose", "violet"], "violet");
+        one_of(&mut a.theme, THEMES, "dark");
+        one_of(&mut a.title_bar, TITLE_BARS, "windows");
+        a.window_radius = a.window_radius.min(24);
+        one_of(&mut a.accent, &["theme", "slate", "sage", "amber", "rose", "violet"], "violet");
         a.corner_radius = a.corner_radius.min(24);
         one_of(&mut a.density, &["comfortable", "compact"], "comfortable");
         one_of(&mut a.animation_speed, &["slow", "normal", "fast"], "normal");
@@ -577,5 +606,17 @@ mod tests {
         assert_eq!(s.appearance.theme, "light");
         assert_eq!(s.appearance.corner_radius, 10);
         assert_eq!(s.voice.shortcuts.toggle, "Ctrl+Shift+Space");
+    }
+
+    #[test]
+    fn window_and_theme_settings_are_checked() {
+        let mut s = AppSettings::default();
+        s.appearance.window_radius = 99;
+        s.appearance.title_bar = "x".into();
+        s.appearance.theme = "lagoon".into();
+        s.appearance.accent = "theme".into();
+        let s = s.sanitized();
+        assert_eq!((s.appearance.window_radius, s.appearance.title_bar.as_str()), (24, "windows"));
+        assert_eq!((s.appearance.theme.as_str(), s.appearance.accent.as_str()), ("lagoon", "theme"));
     }
 }

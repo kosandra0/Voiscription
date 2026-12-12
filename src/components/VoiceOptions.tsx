@@ -178,6 +178,14 @@ export const TypingCard = memo(function TypingCard() {
           />
         </Field>
       )}
+      {v.smartFormat && settings.ai.liveProvider === "gemini" && (
+        <Toggle
+          label="Listen again before writing"
+          hint="The text model hears each phrase as well as reading it. That finds misheard words, keeps Hindi and other languages as you said them, and lets punctuation follow your tone. Your speech goes to Gemini a second time, which counts towards its limits."
+          checked={v.listenAgain}
+          onChange={(x) => update((s) => void (s.voice.listenAgain = x))}
+        />
+      )}
       <Field label="Stop by itself when I am silent" hint={v.idleStopMinutes ? "Counted from the last recognised word. Your text is kept." : "Voice typing runs until you stop it."}>
         <Select
           ariaLabel="Stop by itself when I am silent"

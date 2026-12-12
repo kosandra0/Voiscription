@@ -8,9 +8,17 @@ use crate::error::{AppError, AppResult};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowTarget(pub isize);
 
+/// Where and when text was typed. While nothing else has happened on the keyboard or mouse since, the cursor is still
+/// right behind that text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    window: WindowTarget,
+    input_at: u32,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum InsertOutcome {
-    Inserted,
+    Inserted(Stamp),
     /// Focus is in a password field: nothing was typed.
     SkippedPassword,
     /// No usable foreground window.
@@ -77,6 +85,7 @@ pub fn plan_units(text: &str) -> Vec<Unit> {
 pub enum Unit {
     Char(u16),
     Enter,
+    Backspace,
 }
 
 #[cfg(windows)]
@@ -84,17 +93,107 @@ mod win {
     use super::*;
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HANDLE, HWND};
     use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-        VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
+        GetAsyncKeyState, GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        KEYEVENTF_UNICODE, LASTINPUTINFO, VK_BACK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
-        ES_PASSWORD, GUITHREADINFO, GWL_STYLE,
+        EnumChildWindows, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowThreadProcessId, IsWindow,
+        SetForegroundWindow, ES_PASSWORD, GUITHREADINFO, GWL_STYLE,
     };
+
+    /// When a key, a mouse button or the mouse was last used, typed text included.
+    pub fn last_input() -> u32 {
+        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        // SAFETY: valid out pointer with cbSize set.
+        unsafe { GetLastInputInfo(&mut info) };
+        info.dwTime
+    }
+
+    fn process_of(h: HWND) -> u32 {
+        let mut pid = 0u32;
+        // SAFETY: valid out pointer; an invalid handle yields pid 0.
+        unsafe { GetWindowThreadProcessId(h, &mut pid) };
+        pid
+    }
+
+    fn image_path(pid: u32) -> Option<String> {
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        // SAFETY: the buffer length is passed along and the process handle is closed again.
+        let ok = unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let ok = QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len);
+            CloseHandle(process);
+            ok
+        };
+        (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    }
+
+    /// The program's own name for itself, such as "Google Chrome", from its version information.
+    fn description(path: &str) -> Option<String> {
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let file = wide(path);
+        // SAFETY: every pointer stays inside `data`, which outlives its use; lengths come from Windows.
+        unsafe {
+            let size = GetFileVersionInfoSizeW(file.as_ptr(), std::ptr::null_mut());
+            if size == 0 {
+                return None;
+            }
+            let mut data = vec![0u8; size as usize];
+            if GetFileVersionInfoW(file.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+                return None;
+            }
+            let query = |key: &str| -> Option<(*const u16, usize)> {
+                let key = wide(key);
+                let (mut at, mut len) = (std::ptr::null_mut(), 0u32);
+                let ok = VerQueryValueW(data.as_ptr().cast(), key.as_ptr(), &mut at, &mut len);
+                (ok != 0 && !at.is_null() && len > 0).then_some((at as *const u16, len as usize))
+            };
+            let (lang, page) = match query("\\VarFileInfo\\Translation") {
+                Some((p, n)) if n >= 4 => (*p, *p.add(1)),
+                _ => (0x0409, 0x04b0),
+            };
+            ["FileDescription", "ProductName"].iter().find_map(|field| {
+                let (p, n) = query(&format!("\\StringFileInfo\\{lang:04x}{page:04x}\\{field}"))?;
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                let text = text.trim_matches(['\0', ' ']).to_string();
+                (!text.is_empty()).then_some(text)
+            })
+        }
+    }
+
+    unsafe extern "system" fn other_process(h: HWND, found: windows_sys::Win32::Foundation::LPARAM) -> i32 {
+        // SAFETY: `found` points to the (frame, app) pair of `app_name` for the duration of the enumeration.
+        let found = &mut *(found as *mut (u32, u32));
+        let pid = process_of(h);
+        if pid != 0 && pid != found.0 {
+            found.1 = pid;
+            return 0;
+        }
+        1
+    }
+
+    /// The name of the app a window belongs to. Never the window title, which can show private content.
+    pub fn app_name(t: WindowTarget) -> Option<String> {
+        let pid = process_of(t.0 as HWND);
+        let mut path = image_path(pid)?;
+        if path.to_lowercase().ends_with("applicationframehost.exe") {
+            // Store apps live inside a frame of Windows.
+            let mut pair = (pid, 0u32);
+            // SAFETY: the callback only writes into `pair`, which outlives the call.
+            unsafe { EnumChildWindows(t.0 as HWND, Some(other_process), &mut pair as *mut _ as _) };
+            path = image_path(pair.1).unwrap_or(path);
+        }
+        Some(super::app_label(&path, description(&path).as_deref()))
+    }
 
     pub fn foreground() -> Option<WindowTarget> {
         // SAFETY: simple Win32 query with no arguments.
@@ -221,6 +320,10 @@ mod win {
                         inputs.push(key_input(VK_RETURN, 0, 0));
                         inputs.push(key_input(VK_RETURN, 0, KEYEVENTF_KEYUP));
                     }
+                    Unit::Backspace => {
+                        inputs.push(key_input(VK_BACK, 0, 0));
+                        inputs.push(key_input(VK_BACK, 0, KEYEVENTF_KEYUP));
+                    }
                 }
             }
             // SAFETY: `inputs` is a valid array of INPUT structures of the stated size.
@@ -238,13 +341,17 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    belongs_to_current_process, blocked_by_elevation, focus, focused_is_password, foreground, is_valid, self_elevated,
-    wait_for_modifiers_released,
+    app_name, belongs_to_current_process, blocked_by_elevation, focus, focused_is_password, foreground, is_valid,
+    self_elevated, wait_for_modifiers_released,
 };
 
 /// Types `text` into the currently focused control of `target`'s thread.
+///
+/// `goes_on`: the text continues the sentence typed at that moment, whose full stop has to go first. One character is
+/// deleted only if it is certainly that full stop: same window, and no key or mouse was used since it was typed.
+/// Otherwise nothing is deleted and the text starts a new sentence.
 #[cfg(windows)]
-pub fn insert_text(target: Option<WindowTarget>, text: &str) -> AppResult<InsertOutcome> {
+pub fn insert_text(target: Option<WindowTarget>, text: &str, goes_on: Option<Goes>) -> AppResult<InsertOutcome> {
     let Some(t) = target.filter(|t| win::is_valid(*t)) else {
         return Ok(InsertOutcome::NoTarget);
     };
@@ -262,13 +369,28 @@ pub fn insert_text(target: Option<WindowTarget>, text: &str) -> AppResult<Insert
     if win::foreground() != Some(t) {
         return Ok(InsertOutcome::FocusChanged);
     }
-    win::send_units(&plan_units(text))?;
-    Ok(InsertOutcome::Inserted)
+    let units = match goes_on {
+        Some(Goes::After(s)) if s.window == t && s.input_at == win::last_input() => {
+            let mut units = vec![Unit::Backspace];
+            units.extend(plan_units(text));
+            units
+        }
+        Some(_) => plan_units(&capitalised(text)),
+        None => plan_units(text),
+    };
+    win::send_units(&units)?;
+    // Windows notes the time of the last input a moment after it was sent.
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    Ok(InsertOutcome::Inserted(Stamp { window: t, input_at: win::last_input() }))
 }
 
 #[cfg(not(windows))]
-pub fn insert_text(_target: Option<WindowTarget>, _text: &str) -> AppResult<InsertOutcome> {
+pub fn insert_text(_target: Option<WindowTarget>, _text: &str, _goes_on: Option<Goes>) -> AppResult<InsertOutcome> {
     Err(AppError::Insertion("text insertion is only implemented on Windows".into()))
+}
+#[cfg(not(windows))]
+pub fn app_name(_t: WindowTarget) -> Option<String> {
+    None
 }
 #[cfg(not(windows))]
 pub fn foreground() -> Option<WindowTarget> {
@@ -287,6 +409,39 @@ pub fn focus(_t: WindowTarget) -> bool {
     false
 }
 
+/// How a text continues the sentence before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goes {
+    /// Its full stop was typed at this moment.
+    After(Stamp),
+    /// It is not known where that sentence ended up.
+    Unknown,
+}
+
+/// "Google Chrome" from its version information, or a readable form of the file name ("GTA5", "Half life").
+pub fn app_label(path: &str, description: Option<&str>) -> String {
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
+    let text = description.map(str::trim).filter(|d| {
+        // Some programs leave the field at the name of their build tool or file.
+        d.chars().any(char::is_alphanumeric) && !d.to_lowercase().ends_with(".exe")
+    });
+    let name = match stem.to_lowercase().as_str() {
+        // Their descriptions are long or name the engine.
+        "explorer" => "Windows Explorer".to_string(),
+        "whatsapp" | "whatsapp.root" => "WhatsApp".to_string(),
+        "windowsterminal" => "Windows Terminal".to_string(),
+        _ => text.map(String::from).unwrap_or_else(|| capitalised(&stem.replace(['_', '-'], " "))),
+    };
+    name.chars().filter(|c| !c.is_control()).take(60).collect()
+}
+
+/// The first letter as a capital.
+pub fn capitalised(text: &str) -> String {
+    let Some((at, first)) = text.char_indices().find(|(_, c)| c.is_alphanumeric()) else { return text.to_string() };
+    format!("{}{}{}", &text[..at], first.to_uppercase(), &text[at + first.len_utf8()..])
+}
+
 fn unspaced(c: char) -> bool {
     matches!(c as u32, 0x3000..=0x30FF | 0x3400..=0x9FFF | 0xFF00..=0xFFEF)
 }
@@ -300,6 +455,10 @@ pub fn join_piece(previous_tail: Option<char>, piece: &str) -> String {
     match previous_tail {
         None => piece.to_string(),
         Some(c) if c.is_whitespace() => piece.to_string(),
+        // A comma or full stop belongs to the word before it.
+        Some(_) if piece.starts_with([',', '.', ';', ':', '!', '?', '।', '、', '，', '。', ')']) => {
+            piece.to_string()
+        }
         // Chinese and Japanese are written without spaces between sentences.
         Some(c) if unspaced(c) && piece.starts_with(unspaced) => piece.to_string(),
         Some(_) => format!(" {piece}"),
@@ -329,6 +488,34 @@ mod tests {
         assert_eq!(join_piece(Some('。'), "我很好"), "我很好");
         assert_eq!(join_piece(Some('.'), "我很好"), " 我很好");
         assert_eq!(join_piece(Some('।'), "मैं"), " मैं");
+    }
+
+    #[test]
+    fn commas_follow_the_word_before_them() {
+        assert_eq!(join_piece(Some('t'), ", and bought two shirts"), ", and bought two shirts");
+        assert_eq!(join_piece(Some('t'), "and bought"), " and bought");
+        assert_eq!(capitalised(" and bought"), " And bought");
+        assert_eq!(capitalised("और"), "और");
+        assert_eq!(capitalised("…"), "…");
+    }
+
+    #[test]
+    fn apps_have_readable_names() {
+        let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
+        assert_eq!(app_label(chrome, Some("Google Chrome")), "Google Chrome");
+        assert_eq!(app_label(r"D:\Games\GTA5.exe", None), "GTA5");
+        assert_eq!(app_label(r"D:\Games\half_life.exe", Some(" ")), "Half life");
+        assert_eq!(app_label(r"D:\Games\half_life.exe", Some("launcher.exe")), "Half life");
+        assert_eq!(app_label(r"C:\x\WhatsApp.Root.exe", Some("WhatsApp.Root")), "WhatsApp");
+    }
+
+    /// Reads the names of this PC's own programs; no window is opened.
+    #[cfg(windows)]
+    #[test]
+    fn the_foreground_app_has_a_name() {
+        if let Some(name) = foreground().and_then(app_name) {
+            assert!(!name.trim().is_empty());
+        }
     }
 
     #[test]
@@ -406,19 +593,34 @@ mod tests {
             use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
             // SAFETY: plain Win32 calls; threads are detached again right after.
             unsafe {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                    keybd_event, KEYEVENTF_KEYUP, VK_ESCAPE, VK_MENU,
+                };
+                // Windows also lets a program change the foreground while Alt is held. Esc closes the menu Alt opens.
+                keybd_event(VK_MENU as u8, 0, 0, 0);
                 let fg_thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
                 let me = GetCurrentThreadId();
                 AttachThreadInput(me, fg_thread, 1);
                 let ok = focus(target);
                 AttachThreadInput(me, fg_thread, 0);
+                keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                keybd_event(VK_ESCAPE as u8, 0, 0, 0);
+                keybd_event(VK_ESCAPE as u8, 0, KEYEVENTF_KEYUP, 0);
                 assert!(ok, "could not focus Notepad");
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
 
-        let text = "Hello Voiscrption ✓ naïve café 😀\nsecond line";
-        let outcome = insert_text(Some(target), text).expect("insert");
-        assert_eq!(outcome, InsertOutcome::Inserted);
+        let text = "Hello Voiscrption ✓ naïve café 😀\nI went to the market.";
+        let outcome = insert_text(Some(target), text, None).expect("insert");
+        let InsertOutcome::Inserted(stamp) = outcome else { panic!("{outcome:?}") };
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        // The sentence goes on: its full stop is taken back.
+        let more = insert_text(Some(target), " and bought two shirts.", Some(Goes::After(stamp))).expect("insert");
+        assert!(matches!(more, InsertOutcome::Inserted(_)));
+        // Something else was typed since `stamp`: nothing may be deleted.
+        insert_text(Some(target), " then home.", Some(Goes::After(stamp))).expect("insert");
         std::thread::sleep(std::time::Duration::from_millis(500));
 
         let edit_class: Vec<u16> = "Edit\0".encode_utf16().collect();
@@ -432,7 +634,8 @@ mod tests {
             String::from_utf16_lossy(&buf[..len])
         };
         drop(child);
-        assert_eq!(got, text.replace('\n', "\r\n"));
+        let want = "Hello Voiscrption ✓ naïve café 😀\r\nI went to the market and bought two shirts. Then home.";
+        assert_eq!(got, want);
     }
 
     /// The guard never types into a window that does not have focus (sends no input).
@@ -444,7 +647,7 @@ mod tests {
         let desktop = WindowTarget(unsafe { GetDesktopWindow() } as isize);
         assert!(is_valid(desktop));
         assert_ne!(foreground(), Some(desktop));
-        assert_eq!(insert_text(Some(desktop), "must not be typed").unwrap(), InsertOutcome::FocusChanged);
+        assert_eq!(insert_text(Some(desktop), "must not be typed", None).unwrap(), InsertOutcome::FocusChanged);
     }
 
     #[test]

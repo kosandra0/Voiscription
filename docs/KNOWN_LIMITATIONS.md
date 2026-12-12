@@ -1,4 +1,4 @@
-# Known limitations (v1.2.0)
+# Known limitations (v1.3.0)
 
 ## Not yet verified against the real provider services
 
@@ -6,6 +6,12 @@
   short text.
 - **Not exercised with a real account:** translation and correction of files, and everything with OpenAI, Qwen, Groq, OpenRouter and Claude. They follow the providers' official documentation and are covered by
   request/response tests with simulated servers.
+
+- **Tried with a real Gemini account in 1.3.0:** changes while you speak, sentences that go on after a pause, Hindi, your own
+  instruction, and speakers in a 3-minute call with two people. Long meetings with many people are untested.
+- **Text can come late in 1.3.0:** the last sentence sometimes appears only 10 to 20 seconds after it was spoken, or when you speak
+  again. On a free Gemini account the daily or per-minute limit can be reached; smart formatting then pauses. Both are being
+  worked on.
 
 The app reports provider errors in plain language and never saves a fake result.
 
@@ -19,6 +25,12 @@ The app reports provider errors in plain language and never saves a fake result.
   recognised. A phrase that could not be translated is typed as you said it, with a message.
 - Each phrase is translated with the text before it, not with what you say next. Long sentences split by a pause can read less
   smoothly than a translation of the whole text. *Translate* on the AI Enhancement page handles the whole text at once.
+- **Listen again** works with Gemini only. The audio of each phrase is sent a second time, which uses more of your limits and can
+  take a moment longer. After 9 seconds (12 with a translation) the phrase is typed as recognised.
+- **Changes while you speak** apply to translation, letters and correction, from the phrase being written on. Text that is already
+  typed stays as it is. Another provider, model or language is used from the next start.
+- **A sentence that goes on after a pause:** the full stop is taken back only in the same window and only if you have not used the
+  keyboard or mouse since. Otherwise the text goes on as a new sentence. Offline models write no full stops.
 - It uses extra requests, which count towards the provider's limits. If a limit is reached, it pauses for a minute
   and your words are typed as recognised.
 - A text model can still change a word you did not want changed. The recognised words are kept as *Original* in the Library.
@@ -105,20 +117,25 @@ The app reports provider errors in plain language and never saves a fake result.
   saved; unfinished parts are discarded.
 - A change to *Files transcribed at once* applies to the next file that starts; files already running are not
   interrupted. Low-resource mode always uses one at a time.
-- Speaker labels (diarisation) are not supported.
+- **Speakers:** Gemini tells them apart by ear; the app sends it a few seconds of each known voice with every further part, so the
+  numbers stay the same through a long file. Very similar voices, people talking over each other and noisy rooms lead to mistakes,
+  and the more people there are, the more likely they become. It remembers up to 20 voices. With OpenAI, speakers are named only
+  with a "diarize" model and only in recordings short enough for one part. Other providers and offline models write one text.
 
 ## Audio
 
 - Only one feature can use the microphone at a time: recording, voice typing or the microphone test.
-- On a busy or slow PC the audio driver can report short buffer glitches (xruns). These are counted and reported
-  ("a little audio may be missing"); recording continues. This was observed on the reference Pentium G3240 PC
-  with a debug build.
+- If the PC is so busy that the microphone's half-second buffer overflows, a little sound is lost. This is counted and reported
+  ("a little audio may be missing"); recording continues. Before 1.3.0 the buffer was much smaller, and this happened on the
+  reference PC. In 1.3.0 a 44-second recording with three programs using all of the CPU had no gap.
 - Recordings are 16-bit mono WAV at the microphone's native rate. Other formats are not offered.
 - If the app or PC stops during a recording, the next start repairs the file and lists it as *(recovered)*. Audio
   still in memory at the moment of the crash (a fraction of a second) is lost.
 
 ## Other
 
+- **Statistics** know the app only for text dictated with 1.3.0 or later. "Time saved" compares with typing 40 words a minute.
+- With rounded corners the window has no shadow. Choose *Original Windows bar* for the frame that Windows draws.
 - Windows only. Tested on Windows 10 Enterprise 22H2 (build 19045).
 - The installer is not code-signed, so Windows SmartScreen may warn on first run.
 - The app interface is English only. Transcription languages depend on the provider.

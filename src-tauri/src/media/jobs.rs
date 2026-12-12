@@ -23,10 +23,11 @@ use crate::state::AppState;
 use crate::storage::learned;
 use crate::storage::settings::AppSettings;
 use crate::storage::transcripts::{self, NewSegment, NewTranscript};
-use crate::storage::{job_speed, Db};
+use crate::storage::{job_speed, usage, Db};
 use crate::transcription::http::with_retries;
 use crate::transcription::local::{self, SpeechDir};
 use crate::transcription::smart::{self, Style, TextModel};
+use crate::transcription::speakers::{self, Known};
 use crate::transcription::types::{FileTranscription, TranscriptionOptions};
 use crate::transcription::{compat, gemini, openai, qwen};
 
@@ -70,6 +71,8 @@ struct JobEntry {
     cancel: CancellationToken,
     chunks: Vec<WavChunk>,
     results: Vec<FileTranscription>,
+    /// The voices heard in the finished parts.
+    known: Known,
     temp_dir: PathBuf,
 }
 
@@ -186,6 +189,7 @@ impl JobManager {
             cancel: CancellationToken::new(),
             chunks: Vec::new(),
             results: Vec::new(),
+            known: Known::default(),
             temp_dir: state.paths.temp_jobs_dir.join(&id),
         };
         self.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), entry);
@@ -264,6 +268,7 @@ impl JobManager {
             if let Some(j) = jobs.get_mut(id) {
                 j.chunks.clear();
                 j.results.clear();
+                j.known = Known::default();
             }
         }
     }
@@ -432,6 +437,7 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
             if let Some(j) = jobs.get_mut(id) {
                 j.chunks = chunks;
                 j.results.clear();
+                j.known = Known::default();
             }
         }
         mgr.update(app, id, |i| {
@@ -482,15 +488,20 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
         }
         let bytes = tokio::fs::read(&chunk.path).await?;
         let region = settings.ai.qwen_region.as_str();
+        let known = (settings.media.speakers && provider == "gemini").then(|| {
+            let jobs = mgr.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            jobs.get(id).map(|j| j.known.clone()).unwrap_or_default()
+        });
         let (p, k, m, o) = (provider.clone(), key.clone(), info.model.clone(), opts.clone());
         let fut = with_retries(3, || {
             let (p, k, m, o, b) = (p.clone(), k.clone(), m.clone(), o.clone(), bytes.clone());
+            let known = known.clone();
             async move {
                 match p.as_str() {
                     "openai" => openai::transcribe_file(&k, &m, b, &o).await,
                     "groq" => compat::groq_transcribe(&k, &m, b, &o).await,
                     "qwen" => qwen::transcribe_file(&k, &m, b, &o, region).await,
-                    _ => gemini::transcribe_file(&k, &m, b, &o).await,
+                    _ => gemini::transcribe_file(&k, &m, b, &o, known.as_ref()).await,
                 }
             }
         });
@@ -501,6 +512,9 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
         {
             let mut jobs = mgr.jobs.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(j) = jobs.get_mut(id) {
+                if known.is_some() {
+                    j.known.learn(&res.turns, wav::pcm_of(&bytes));
+                }
                 j.results.push(res);
             }
         }
@@ -513,11 +527,16 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
     });
 
     // Join chunk results in order; shift provider timestamps by each chunk's offset.
-    let (chunks, results) = {
+    let (chunks, mut results) = {
         let jobs = mgr.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let j = jobs.get(id).ok_or_else(|| AppError::NotFound("Job not found".into()))?;
         (j.chunks.clone(), j.results.clone())
     };
+    if let ([only], true) = (&mut results[..], settings.media.speakers) {
+        if only.turns.is_empty() {
+            only.turns = speakers::from_segments(only);
+        }
+    }
     let combined = combine(&chunks, &results);
     let duration = chunks.last().map(|c| c.end_ms);
     let language = combined.language.clone().or_else(|| {
@@ -525,6 +544,18 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
         (!found.is_empty()).then(|| found.join(", "))
     });
     let text = combined.text.clone();
+    let words = usage::word_count(&text);
+    let done = usage::Entry {
+        source: &info.source_type,
+        provider: &provider,
+        languages: &crate::language::of_transcript(language.as_deref(), &text, false),
+        words,
+        duration_ms: duration.unwrap_or(0),
+        translated: style.translate.is_some(),
+    };
+    if let Err(e) = usage::record(&state.db, &done, &HashMap::new()) {
+        tracing::warn!("statistics not saved: {e}");
+    }
     let tid = transcripts::insert_completed(
         &state.db,
         &NewTranscript {
@@ -637,9 +668,15 @@ pub struct Combined {
 /// otherwise no segments are stored (subtitle export is then disabled, never faked).
 pub fn combine(chunks: &[WavChunk], results: &[FileTranscription]) -> Combined {
     let mut text = String::new();
-    for r in results {
-        let piece = join_piece(text.chars().last(), &r.text);
-        text.push_str(&piece);
+    let turns: Vec<_> = results.iter().flat_map(|r| r.turns.iter().cloned()).collect();
+    // A part without speech has no turns and no text.
+    if !turns.is_empty() && results.iter().all(|r| !r.turns.is_empty() || r.text.trim().is_empty()) {
+        text = speakers::write(&turns);
+    } else {
+        for r in results {
+            let piece = join_piece(text.chars().last(), &r.text);
+            text.push_str(&piece);
+        }
     }
     let all_timed = !results.is_empty() && results.iter().all(|r| !r.segments.is_empty());
     let segments = if all_timed {
@@ -703,6 +740,7 @@ mod tests {
                 text: "First part.".into(),
                 segments: vec![TimedSegment { text: "First part.".into(), start_ms: 0, end_ms: 2000, speaker: None }],
                 language: Some("en".into()),
+                turns: vec![],
             },
             FileTranscription {
                 text: "Second part.".into(),
@@ -713,6 +751,7 @@ mod tests {
                     speaker: None,
                 }],
                 language: None,
+                turns: vec![],
             },
         ];
         let c = combine(&chunks, &results);
@@ -723,6 +762,24 @@ mod tests {
     }
 
     #[test]
+    fn combine_names_the_speakers_of_the_whole_recording() {
+        let part = |turns: &[(&str, &str)]| FileTranscription {
+            text: turns.iter().map(|t| t.1).collect::<Vec<_>>().join(" "),
+            segments: vec![],
+            language: None,
+            turns: turns
+                .iter()
+                .map(|(s, t)| speakers::Turn { speaker: s.to_string(), text: t.to_string(), at_ms: None })
+                .collect(),
+        };
+        let chunks = vec![chunk(0, 1000), chunk(1000, 2000), chunk(2000, 3000)];
+        // One voice in each part, and a silent part: still two people in the recording.
+        let results =
+            [part(&[("Speaker 1", "Hello.")]), part(&[]), part(&[("Speaker 2", "Hi."), ("Speaker 2", "So?")])];
+        assert_eq!(combine(&chunks, &results).text, "Speaker 1: Hello.\n\nSpeaker 2: Hi. So?");
+    }
+
+    #[test]
     fn combine_drops_partial_timestamps() {
         let chunks = vec![chunk(0, 1000), chunk(1000, 2000)];
         let results = vec![
@@ -730,8 +787,9 @@ mod tests {
                 text: "a".into(),
                 segments: vec![TimedSegment { text: "a".into(), start_ms: 0, end_ms: 900, speaker: None }],
                 language: None,
+                turns: vec![],
             },
-            FileTranscription { text: "b".into(), segments: vec![], language: None },
+            FileTranscription { text: "b".into(), segments: vec![], language: None, turns: vec![] },
         ];
         let c = combine(&chunks, &results);
         assert!(c.segments.is_empty());

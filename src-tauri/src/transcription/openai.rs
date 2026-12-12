@@ -128,7 +128,7 @@ pub fn parse_file_response(provider: &str, v: &Value) -> Result<FileTranscriptio
                 .collect()
         })
         .unwrap_or_default();
-    Ok(FileTranscription { text: text.trim().to_string(), segments, language })
+    Ok(FileTranscription { text: text.trim().to_string(), segments, language, turns: vec![] })
 }
 
 pub struct OpenAiLive {

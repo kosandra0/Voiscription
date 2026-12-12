@@ -15,6 +15,38 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.3.0",
+    build: 11,
+    date: "2026-12-12",
+    title: "Glass design, speakers in recordings, statistics and changes while you speak",
+    added: [
+      "Change your mind while you speak: original script or English letters, translation and correction now switch at once, also for the sentence you are speaking. No need to stop and start again.",
+      "Speakers: recordings of meetings, interviews and calls are written as \"Speaker 1: …\", \"Speaker 2: …\", with Gemini. Voiscrption carries voice samples through a long file, so the same person keeps the same number. You can put in the real names in the Library.",
+      "Listen again before writing: with Gemini, the text model hears each phrase as well as reading it. It finds misheard words, keeps Hindi and other languages as you said them, and follows your tone and accent. This uses more of your Gemini limits and can be turned off.",
+      "Statistics: a page of its own with words, time, speed, languages and the apps you dictate into, by name. Only numbers are kept, on this PC, and you can delete them.",
+      "Nine glass themes: Midnight, Lagoon, Dusk, Forest, Rosewood, Ember, Daylight, Mist and Blossom. Each has its own accent colour, or choose another one.",
+      "Window buttons in five styles: Windows, traffic lights, glass pill, minimal, or the original Windows bar.",
+      "Rounded corners for the window itself, from 0 to 24 px.",
+      "A button next to the logo collapses the sidebar to its icons, for more room. Voiscrption remembers it.",
+    ],
+    improved: [
+      "If you pause in the middle of a sentence and go on, the sentence goes on too: the full stop that was typed too early is taken back, if you have not touched the keyboard or mouse since.",
+      "Your own instruction in AI Enhancement is now followed completely, for example \"turn this into professional English\". The box is larger and has examples.",
+      "Translation keeps the feeling and the manner of what you said.",
+      "The whole app has a calmer glass look with better contrast.",
+    ],
+    fixed: [
+      "Recordings could lose moments of sound on a busy PC, with the message \"The computer could not keep up for a moment\". The microphone now has much more room, so short delays no longer cost sound.",
+      "Lists and the player for recordings have the colours of the theme.",
+      "The page \"Voiscrption could not start\" could appear while Windows was still asking for administrator rights.",
+    ],
+    known: [
+      "Speakers, listening again and your own instructions were tested with simulated answers only, not yet with a real account.",
+      "Very similar voices, or people talking over each other, can get the wrong speaker number.",
+      "Statistics know the app only for text dictated from this version on.",
+    ],
+  },
+  {
     version: "1.2.0",
     build: 10,
     date: "2026-12-12",

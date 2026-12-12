@@ -870,7 +870,7 @@ pub fn transcribe_wav(
         segments.clear();
     }
     let language = model(id).ok().map(|m| m.language_code.to_string());
-    Ok(FileTranscription { text: texts.join(" "), segments, language })
+    Ok(FileTranscription { text: texts.join(" "), segments, language, turns: vec![] })
 }
 
 #[cfg(test)]

@@ -23,7 +23,11 @@ G3240 with 8 GB RAM).
 - **Smart formatting** (cloud): punctuation, full grammar correction and misheard words corrected from the context, phrase by
   phrase, before the text is typed. Choose *Small fixes* to keep your own wording, or turn it off. The recognised words are
   always kept.
-- **Your choice of letters:** the language's own script, or English letters ("Main abhi so raha hun").
+- **Your choice of letters:** the language's own script, or English letters ("Main abhi so raha hun"). Letters, translation and
+  correction can be changed while you speak.
+- **Listens again** (Gemini): the text model hears each phrase as well as reading it, to find misheard words and to follow your
+  tone and accent. It uses more of your limits and can be turned off.
+- **Sentences go on after a pause:** a full stop typed too early is taken back when you continue.
 - **Learns from you, on your PC:** words you correct in the Library, and the names and languages you use often. You can see and
   delete everything it learned.
 - **Stops by itself** after 2 minutes without speech (adjustable).
@@ -33,6 +37,9 @@ G3240 with 8 GB RAM).
   loss is repaired at the next start and listed as *(recovered)*.
 - **Transcribe files:** MP3, M4A, WAV, FLAC, OGG, MP4, MOV, MKV and more. Long files are split at quiet points and
   processed part by part. Failed jobs resume from the failed part.
+- **Speakers** (Gemini): meetings, interviews and calls are written as "Speaker 1: …", "Speaker 2: …"; put in the real names in the
+  Library.
+- **Statistics:** words, time, speed, languages and the apps you dictate into. Numbers only, on your PC.
 - **Library and editor:** language labels, search, filter, favourites and folders; edit transcripts; export TXT and Markdown. SRT and
   VTT export is available when the provider returned real timestamps.
 - **AI enhancement:** grammar correction, translation, clean-up, filler removal, tone changes, notes, email, summary, action items or a custom
@@ -54,8 +61,9 @@ G3240 with 8 GB RAM).
   Costs were checked on 2026-12-12 and can change; the app links to each provider's pricing page. The app shows
   separately whether a key is saved, the connection works, a live session was confirmed and speech was recognised.
 - **Update Log:** every build's changes, inside the app.
-- **Appearance:** dark, light or match Windows; five accent colours; corner radius from 0 to 24 px; density; text
-  size; animation on/off and speed.
+- **Appearance:** nine glass themes, dark and light; accent colours; five styles of window buttons, including traffic lights;
+  rounded corners for the window and for what is inside it, 0 to 24 px; a sidebar that collapses to icons; density; text size;
+  animation on/off and speed.
 - **Low-resource mode:** turns on automatically on low-memory PCs. It uses one FFmpeg thread, one file at a time, slower
   meter updates and no decorative animation.
 
@@ -73,7 +81,7 @@ G3240 with 8 GB RAM).
 The installer is not code-signed, so Windows SmartScreen may show a warning the first time. Choose **More info**, then **Run
 anyway**. The SHA-256 checksums are on the release page.
 
-1. Download `Voiscrption_1.2.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
+1. Download `Voiscrption_1.3.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
 2. Open **AI Providers**. Either download a speech model under **Speech models on this PC**, or choose **Connect** on a
    provider, paste your API key and save it. **Test live session** checks voice typing without sending audio.
 3. Under **Models in use**, choose what **Voice typing** and **Files and recordings** use.

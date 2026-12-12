@@ -4,8 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
-export type Theme = "dark" | "light" | "system";
-export type Accent = "slate" | "sage" | "amber" | "rose" | "violet";
+export type Theme = "dark" | "light" | "system" | "lagoon" | "dusk" | "forest" | "rosewood" | "ember" | "mist" | "blossom";
+/** Buttons of the window; "system": the title bar of Windows. */
+export type TitleBar = "windows" | "traffic" | "pill" | "minimal" | "system";
+export type Accent = "theme" | "slate" | "sage" | "amber" | "rose" | "violet";
 export type InsertionMode = "live" | "onStop" | "preview";
 /** Cloud providers that take an API key. */
 export type ProviderId = "openai" | "gemini" | "anthropic" | "groq" | "openrouter" | "qwen";
@@ -18,6 +20,11 @@ export interface AppSettings {
     theme: Theme;
     accent: Accent;
     cornerRadius: number;
+    /** Corners of the app window, 0 to 24 px. */
+    windowRadius: number;
+    titleBar: TitleBar;
+    /** The sidebar shows only its icons. */
+    sidebarCollapsed: boolean;
     density: "comfortable" | "compact";
     animations: boolean;
     animationSpeed: "slow" | "normal" | "fast";
@@ -45,6 +52,8 @@ export interface AppSettings {
     script: "native" | "latin";
     /** 0 = never stop by itself. */
     idleStopMinutes: number;
+    /** The text model hears each phrase again (Gemini only). */
+    listenAgain: boolean;
     learn: boolean;
   };
   recording: { folder: string | null; autoTitle: boolean; confirmDelete: boolean };
@@ -75,8 +84,8 @@ export interface AppSettings {
     deleteTempAudio: boolean;
   };
   performance: { lowResource: "auto" | "on" | "off"; maxConcurrentJobs: number; ffmpegThreads: number; pauseWhenHidden: boolean };
-  media: { ffmpegDir: string | null; translateTo: string; script: "native" | "latin"; correct: boolean };
-  general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean };
+  media: { ffmpegDir: string | null; translateTo: string; script: "native" | "latin"; correct: boolean; speakers: boolean };
+  general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean; statistics: boolean };
 }
 
 export interface AppError {
@@ -271,7 +280,22 @@ export interface ListFilter {
   limit?: number;
   offset?: number;
 }
-export interface LibraryStats { transcripts: number; dictations: number; recordings: number; totalWords: number }
+/** One line of a ranking: an app, language, provider or source. An empty name is not known. */
+export interface UsagePart { name: string; words: number; ms: number; sessions: number }
+export interface UsageDay { date: string; words: number; ms: number }
+export interface UsageSummary {
+  words: number;
+  ms: number;
+  sessions: number;
+  translated: number;
+  activeDays: number;
+  streak: number;
+  days: UsageDay[];
+  apps: UsagePart[];
+  languages: UsagePart[];
+  sources: UsagePart[];
+  providers: UsagePart[];
+}
 export interface LatencyMetrics {
   sessionId: string;
   provider: string;
@@ -328,7 +352,8 @@ export interface DictationStatePayload {
   error: string | null;
   device: string | null;
 }
-export interface TextPayload { sessionId: string; itemId: string; text: string }
+/** `goesOn`: the text continues the sentence before it, whose full stop goes. */
+export interface TextPayload { sessionId: string; itemId: string; text: string; goesOn: boolean }
 export interface DictationSnapshot { state: DictationStatePayload | null; finalText: string; partial: string; startedAtMs: number | null }
 export interface LevelPayload { source: "recording" | "dictation" | "monitor"; rms: number; peak: number }
 export interface NoticePayload { level: "info" | "warning" | "error"; message: string }
@@ -401,7 +426,10 @@ export const api = {
   listFolders: () => invoke<string[]>("list_folders"),
   deleteTranscript: (id: string) => invoke<void>("delete_transcript", { id }),
   clearHistory: () => invoke<number>("clear_history"),
-  libraryStats: () => invoke<LibraryStats>("library_stats"),
+  /** The last `days` days; 0 = everything. */
+  usageSummary: (days: number) => invoke<UsageSummary>("usage_summary", { days }),
+  clearUsage: () => invoke<void>("clear_usage"),
+  renameSpeaker: (id: string, from: string, to: string) => invoke<void>("rename_speaker", { id, from, to }),
   selectTextVersion: (id: string, version: "original" | "enhanced") => invoke<void>("select_text_version", { id, version }),
   acceptEnhanced: (id: string, text: string) => invoke<void>("accept_enhanced", { id, text }),
   enhanceText: (text: string, preset: Preset, custom?: string, provider?: string) =>

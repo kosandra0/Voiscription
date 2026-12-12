@@ -16,6 +16,27 @@ pub struct WavChunk {
     pub end_ms: i64,
 }
 
+/// A complete WAV file in memory from mono PCM16 samples in little-endian bytes.
+pub fn wav_bytes(pcm: &[u8], rate: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    let n = pcm.len() as u32;
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + n).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    for (value, size) in [(16, 4), (1, 2), (1, 2), (rate, 4), (rate * 2, 4), (2, 2), (16, 2)] {
+        out.extend_from_slice(&u32::to_le_bytes(value)[..size]);
+    }
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&n.to_le_bytes());
+    out.extend_from_slice(pcm);
+    out
+}
+
+/// The samples in a WAV file that this app wrote (header of 44 bytes).
+pub fn pcm_of(wav: &[u8]) -> &[u8] {
+    wav.get(44..).unwrap_or_default()
+}
+
 /// Converts any PCM/float WAV readable by `hound` into mono 16 kHz PCM16.
 /// Returns the duration in milliseconds.
 pub fn normalize_wav(input: &Path, output: &Path, cancel: &dyn Fn() -> bool) -> AppResult<i64> {
