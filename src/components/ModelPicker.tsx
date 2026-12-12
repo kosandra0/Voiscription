@@ -11,7 +11,7 @@ import { Badge, Button, Field, Modal } from "./ui";
 
 const USE_LABEL = { live: CAPABILITY_LABELS.liveTranscription, file: CAPABILITY_LABELS.fileTranscription, text: CAPABILITY_LABELS.textEnhancement };
 /** These put the model in the URL or query, so "/" is not allowed in an ID. */
-const URL_MODEL_PROVIDERS = ["openai", "gemini", "anthropic"];
+const URL_MODEL_PROVIDERS = ["openai", "gemini", "anthropic", "chatgpt"];
 
 /** Choose a model of one cloud provider for one use. Only suitable models can be picked; anything else needs its ID typed. */
 export function ModelPicker({ provider, use, onClose }: { provider: RegistryProvider; use: ModelUse; onClose: () => void }) {
@@ -62,7 +62,7 @@ export function ModelPicker({ provider, use, onClose }: { provider: RegistryProv
       </div>
       {provider.discovery && (
         <p className="hint" role="status">
-          {test?.ok ? `List refreshed ${formatDate(test.at)}.${isStale(test.at) ? " It is more than a week old; refresh it." : ""}` : status?.hasKey ? "The list has not been checked with your key yet." : "Save an API key to check the list."}
+          {test?.ok ? `List refreshed ${formatDate(test.at)}.${isStale(test.at) ? " It is more than a week old; refresh it." : ""}` : status?.hasKey ? "The list has not been checked yet." : provider.auth === "account" ? "Sign in to see the models." : "Save an API key to check the list."}
         </p>
       )}
       {refreshError && (

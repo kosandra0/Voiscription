@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { levelToUnit } from "../lib/formatting";
+import { prettyShortcut } from "../lib/shortcut";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -177,7 +178,7 @@ export function Kbd({ accel }: { accel: string }) {
   if (!accel) return <span className="muted">Not set</span>;
   return (
     <span className="kbd-group">
-      {accel.split("+").map((k, i) => (
+      {prettyShortcut(accel).map((k, i) => (
         <kbd key={i}>{k}</kbd>
       ))}
     </span>

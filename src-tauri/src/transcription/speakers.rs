@@ -130,7 +130,7 @@ impl Known {
         self.voices.iter().filter(|v| !v.sample.is_empty()).take(MAX_SAMPLES)
     }
 
-    fn next_number(&self) -> u32 {
+    pub(super) fn next_number(&self) -> u32 {
         let used = self.voices.iter().filter_map(|v| v.name.strip_prefix("Speaker ")?.parse::<u32>().ok());
         used.max().unwrap_or(0) + 1
     }

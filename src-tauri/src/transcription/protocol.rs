@@ -43,6 +43,11 @@ pub trait LiveProtocol: Send + Sync {
     /// One audio frame: JSON text or raw binary, depending on the provider.
     fn audio_message(&self, pcm16: &[u8]) -> Message;
     fn commit_message(&self) -> Option<String>;
+    /// Sent when the speaker pauses, for a provider that finds the phrases itself: asks it for the final text of what it has
+    /// now. Audio simply goes on afterwards.
+    fn pause_message(&self) -> Option<String> {
+        None
+    }
     /// Sent once when the microphone stops. `pending_speech` = speech since the last commit.
     fn end_messages(&self, pending_speech: bool) -> Vec<String>;
     /// Parses one server message (JSON, whether it came in a text or a binary frame).

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AudioLines,
   ChartColumn,
   PanelLeftClose,
   PanelLeftOpen,
+  BookOpenText,
   BookText,
   FileAudio,
   History,
@@ -18,10 +19,12 @@ import {
   CircleAlert,
   Info,
   TriangleAlert,
+  WifiOff,
 } from "lucide-react";
 import logo from "./assets/logo.png";
-import { api, errorMessage, EVENTS, on, onVisible, type DictationStatePayload, type InstallProgress, type JobInfo, type LevelPayload, type NoticePayload, type RecordingStatus, type TextPayload, type AppSettings } from "./lib/tauri";
+import { api, errorMessage, EVENTS, on, onVisible, type DictationStatePayload, type InstallProgress, type JobInfo, type LevelPayload, type NoticePayload, type RecordingStatus, type TextPayload, type TranslationProgress, type AppSettings } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
+import { offlineMessage } from "./lib/connection";
 import { joinPhrase } from "./lib/formatting";
 import { useLevel, useStore, type Page } from "./store";
 import { Button, Modal } from "./components/ui";
@@ -37,6 +40,7 @@ import Providers from "./pages/Providers";
 import Settings from "./pages/Settings";
 import Statistics from "./pages/Statistics";
 import Updates from "./pages/Updates";
+import Guide from "./pages/Guide";
 
 const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -49,6 +53,7 @@ const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   "sep",
   { id: "providers", label: "AI Providers", icon: KeyRound },
   { id: "settings", label: "Settings", icon: SettingsIcon },
+  { id: "guide", label: "Guide", icon: BookOpenText },
   { id: "updates", label: "Update Log", icon: History },
 ];
 
@@ -93,7 +98,13 @@ function useBackendEvents() {
       on<{ message: string }>(EVENTS.providerError, (e) => s.getState().toast("error", e.message)),
       on<InstallProgress>(EVENTS.localInstall, (installing) => s.setState((st) => (st.local ? { local: { ...st.local, installing } } : {}))),
       on<null>(EVENTS.library, () => s.setState((st) => ({ libraryVersion: st.libraryVersion + 1 }))),
+      on<TranslationProgress>(EVENTS.translation, (p) => s.setState((st) => (st.translating?.id === p.id ? { translating: { ...st.translating, done: p.done, total: p.total } } : {}))),
       on<null>(EVENTS.closeRequested, () => s.setState({ closePrompt: true })),
+      on<boolean>(EVENTS.connection, (online) => {
+        if (online && !s.getState().online) s.getState().toast("success", "You are connected to the internet again.");
+        s.setState({ online, offlineSeen: false });
+      }),
+      on<Page>(EVENTS.openPage, (page) => s.getState().go(page)),
       on<AppSettings>(EVENTS.settings, (settings) => s.setState({ settings })),
     ];
     return () => {
@@ -156,6 +167,86 @@ function CloseDialog() {
   );
 }
 
+function QuestionDialog() {
+  const q = useStore((s) => s.question);
+  if (!q) return null;
+  return (
+    <Modal
+      title={q.title}
+      onClose={() => q.answer(false)}
+      footer={
+        <>
+          <Button onClick={() => q.answer(false)}>{q.cancelLabel ?? "Cancel"}</Button>
+          <Button variant={q.kind === "warning" ? "danger" : "primary"} onClick={() => q.answer(true)}>
+            {q.okLabel ?? "OK"}
+          </Button>
+        </>
+      }
+    >
+      <p>{q.message}</p>
+    </Modal>
+  );
+}
+
+/** Stays until the connection is back or the user closes it. */
+function OfflineNotice() {
+  const show = useStore((s) => !s.online && !s.offlineSeen);
+  const ai = useStore((s) => s.settings!.ai);
+  const local = useStore((s) => s.local);
+  const update = useStore((s) => s.updateSettings);
+  if (!show) return null;
+  const { text, canSwitch } = offlineMessage(ai, local);
+  const close = () => useStore.setState({ offlineSeen: true });
+  return (
+    <div className="offline-notice" role="alert">
+      <WifiOff size={20} aria-hidden />
+      <div>
+        <strong>No internet connection</strong>
+        <p>{text}</p>
+        <div className="row">
+          {canSwitch && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={async () => {
+                const model = local!.models.find((m) => m.id === ai.localModel && m.installed) ?? local!.models.find((m) => m.installed)!;
+                const saved = await update((s) => {
+                  s.ai.liveProvider = "local";
+                  s.ai.fileProvider = "local";
+                  s.ai.localModel = model.id;
+                });
+                if (saved) {
+                  close();
+                  useStore.getState().toast("success", `Voice typing and files now use ${model.name}. Change back under "Transcribe with" when you are online.`);
+                }
+              }}
+            >
+              Work offline
+            </Button>
+          )}
+          <Button size="sm" onClick={close}>
+            Close
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The page slides to its new place and the sidebar is uncovered. Only position and outline are animated, which the
+ * graphics card does alone; animating the width would lay out the whole page again for every frame.
+ */
+function slideSidebar(app: HTMLElement | null, before: number) {
+  const root = document.documentElement;
+  const [side, main] = [app?.querySelector<HTMLElement>(".sidebar"), app?.querySelector<HTMLElement>(".main")];
+  if (!side || !main || root.dataset.motion === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const by = before - side.offsetWidth;
+  const timing = { duration: 1.2 * (parseFloat(getComputedStyle(root).getPropertyValue("--dur")) || 160), easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" };
+  main.animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], timing);
+  side.animate(by < 0 ? [{ clipPath: `inset(0 ${-by}px 0 0)` }, { clipPath: "inset(0)" }] : [{ opacity: 0.4 }, { opacity: 1 }], timing);
+}
+
 function Toasts() {
   const toasts = useStore((s) => s.toasts);
   const dismiss = useStore((s) => s.dismissToast);
@@ -184,6 +275,14 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const updateSettings = useStore((s) => s.updateSettings);
   const mainRef = useRef<HTMLElement>(null);
+  const appRef = useRef<HTMLDivElement>(null);
+  /** Width of the sidebar before its button was pressed; -1 = no change to show. */
+  const sideBefore = useRef(-1);
+  const isCollapsed = settings?.appearance.sidebarCollapsed;
+  useLayoutEffect(() => {
+    if (sideBefore.current >= 0) slideSidebar(appRef.current, sideBefore.current);
+    sideBefore.current = -1;
+  }, [isCollapsed]);
   useBackendEvents();
   // Each page starts at the top.
   useEffect(() => {
@@ -237,12 +336,15 @@ export default function App() {
 
   return (
     <WindowFrame titleBar={settings.appearance.titleBar}>
-    <div className="app" data-collapsed={collapsed || undefined}>
+    <div className="app" data-collapsed={collapsed || undefined} ref={appRef}>
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
           <img className="brand-mark" src={logo} alt="" width={34} height={34} />
           <span>Voiscrption</span>
-          <button type="button" className="icon-btn sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} onClick={() => updateSettings((s) => void (s.appearance.sidebarCollapsed = !collapsed))}>
+          <button type="button" className="icon-btn sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} onClick={() => {
+              sideBefore.current = appRef.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? -1;
+              updateSettings((s) => void (s.appearance.sidebarCollapsed = !collapsed));
+            }}>
             {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
           </button>
         </div>
@@ -250,7 +352,7 @@ export default function App() {
           n === "sep" ? (
             <div className="nav-sep" key={i} />
           ) : (
-            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={n.label} aria-label={n.label} onClick={() => go(n.id)}>
+            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => go(n.id)}>
               <n.icon size={18} aria-hidden />
               <span>{n.label}</span>
             </button>
@@ -282,11 +384,14 @@ export default function App() {
         {page === "providers" && <Providers />}
         {page === "settings" && <Settings />}
         {page === "statistics" && <Statistics />}
+        {page === "guide" && <Guide />}
         {page === "updates" && <Updates />}
         </ErrorBoundary>
       </main>
+      <OfflineNotice />
       <Toasts />
       <CloseDialog />
+      <QuestionDialog />
     </div>
     </WindowFrame>
   );

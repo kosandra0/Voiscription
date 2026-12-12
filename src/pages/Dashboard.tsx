@@ -26,7 +26,7 @@ export default function Dashboard() {
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
-    api.usageSummary(7).then(setWeek).catch(() => {});
+    api.usageSummary("7").then(setWeek).catch(() => {});
     api
       .listTranscripts({ limit: 5, sort: "newest" })
       .then(setRecent)

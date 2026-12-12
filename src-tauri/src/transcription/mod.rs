@@ -1,6 +1,9 @@
+pub mod chatgpt;
 pub mod compat;
+pub mod early;
 pub mod enhancement;
 pub mod gemini;
+pub mod health;
 pub mod http;
 pub mod live;
 pub mod local;

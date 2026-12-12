@@ -4,13 +4,14 @@
 //! Guarantees:
 //! * Capture starts immediately; audio is queued (bounded) while the socket connects. Nothing is sent before the
 //!   provider confirms the session, and the state stays "connecting" until then.
-//! * Partial text is shown in the app/widget only; it is never inserted.
+//! * Partial text is shown in the app/widget and not inserted while it may still change. When the provider is late with the
+//!   final text after a pause, or the session ends, the last unconfirmed words count as they are.
 //! * Each final utterance is inserted at most once, in commit order (live insertion mode).
-//! * Cancel types nothing more. A connection that breaks is replaced: audio whose text had not arrived is sent
+//! * Cancel ends the session at once and types what was recognised so far (or, if the user chose so, nothing more). A connection that breaks is replaced: audio whose text had not arrived is sent
 //!   again, so no words are lost. Only repeated failures end the session, visibly.
 //! * Every confirmed word is saved to the library (if enabled), also after a cancel or an error.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,6 +22,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::early;
 use super::gemini::GeminiLive;
 use super::local::{self, LocalLive};
 use super::openai::OpenAiLive;
@@ -30,6 +32,7 @@ use super::session::{self, Incoming, LiveDiagnostics, LiveStage, Timeouts};
 use super::smart::{Formatter, Style, TextModel, Written};
 use super::types::{split_languages, ProviderError, ProviderErrorKind, TranscriptionOptions};
 use crate::audio::capture::{self, AudioMsg, CaptureConfig, CaptureHandle, StreamTarget};
+use crate::audio::vad::Vad;
 use crate::error::{AppError, AppResult};
 use crate::events::{self, emit, notice};
 use crate::insertion::{self, Destination, Focus, Goes, InsertOutcome, Stamp, WindowTarget};
@@ -251,6 +254,8 @@ struct SessionCtx {
     /// Stop after this long without words.
     idle: Option<Duration>,
     learn: bool,
+    /// Cancelling still types the words recognised so far.
+    cancel_types: bool,
 }
 
 /// How the recognised words are written: corrected, translated, in which letters.
@@ -269,7 +274,11 @@ struct WritingSettings {
     translate_to: String,
     script: String,
     listen_again: bool,
+    careful: bool,
     enhancement: bool,
+    writer: String,
+    /// The model of the writer.
+    model: String,
 }
 
 impl WritingSettings {
@@ -280,7 +289,10 @@ impl WritingSettings {
             translate_to: s.voice.translate_to.clone(),
             script: s.voice.script.clone(),
             listen_again: s.voice.listen_again,
+            careful: s.voice.careful,
             enhancement: s.ai.enhancement_enabled,
+            writer: s.voice.writer.clone(),
+            model: s.ai.model_for(&s.voice.writer, "text").to_string(),
         }
     }
 }
@@ -302,11 +314,12 @@ fn writing(app: &AppHandle, settings: &AppSettings, provider: &str, key: &str) -
         &v.vocabulary,
     );
     // Words in the wrong language must not be typed into somebody's chat: say what is missing instead.
-    if style.translate.is_some() && (provider == "local" || !settings.ai.enhancement_enabled) {
+    let writer = if v.writer.is_empty() { provider } else { v.writer.as_str() };
+    if style.translate.is_some() && (writer == "local" || !settings.ai.enhancement_enabled) {
         return Err(AppError::Validation(
-            if provider == "local" {
-                "Offline models cannot translate. On the Voice Typing page, choose a cloud provider or set the \
-                 translation to \"Do not translate\"."
+            if writer == "local" {
+                "Offline models cannot translate. On the Voice Typing page, choose who corrects and translates (for \
+                 example your ChatGPT plan), or set the translation to \"Do not translate\"."
             } else {
                 "Translation needs \"Enable AI text enhancement\" under AI Providers. Turn it on, or set the translation \
                  to \"Do not translate\"."
@@ -315,14 +328,35 @@ fn writing(app: &AppHandle, settings: &AppSettings, provider: &str, key: &str) -
         ));
     }
     let mut smart = None;
-    if provider != "local" && style.wanted() && settings.ai.enhancement_enabled {
-        let model = settings.ai.model_for(provider, "text");
-        smart = TextModel::new(provider, key, model, &settings.ai.qwen_region)
-            .map(|m| Arc::new(Formatter::new(app, m, style.clone(), v.listen_again)));
+    if writer != "local" && style.wanted() && settings.ai.enhancement_enabled {
+        let region = &settings.ai.qwen_region;
+        let model = |p: &str, key: &str| TextModel::new(p, key, settings.ai.model_for(p, "text"), region);
+        let own = model(provider, key).map(|m| m.carefully(v.careful));
+        let chosen = if writer == provider {
+            own
+        } else {
+            match security::read_key(SecretProvider::parse(writer)?)? {
+                Some(key) => model(writer, &key).map(|m| m.with_help(own)),
+                None => {
+                    let name = super::types::display_name(writer);
+                    let message = format!(
+                        "{name} is chosen for correcting and translating, but it is not connected. Connect it under AI \
+                         Providers, or choose another one on the Voice Typing page."
+                    );
+                    if style.translate.is_some() {
+                        return Err(AppError::Validation(message));
+                    }
+                    notice(app, "warning", message);
+                    own
+                }
+            }
+        };
+        // The sound stays with the provider that transcribes it.
+        smart = chosen.map(|m| Arc::new(Formatter::new(app, m, style.clone(), v.listen_again && writer == provider)));
         if smart.is_none() && style.translate.is_some() {
             return Err(AppError::Validation(format!(
                 "To translate with {}, choose its text model under AI Providers > Text enhancement first.",
-                super::types::display_name(provider)
+                super::types::display_name(writer)
             )));
         }
     }
@@ -425,6 +459,14 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
                 .into(),
         ));
     }
+    // At once, instead of after several attempts to connect.
+    if provider != "local" && crate::network::now() == crate::network::Connection::Disconnected {
+        return Err(AppError::Validation(format!(
+            "There is no internet connection, so {} cannot work. Connect to the internet, or choose an offline speech \
+             model under \"Transcribe with\".",
+            super::types::display_name(&provider)
+        )));
+    }
     let key = match provider.as_str() {
         "local" => String::new(),
         p => security::require_key(SecretProvider::parse(p)?)?,
@@ -446,9 +488,14 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
     } else {
         Engine::Cloud(build_protocol(&settings, &provider, key)?)
     };
-    let (rate, frame_ms, vad, model) = match &engine {
-        Engine::Cloud(p) => (p.sample_rate(), p.frame_ms(), p.client_commits(), p.model().to_string()),
-        Engine::Local(l) => (local::RATE, 100, false, l.model_id.clone()),
+    let (rate, frame_ms, model) = match &engine {
+        Engine::Cloud(p) => (p.sample_rate(), p.frame_ms(), p.model().to_string()),
+        Engine::Local(l) => (local::RATE, 100, l.model_id.clone()),
+    };
+    let vad = match &engine {
+        Engine::Cloud(p) if p.client_commits() => Some(Vad::new(rate)),
+        Engine::Cloud(p) if p.pause_message().is_some() => Some(Vad::pauses(rate)),
+        _ => None,
     };
     let session_id = uuid::Uuid::new_v4().to_string();
     // Show the new session before the microphone opens, which can take a second or more.
@@ -522,6 +569,7 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
             m => Some(Duration::from_secs(u64::from(m) * 60)),
         },
         learn: settings.voice.learn && settings.voice.save_history,
+        cancel_types: settings.voice.cancel_types,
     };
     tracing::info!(
         "dictation started via {origin} (provider {provider}, mode {}), microphone open after {capture_ms} ms",
@@ -545,7 +593,14 @@ pub async fn stop(app: &AppHandle) -> AppResult<()> {
     let capture = {
         let mut guard = state.dictation.active.lock().map_err(|_| AppError::Internal("state lock".into()))?;
         match guard.as_mut() {
-            Some(a) => a.capture.take(),
+            Some(a) => {
+                let capture = a.capture.take();
+                // Asked again while the last words are on their way: do not wait for corrections.
+                if capture.is_none() && state.settings().voice.cancel_types {
+                    let _ = a.control.try_send(Control::Cancel);
+                }
+                capture
+            }
             None => return Ok(()),
         }
     };
@@ -556,7 +611,8 @@ pub async fn stop(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
-/// Cancels without inserting anything.
+/// Ends the session at once. What was recognised so far is typed without waiting for corrections, or thrown away, as
+/// chosen in the settings. A second call while the session finishes stops all waiting.
 pub async fn cancel(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<AppState>();
     let (capture, control) = {
@@ -603,10 +659,20 @@ struct Ready {
     goes_on: bool,
 }
 
+/// Separates an item id from the number of the part that was used early.
+const EARLY: char = '~';
+
 struct Transcript {
     order: Vec<String>,
     finals: HashMap<String, String>,
-    partials: HashMap<String, String>,
+    /// Unconfirmed words by item, in a fixed order.
+    partials: BTreeMap<String, String>,
+    /// What was already used of an item that the provider has not finished yet.
+    used_early: HashMap<String, (String, u32)>,
+    /// Nobody waits for corrections any more: phrases go out as they are.
+    as_is: bool,
+    /// The user ended the session and wants the text now.
+    hurry: bool,
     inserted_upto: usize,
     full_text: String,
     outgoing: VecDeque<Outgoing>,
@@ -624,6 +690,10 @@ struct Transcript {
     sound: Option<(Vec<u8>, u32)>,
     /// Words typed into each app.
     apps: HashMap<String, i64>,
+    /// The statistics of this session, kept up to date while it runs.
+    counted: usage::Running,
+    /// Length of `out_text` when it was counted last.
+    counted_len: usize,
     commits_sent: u32,
     finals_received: u32,
     preview_notice_sent: bool,
@@ -638,7 +708,10 @@ impl Transcript {
         Self {
             order: Vec::new(),
             finals: HashMap::new(),
-            partials: HashMap::new(),
+            partials: BTreeMap::new(),
+            used_early: HashMap::new(),
+            as_is: false,
+            hurry: false,
             inserted_upto: 0,
             full_text: String::new(),
             outgoing: VecDeque::new(),
@@ -649,6 +722,8 @@ impl Transcript {
             typed_at: None,
             sound: None,
             apps: HashMap::new(),
+            counted: usage::Running::default(),
+            counted_len: 0,
             commits_sent: 0,
             finals_received: 0,
             preview_notice_sent: false,
@@ -665,6 +740,31 @@ impl Transcript {
         }
         self.partials.insert(item_id, text);
         true
+    }
+
+    /// For an item whose beginning was already used: the words after it, under an id of their own.
+    fn after_early(&self, item_id: String, text: String) -> (String, String) {
+        match self.used_early.get(&item_id) {
+            Some((said, n)) => (format!("{item_id}{EARLY}{n}"), early::rest(said, &text)),
+            None => (item_id, text),
+        }
+    }
+
+    /// Uses the unconfirmed words as they are, because the final text is late or will not come. Returns whether there
+    /// were any.
+    fn promote(&mut self) -> bool {
+        let mut any = false;
+        for (id, text) in std::mem::take(&mut self.partials) {
+            if text.trim().is_empty() || !self.on_final(id.clone(), text.trim().to_string()) {
+                continue;
+            }
+            any = true;
+            let item = id.split(EARLY).next().unwrap_or(&id).to_string();
+            let (said, n) = self.used_early.entry(item).or_default();
+            *said = format!("{said} {}", text.trim()).trim().to_string();
+            *n += 1;
+        }
+        any
     }
 
     /// Fixes the position of an item in the transcript (commit order).
@@ -792,7 +892,7 @@ async fn run_session(
     dictation.words_arrived();
     dictation.idle_stopped.store(false, Ordering::SeqCst);
     let idle_watch = ctx.idle.map(|limit| tauri::async_runtime::spawn(stop_when_idle(app.clone(), limit)));
-    let outcome = match engine {
+    let mut outcome = match engine {
         Engine::Cloud(mut p) => {
             let timeouts = Timeouts::default();
             session_loop(&host, p.as_mut(), &mut audio_rx, &mut control_rx, &mut metrics, &mut t, &mut diag, timeouts)
@@ -807,12 +907,17 @@ async fn run_session(
     // Drain any audio still queued so the capture worker can never block on a full channel.
     audio_rx.close();
     let state = app.state::<AppState>();
-    let leftover_capture = state.dictation.active.lock().ok().and_then(|mut g| g.take()).and_then(|a| a.capture);
+    // The session stays active until its last words are typed, so that cancelling can still hurry them.
+    let leftover_capture =
+        state.dictation.active.lock().ok().and_then(|mut g| g.as_mut().and_then(|a| a.capture.take()));
     if let Some(c) = leftover_capture {
         let o = tauri::async_runtime::spawn_blocking(move || c.stop()).await;
         if let Ok(o) = o {
             metrics.dropped_audio_chunks = o.dropped_chunks;
         }
+    }
+    if matches!(outcome, Ok(false)) && ctx.cancel_types && !(t.full_text.is_empty() && t.finals.is_empty()) {
+        outcome = Ok(true);
     }
     metrics.completed_ms = Some(ctx.started.elapsed().as_millis() as u64);
     metrics.utterances = t.finals_received;
@@ -836,12 +941,15 @@ async fn run_session(
     if outcome.is_ok() || !t.full_text.is_empty() {
         // Flush everything finalized (in order) for live mode; insert all for on-stop mode.
         if matches!(outcome, Ok(true)) {
-            flush_inserts(&app, &ctx, &mut t, true).await;
+            finish_phrases(&app, &ctx, &mut t, &mut control_rx).await;
             if ctx.mode == "onStop" && !t.out_text.trim().is_empty() {
                 let text = t.out_text.trim().to_string();
                 insert_with_policy(&app, &ctx, &mut t, text, None).await;
             }
         }
+    }
+    if let Ok(mut active) = state.dictation.active.lock() {
+        *active = None;
     }
     // After an error or a cancel, finals that arrived but were waiting for an earlier utterance are kept: shown and
     // saved, but not typed (B-22).
@@ -869,26 +977,9 @@ async fn run_session(
     {
         copy_to_clipboard(&app, &text);
     }
-    let mut languages: Vec<String> = Vec::new();
-    // Those the provider named, then any other found in the words: it does not name one for every phrase.
-    let found = crate::language::detect(&recognised, &ctx.expected);
-    for l in t.languages.iter().map(|l| crate::language::short(l)).chain(found) {
-        if !l.is_empty() && !languages.contains(&l) {
-            languages.push(l);
-        }
-    }
+    let languages = languages_of(&ctx, &t, &recognised);
     if !text.is_empty() {
-        let done = usage::Entry {
-            source: "dictation",
-            provider: &ctx.provider,
-            languages: &languages,
-            words: usage::word_count(&text),
-            duration_ms: ctx.started.elapsed().as_millis() as i64,
-            translated: style.translate.is_some(),
-        };
-        if let Err(e) = usage::record(&state.db, &done, &t.apps) {
-            tracing::warn!("statistics not saved: {e}");
-        }
+        count(&app, &ctx, &mut t, &languages);
     }
     if ctx.save_history && !text.is_empty() {
         let when = chrono::Local::now().format("%Y-%m-%d %H:%M");
@@ -1024,6 +1115,10 @@ trait Host: Sync {
     /// The session is ready for the first time.
     fn listening(&self);
     fn elapsed_ms(&self) -> u64;
+    /// Whether cancelling keeps and types the words recognised so far.
+    fn cancel_types(&self) -> bool {
+        true
+    }
     /// Whether the text step listens to the phrases itself.
     fn wants_sound(&self) -> bool {
         false
@@ -1074,6 +1169,9 @@ impl Host for AppHost<'_> {
     fn elapsed_ms(&self) -> u64 {
         self.ctx.started.elapsed().as_millis() as u64
     }
+    fn cancel_types(&self) -> bool {
+        self.ctx.cancel_types
+    }
     fn wants_sound(&self) -> bool {
         self.ctx.writing().smart.is_some_and(|s| s.listens())
     }
@@ -1090,12 +1188,22 @@ const MAX_DROPS: u32 = 5;
 const QUIET_AFTER_END: Duration = Duration::from_millis(1500);
 const QUIET_AFTER_EVENT: Duration = Duration::from_millis(700);
 /// The same while speech was sent whose text has not arrived. The first words can take several seconds.
-const UNANSWERED_SPEECH: Duration = Duration::from_secs(8);
+const UNANSWERED_SPEECH: Duration = Duration::from_secs(6);
 const UNANSWERED_AFTER_EVENT: Duration = Duration::from_millis(2500);
+/// After a pause the provider was asked for the final text. If it has not come after this long, the unconfirmed words are
+/// used, unless they changed a moment ago (somebody is still speaking).
+const FINAL_AFTER_PAUSE: Duration = Duration::from_millis(1400);
+const WORDS_AT_REST: Duration = Duration::from_millis(800);
+/// The same once the microphone has stopped: time for the last words to arrive and settle.
+const REST_AFTER_END: Duration = Duration::from_millis(1600);
+/// Longest wait for recognition, and then for corrections, after the user cancelled.
+const HURRY: Duration = Duration::from_millis(1800);
+const HURRY_WRITING: Duration = Duration::from_millis(1500);
+/// Longest wait for corrections of the last phrases after a normal stop.
+const LAST_WRITING: Duration = Duration::from_millis(5000);
 /// Audio kept for sending again after a broken connection.
 const REPLAY_SECS: usize = 60;
-const UNFINISHED: &str =
-    "The provider did not finalize the last words in time, so a few words may be missing. Unconfirmed text is not typed.";
+const UNFINISHED: &str = "The provider did not send the text of the last words in time, so a few words may be missing.";
 
 enum Sent {
     Pcm { loud: bool, bytes: Vec<u8> },
@@ -1252,6 +1360,10 @@ async fn session_loop<H: Host>(
     let mut opened = false;
     // The microphone has stopped; only results are awaited.
     let mut ending = false;
+    // When the speaker paused and the provider was asked for the final text.
+    let mut paused_at: Option<At> = None;
+    let mut words_at = At::now();
+    let mut ended_at = At::now();
     let mut replay = Replay::new(protocol.sample_rate(), protocol.frame_ms());
     let mut drops = 0u32;
     let mut finals_at_drop = 0u32;
@@ -1347,7 +1459,8 @@ async fn session_loop<H: Host>(
                     }
                 }
                 let now = At::now();
-                end_deadline = now + Duration::from_secs(10);
+                ended_at = now;
+                end_deadline = now + if t.hurry { HURRY } else { Duration::from_secs(8) };
                 settle_at = now + if replay.has_speech() { UNANSWERED_SPEECH } else { QUIET_AFTER_END };
                 diag.enter(LiveStage::Closing);
                 host.state("finishing", LiveStage::Closing, None);
@@ -1358,15 +1471,42 @@ async fn session_loop<H: Host>(
                 return Ok(true);
             }
             let wake = if ending {
-                Some(if quiet_end && no_partials(t) { settle_at.min(end_deadline) } else { end_deadline })
+                // Words that no longer change are as good as final.
+                let at_rest = if no_partials(t) { settle_at } else { words_at.max(ended_at) + REST_AFTER_END };
+                Some(if quiet_end { at_rest.min(end_deadline) } else { end_deadline })
             } else {
                 drain.map(|(min, max)| if no_partials(t) { min } else { max })
             };
+            let late = paused_at
+                .filter(|_| !ending && drain.is_none() && !no_partials(t))
+                .map(|at| (at + FINAL_AFTER_PAUSE).max(words_at + WORDS_AT_REST));
             tokio::select! {
                 biased;
                 Some(Control::Cancel) = control_rx.recv() => {
-                    let _ = ws.close(None).await;
-                    return Ok(false);
+                    if !host.cancel_types() {
+                        let _ = ws.close(None).await;
+                        return Ok(false);
+                    }
+                    if std::mem::replace(&mut t.hurry, true) {
+                        t.promote();
+                        let _ = tokio::time::timeout(Duration::from_millis(300), ws.close(None)).await;
+                        return Ok(true);
+                    }
+                    // The microphone stops now; what it already heard still gets its short chance.
+                    if ending {
+                        end_deadline = end_deadline.min(At::now() + HURRY);
+                    }
+                }
+                _ = tokio::time::sleep_until(late.unwrap_or_else(At::now)), if late.is_some() => {
+                    tracing::info!("the final text is late: using the words as they are");
+                    if host.wants_sound() {
+                        t.sound = Some((replay.phrase(), protocol.sample_rate()));
+                    }
+                    paused_at = None;
+                    if t.promote() {
+                        replay.settled(false);
+                        host.flush(t, false).await;
+                    }
                 }
                 msg = audio_rx.recv(), if !ending && drain.is_none() => match msg {
                     Some(AudioMsg::Pcm(bytes)) => {
@@ -1385,6 +1525,9 @@ async fn session_loop<H: Host>(
                                 send_error = ws.send(Message::Text(c.into())).await.err();
                             }
                             audio_since_commit = false;
+                        } else if let Some(m) = protocol.pause_message().filter(|_| audio_since_commit) {
+                            paused_at = Some(At::now());
+                            send_error = ws.send(Message::Text(m.into())).await.err();
                         }
                     }
                     Some(AudioMsg::End { pending_speech }) => announce_end = Some(pending_speech && audio_since_commit),
@@ -1424,7 +1567,15 @@ async fn session_loop<H: Host>(
                                     }
                                 }
                                 other => {
-                                    let is_final = matches!(other, LiveEvent::Final { .. });
+                                    let mut is_final = matches!(other, LiveEvent::Final { .. });
+                                    if let LiveEvent::Final { item_id, text } = &other {
+                                        paused_at = None;
+                                        // Everything in it was used already: the audio after it belongs to new words.
+                                        let (_, rest) = t.after_early(item_id.clone(), text.clone());
+                                        is_final = !t.used_early.contains_key(item_id) || !rest.is_empty();
+                                    } else if matches!(other, LiveEvent::Partial { .. }) {
+                                        words_at = At::now();
+                                    }
                                     if is_final && host.wants_sound() && !protocol.client_commits() {
                                         t.sound = Some((replay.phrase(), protocol.sample_rate()));
                                     }
@@ -1468,11 +1619,16 @@ async fn session_loop<H: Host>(
                 },
                 _ = t.formatted() => host.flush(t, false).await,
                 _ = tokio::time::sleep_until(wake.unwrap_or_else(At::now)), if wake.is_some() => {
-                    let unfinished = !no_partials(t) || t.finals_received < t.commits_sent;
-                    if ending && (unfinished || protocol.finishes_explicitly()) {
-                        host.notice("warning", UNFINISHED);
-                        t.partials.clear();
+                    if ending {
+                        if host.wants_sound() && !no_partials(t) {
+                            t.sound = Some((replay.phrase(), protocol.sample_rate()));
+                        }
+                        let used = t.promote();
+                        if !t.hurry && !used && (t.finals_received < t.commits_sent || protocol.finishes_explicitly()) {
+                            host.notice("warning", UNFINISHED);
+                        }
                     }
+                    let unfinished = !no_partials(t) || t.finals_received < t.commits_sent;
                     let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
                     if ending {
                         return Ok(true);
@@ -1507,12 +1663,17 @@ async fn session_loop<H: Host>(
                 if !can_recover(e.kind) || diag.reconnects > MAX_RECONNECTS {
                     return Err(AppError::Provider(e));
                 }
+                if t.hurry {
+                    t.promote();
+                    return Ok(true);
+                }
                 // After the microphone stopped, the user is waiting: try less often.
                 if drops > if ending { 2 } else { MAX_DROPS } {
                     if ending && matches!(e.kind, ProviderErrorKind::Closed | ProviderErrorKind::SessionExpired) {
                         // The provider has nothing more to say; what was confirmed is kept.
-                        host.notice("warning", UNFINISHED);
-                        t.partials.clear();
+                        if !t.promote() {
+                            host.notice("warning", UNFINISHED);
+                        }
                         return Ok(true);
                     }
                     return Err(AppError::Provider(e));
@@ -1524,6 +1685,7 @@ async fn session_loop<H: Host>(
                 // The audio is sent again, so the old server-side session must not be continued.
                 protocol.forget_resume();
                 t.drop_unfinished();
+                paused_at = None;
                 host.state(if ending { "finishing" } else { "listening" }, LiveStage::Reconnecting, None);
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_millis(200 << drops.min(5))) => {}
@@ -1561,6 +1723,7 @@ async fn local_loop<H: Host>(
     let mut ready = false;
     let mut waiting: Option<AudioMsg> = None;
     let mut shown_lag = 0u64;
+    let mut give_up: Option<tokio::time::Instant> = None;
     loop {
         let queue = tx.clone();
         let reserve = async {
@@ -1571,7 +1734,17 @@ async fn local_loop<H: Host>(
         };
         tokio::select! {
             biased;
-            Some(Control::Cancel) = control_rx.recv() => return Ok(false),
+            Some(Control::Cancel) = control_rx.recv() => {
+                if !host.cancel_types() || !ready {
+                    return Ok(false);
+                }
+                let now = tokio::time::Instant::now();
+                give_up = Some(if std::mem::replace(&mut t.hurry, true) { now } else { now + HURRY });
+            }
+            _ = tokio::time::sleep_until(give_up.unwrap_or_else(tokio::time::Instant::now)), if give_up.is_some() => {
+                t.promote();
+                return Ok(true);
+            }
             ev = ev_rx.recv() => match ev {
                 Some(LiveEvent::Ready) => {
                     ready = true;
@@ -1618,6 +1791,7 @@ async fn local_loop<H: Host>(
 async fn handle_event<H: Host>(host: &H, metrics: &mut LatencyMetrics, t: &mut Transcript, ev: LiveEvent) {
     match ev {
         LiveEvent::Partial { item_id, text } => {
+            let (item_id, text) = t.after_early(item_id, text);
             if !t.on_partial(item_id.clone(), text.clone()) {
                 return;
             }
@@ -1626,6 +1800,12 @@ async fn handle_event<H: Host>(host: &H, metrics: &mut LatencyMetrics, t: &mut T
         }
         LiveEvent::Committed { item_id } => t.on_committed(item_id),
         LiveEvent::Final { item_id, text } => {
+            let early = t.used_early.contains_key(&item_id);
+            let (item_id, text) = t.after_early(item_id, text);
+            if early && text.is_empty() {
+                t.partials.remove(&item_id);
+                return;
+            }
             if !t.on_final(item_id, text) {
                 return;
             }
@@ -1646,7 +1826,48 @@ async fn handle_event<H: Host>(host: &H, metrics: &mut LatencyMetrics, t: &mut T
 /// inserts them. Stops at the first item whose final text has not arrived yet.
 /// Finals are shown (app, widget snapshot) in the same order as they are typed, not in arrival order: a provider
 /// may finish a later utterance first.
+///
+/// Phrases that are still being corrected stay in `t.outgoing`, unless `t.as_is` is set.
 async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, finishing: bool) {
+    type_ready(app, ctx, t, finishing).await;
+    if t.out_text.len() > t.counted_len {
+        // The newest words are enough to see the languages while the session runs; at its end all of them are read.
+        let newest: Vec<char> = t.full_text.chars().rev().take(1500).collect();
+        let languages = languages_of(ctx, t, &newest.into_iter().rev().collect::<String>());
+        count(app, ctx, t, &languages);
+    }
+}
+
+/// Those the provider named, then any other found in the words: it does not name one for every phrase.
+fn languages_of(ctx: &SessionCtx, t: &Transcript, text: &str) -> Vec<String> {
+    let mut languages: Vec<String> = Vec::new();
+    let found = crate::language::detect(text, &ctx.expected);
+    for l in t.languages.iter().map(|l| crate::language::short(l)).chain(found) {
+        if !l.is_empty() && !languages.contains(&l) {
+            languages.push(l);
+        }
+    }
+    languages
+}
+
+/// Brings the statistics of this session up to date.
+fn count(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, languages: &[String]) {
+    t.counted_len = t.out_text.len();
+    let so_far = usage::Entry {
+        source: "dictation",
+        provider: &ctx.provider,
+        languages,
+        words: usage::word_count(&t.out_text),
+        duration_ms: ctx.started.elapsed().as_millis() as i64,
+        translated: ctx.writing().style.translate.is_some(),
+    };
+    match t.counted.update(&app.state::<AppState>().db, &so_far, &t.apps) {
+        Ok(()) => events::emit_visible(app, events::USAGE_CHANGED, ()),
+        Err(e) => tracing::warn!("statistics not saved: {e}"),
+    }
+}
+
+async fn type_ready(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, finishing: bool) {
     // What was written last, as the reader sees it; what was recognised, while phrases are still being worked on.
     let mut before = if t.outgoing.is_empty() { t.out_text.clone() } else { t.full_text.clone() };
     let ready = t.take_ready(finishing);
@@ -1663,15 +1884,7 @@ async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, fi
             t.outgoing.push_back(Outgoing { item_id, text: style.on_this_pc(&heard), goes_on, formatting });
         }
     }
-    loop {
-        let Some(r) = t.next_out(false) else {
-            if finishing && !t.outgoing.is_empty() {
-                // Each phrase has its own time limit, and they are formatted at the same time.
-                t.formatted().await;
-                continue;
-            }
-            break;
-        };
+    while let Some(r) = t.next_out(t.as_is) {
         show_final(app, ctx, &r);
         if ctx.mode == "live" {
             t.queue_typing(&r);
@@ -1692,6 +1905,24 @@ async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, fi
     }
     if finishing {
         t.insertion_failed = true;
+    }
+}
+
+/// The end of a session: types every phrase as soon as it is corrected, and the rest as it was recognised when the time is
+/// up or the user cancels again.
+async fn finish_phrases(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, control: &mut mpsc::Receiver<Control>) {
+    let limit = tokio::time::Instant::now() + if t.hurry { HURRY_WRITING } else { LAST_WRITING };
+    loop {
+        flush_inserts(app, ctx, t, true).await;
+        if t.outgoing.is_empty() {
+            return;
+        }
+        let in_time = tokio::select! {
+            _ = t.formatted() => true,
+            _ = tokio::time::sleep_until(limit) => false,
+            Some(Control::Cancel) = control.recv() => false,
+        };
+        t.as_is |= !in_time;
     }
 }
 
@@ -1955,6 +2186,7 @@ mod tests {
     struct TestHost {
         log: Mutex<Vec<String>>,
         typed: Mutex<Vec<String>>,
+        throw_away: bool,
     }
     impl TestHost {
         fn has(&self, s: &str) -> bool {
@@ -1975,6 +2207,9 @@ mod tests {
             self.log.lock().unwrap().push(format!("partial {text}"));
         }
         fn listening(&self) {}
+        fn cancel_types(&self) -> bool {
+            !self.throw_away
+        }
         fn elapsed_ms(&self) -> u64 {
             1
         }
@@ -2270,6 +2505,101 @@ mod tests {
 
         push(&mut r, loud(), 2000);
         assert!(r.bytes <= 16_000 * 2 * REPLAY_SECS, "memory is bounded");
+    }
+
+    /// Gemini can take many seconds to close a phrase by itself; after a pause the words must not wait for that.
+    #[tokio::test]
+    async fn after_a_pause_the_words_are_used_even_when_the_final_text_is_late() {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(50);
+        let (_c, crx) = mpsc::channel(1);
+        let server = tokio::spawn(async move {
+            let (mut ws, _) = accept(&l).await;
+            read_until(&mut ws, "audioStreamEnd").await;
+            // The first phrase is finalized at once, as documented.
+            ws.send(interim("first phra")).await.unwrap();
+            ws.send(fin("First phrase.")).await.unwrap();
+            read_until(&mut ws, "audioStreamEnd").await;
+            ws.send(interim("second phrase is not here")).await.unwrap();
+            // Silence from the server; then the text of the old and the new words together.
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            ws.send(interim("second phrase is now here and then")).await.unwrap();
+            ws.send(fin("Second phrase is now here, and then more.")).await.unwrap();
+            ws.send(fin("Third.")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        let host = Arc::new(TestHost::default());
+        let watching = host.clone();
+        let feeder = tokio::spawn(async move {
+            for m in [loud(), loud(), loud(), AudioMsg::Commit, loud(), loud(), loud(), AudioMsg::Commit] {
+                tx.send(m).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(2000)).await;
+            let early = watching.typed();
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            tx.send(AudioMsg::End { pending_speech: true }).await.unwrap();
+            early
+        });
+        let (r, _, _) = run_gemini(url, &host, rx, crx).await;
+        assert!(r.unwrap());
+        assert_eq!(feeder.await.unwrap(), "First phrase. second phrase is not here", "typed without the final text");
+        assert_eq!(host.typed(), "First phrase. second phrase is not here and then more. Third.", "nothing twice");
+        assert!(!host.has("warning"));
+        server.await.unwrap();
+    }
+
+    async fn cancelled(host: &TestHost) -> (bool, Duration) {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(50);
+        let (c, crx) = mpsc::channel(1);
+        tokio::spawn(async move {
+            let (mut ws, _) = accept(&l).await;
+            ws.send(fin("Confirmed.")).await.unwrap();
+            ws.send(interim("not confirmed yet")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+        });
+        let (started, stopper) = (Arc::new(Mutex::new(Instant::now())), tx.clone());
+        let at = started.clone();
+        tokio::spawn(async move {
+            for _ in 0..5 {
+                let _ = tx.send(loud()).await;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            *at.lock().unwrap() = Instant::now();
+            c.send(Control::Cancel).await.unwrap();
+            let _ = stopper.send(AudioMsg::End { pending_speech: true }).await;
+        });
+        let (r, _, _) = run_gemini(url, host, rx, crx).await;
+        let took = started.lock().unwrap().elapsed();
+        (r.unwrap(), took)
+    }
+
+    #[tokio::test]
+    async fn cancelling_types_the_words_recognised_so_far() {
+        let host = TestHost::default();
+        let (finished, took) = cancelled(&host).await;
+        host.flush(&mut Transcript::new(), true).await;
+        assert!(finished && took < Duration::from_millis(2600), "{took:?}");
+        assert!(host.has("finishing/Closing"));
+        let host = TestHost { throw_away: true, ..Default::default() };
+        let (finished, took) = cancelled(&host).await;
+        assert!(!finished && took < Duration::from_millis(500), "the old behaviour can be chosen");
+    }
+
+    #[test]
+    fn unconfirmed_words_are_used_once() {
+        let mut t = Transcript::new();
+        t.on_partial(id("g0"), "hello wor".into());
+        assert!(t.promote());
+        assert_eq!(ready(&mut t, true), vec!["hello wor".to_string()]);
+        assert!(!t.promote(), "nothing is left");
+        // The provider goes on with the same item.
+        assert_eq!(t.after_early(id("g0"), "Hello world and".into()), (id("g0~1"), "and".into()));
+        t.on_partial(id("g0~1"), "and you".into());
+        assert!(t.promote());
+        assert_eq!(t.after_early(id("g0"), "Hello world and you.".into()), (id("g0~2"), String::new()));
+        assert_eq!(t.after_early(id("g1"), "New.".into()), (id("g1"), "New.".into()));
     }
 
     #[tokio::test]

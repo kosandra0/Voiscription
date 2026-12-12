@@ -15,6 +15,67 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.5.0",
+    build: 13,
+    date: "2026-12-12",
+    title: "Every language in its own letters, files that go on at a limit, a guide",
+    added: [
+      "Guide: a page of its own that explains everything, from the first sentence to every setting, with a search. Open it from the sidebar or from the tray icon.",
+      "Correct and translate with: let your ChatGPT plan, Claude or another provider correct and translate what you dictate and your files, whoever recognises the speech. Only text goes there, never your voice. This also works after offline models.",
+      "Files with gemini-transcribe-1, Google's new model for recordings: speakers, the time of every word for SRT and VTT subtitles, and a free limit of its own. The page offers it with one click.",
+      "The menu of the tray icon has the app's theme and rounded corners, works with the keyboard, and opens the widget, the guide and the settings.",
+      "No internet connection: a message tells you at once that the AI providers cannot work, and offers the speech models on this PC if you have one. Another one tells you when you are connected again.",
+      "Shortcuts with all keys of the number pad (such as Alt and the dot), and with media and volume keys.",
+    ],
+    improved: [
+      "When a Gemini model is at its limit, a file goes on with the next one and the queue says so. Limits per minute are waited out. If everything is used up for the day, the message says when to press Retry.",
+      "Retry uses the provider you have chosen by then, so a file that stopped at a limit can go on with another one.",
+      "Everyday words such as \"You\" or \"Then\" are no longer learned as names. They were sent as hints and could make the recogniser hear them too often.",
+      "With Gemini, the app no longer suggests naming several languages: it recognises mixed speech better without a list.",
+    ],
+    fixed: [
+      "With Original script, Hindi words inside an English sentence, or at the end of a text, stayed in English letters. Each phrase is now checked, and asked about once more if letters are still wrong.",
+      "A single English word came out in Hindi letters in the middle of an English sentence, for example \"the\".",
+    ],
+    known: [
+      "gemini-transcribe-1 and correcting phrases with a ChatGPT plan or Claude were tested with simulated answers, not with a real account.",
+      "A ChatGPT plan cannot transcribe audio, because OpenAI does not allow that in other apps. Signing in with a Claude plan is not possible, because Anthropic does not permit it; Claude needs an API key.",
+    ],
+  },
+  {
+    version: "1.4.0",
+    build: 12,
+    date: "2026-12-12",
+    title: "Text comes sooner, cancel keeps your words, translations in the Library",
+    added: [
+      "Translate any transcript in the Library, for example a call recorded in Hindi, into 58 languages. Buttons above the text switch between the original and each translation. You can correct, copy and export a translation.",
+      "Recordings in the Recording Studio have a button that opens their transcript.",
+      "Your own key to end voice typing at once, instead of Esc: a single key such as Pause or F8, or a combination. It is taken only while voice typing runs.",
+      "Size of the floating widget, from 60 to 130 percent. It is now a little smaller.",
+      "Statistics count while you speak, and have two new views: the last hour and today.",
+      "Continue with ChatGPT: sign in with your ChatGPT account and use your plan for AI enhancement and translations in the Library, without an API key. OpenAI allows text only, so voice typing and audio files still need another provider.",
+      "Best quality first: let your chosen text model correct each phrase before the quick one is asked. Off by default, because it is slower.",
+    ],
+    improved: [
+      "Voice typing tells Gemini when you pause, so the last sentence no longer waits until you speak again. If the text model is slow, a second one is asked too, and after about 4 seconds the phrase is typed without corrections.",
+      "Cancelling types the words recognised so far, at once. Cancel again to stop all waiting. You can change this back under Voice Typing.",
+      "Quotation marks for what somebody said, and punctuation that follows your tone, have clearer rules. Misheard small words such as \"not\" for \"now\" are checked against the sentence.",
+      "Labels that appear when you point at a button, and all questions such as \"Delete?\", have the colours of the theme.",
+      "Pages and the sidebar glide into place, also on slower PCs. Only the graphics card works for it.",
+    ],
+    fixed: [
+      "The yellow message \"Smart formatting pauses for a minute\" came again and again when a model reached its limit. Voiscrption now remembers which model is at its limit, uses another one, and tells you at most once an hour.",
+      "The widget could stay at \"Connecting\" and show no time when it opened for the first time.",
+      "While finishing, words shown in the widget were sometimes not typed.",
+      "The right-click menu of the built-in browser (Back, Refresh, Save as, Print) is gone.",
+      "The microphone has a higher priority, so a busy PC loses less sound.",
+    ],
+    known: [
+      "The sign-in with ChatGPT is a preview by OpenAI and has not been tried with a real account yet.",
+      "How soon the text appears depends on Gemini. The new way was tested with simulated answers, not measured with a real account.",
+    ],
+  },
+  {
     version: "1.3.0",
     build: 11,
     date: "2026-12-12",

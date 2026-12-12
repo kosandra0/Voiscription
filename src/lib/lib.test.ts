@@ -1,7 +1,8 @@
 import { formatSpan, joinPhrase, speakersOf } from "./formatting";
 import { describe, expect, it } from "vitest";
 import { exportFileName, findMatches, formatBytes, formatDuration, hintCodes, jobEstimate, levelToUnit, tailText, wordCount } from "./formatting";
-import { acceleratorFromEvent } from "./shortcut";
+import { acceleratorFromEvent, prettyShortcut } from "./shortcut";
+import { place } from "./tooltips";
 import { apiKeySchema, settingsSchema } from "./validation";
 
 const ev = (over: Partial<Parameters<typeof acceleratorFromEvent>[0]>) => ({
@@ -71,16 +72,90 @@ describe("widget tail text", () => {
   });
 });
 
+describe("hover labels", () => {
+  const view = { width: 1000, height: 600 };
+  const tip = { width: 120, height: 30 };
+  it("stay inside the window", () => {
+    expect(place({ left: 100, top: 100, width: 40, height: 20 }, tip, view)).toEqual({ left: 60, top: 128 });
+    expect(place({ left: 980, top: 580, width: 20, height: 20 }, tip, view)).toEqual({ left: 876, top: 542 });
+    expect(place({ left: 0, top: 0, width: 20, height: 20 }, tip, view).left).toBe(4);
+    // Beside the icons of the narrow sidebar.
+    expect(place({ left: 12, top: 100, width: 40, height: 40 }, tip, view, true)).toEqual({ left: 60, top: 105 });
+  });
+});
+
 describe("shortcut recorder", () => {
+  it("lets a key that types nothing stand alone only as the cancel key", () => {
+    const esc = ev({ key: "Escape", code: "Escape" });
+    expect(acceleratorFromEvent(esc, true)).toBe("Escape");
+    expect(acceleratorFromEvent(esc)).toHaveProperty("error");
+    expect(acceleratorFromEvent(ev({ key: "a", code: "KeyA" }), true)).toHaveProperty("error");
+    expect(acceleratorFromEvent(ev({ key: "x", code: "KeyX", ctrlKey: true, altKey: true }), true)).toBe("Ctrl+Alt+X");
+  });
+
   it("builds accelerators", () => {
     expect(acceleratorFromEvent(ev({ key: " ", code: "Space", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+Space");
     expect(acceleratorFromEvent(ev({ key: "v", code: "KeyV", ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+V");
     expect(acceleratorFromEvent(ev({ key: "F9", code: "F9" }))).toBe("F9");
     expect(acceleratorFromEvent(ev({ key: "Control", code: "ControlLeft", ctrlKey: true }))).toBeNull();
   });
+  it("takes the keys of the number pad and media keys", () => {
+    const dot = acceleratorFromEvent(ev({ key: ".", code: "NumpadDecimal", altKey: true }));
+    expect(dot).toBe("Alt+NumpadDecimal");
+    expect(prettyShortcut(dot as string)).toEqual(["Alt", "Num ."]);
+    expect(prettyShortcut("Ctrl+Numpad7")).toEqual(["Ctrl", "Num 7"]);
+    expect(acceleratorFromEvent(ev({ key: "+", code: "NumpadAdd", ctrlKey: true }))).toBe("Ctrl+NumpadAdd");
+    expect(acceleratorFromEvent(ev({ key: ".", code: "NumpadDecimal" }))).toHaveProperty("error");
+    expect(acceleratorFromEvent(ev({ key: "MediaPlayPause", code: "MediaPlayPause" }))).toBe("MediaPlayPause");
+  });
   it("rejects unusable combinations", () => {
     expect(acceleratorFromEvent(ev({}))).toHaveProperty("error");
     expect(acceleratorFromEvent(ev({ shiftKey: true }))).toHaveProperty("error");
+  });
+});
+
+describe("guide", async () => {
+  const { GUIDE, searchGuide, topicText } = await import("./guide");
+  const topics = GUIDE.flatMap((s) => s.topics);
+  it("explains every part and uses only known shortcut names", () => {
+    expect(new Set(GUIDE.map((s) => s.id)).size).toBe(GUIDE.length);
+    for (const t of topics) {
+      expect(t.text || t.steps || t.points, t.title).toBeTruthy();
+      for (const name of topicText(t).match(/\{\w+\}/g) ?? []) expect(["{toggle}", "{talk}", "{widget}", "{cancel}"]).toContain(name);
+    }
+    const pages = new Set(topics.map((t) => t.go?.page));
+    for (const page of ["voice", "studio", "files", "library", "enhance", "statistics", "providers", "settings"] as const) expect(pages).toContain(page);
+  });
+  it("finds topics by any of their words", () => {
+    expect(searchGuide("")).toBe(GUIDE);
+    expect(searchGuide("quota").flatMap((s) => s.topics.map((t) => t.title))).toEqual(["A file stops with a limit or quota message"]);
+    expect(searchGuide("library").find((s) => s.id === "library")?.topics.length).toBe(GUIDE.find((s) => s.id === "library")?.topics.length);
+    expect(searchGuide("xyzzy")).toEqual([]);
+  });
+});
+
+describe("no internet connection", async () => {
+  const { offlineMessage } = await import("./connection");
+  type Args = Parameters<typeof offlineMessage>;
+  const ai = (live: string, file: string) => ({ liveProvider: live, fileProvider: file }) as Args[0];
+  const local = (installed: boolean) => ({ engineInstalled: true, models: [{ id: "en", installed }] }) as unknown as Args[1];
+  it("says what cannot work and offers the offline model only if there is one", () => {
+    const m = offlineMessage(ai("gemini", "gemini"), local(true));
+    expect(m.canSwitch).toBe(true);
+    expect(m.text).toContain("voice typing and transcribing files");
+    expect(offlineMessage(ai("gemini", "local"), local(false))).toMatchObject({ canSwitch: false, text: expect.stringContaining("download a speech model") });
+    expect(offlineMessage(ai("local", "local"), local(true))).toMatchObject({ canSwitch: false, text: expect.stringContaining("go on with your offline") });
+    expect(offlineMessage(ai("gemini", "gemini"), null).canSwitch).toBe(false);
+  });
+});
+
+describe("who corrects and translates", async () => {
+  const { writerOf } = await import("./providerState");
+  it("is the provider that transcribes unless another one is chosen", () => {
+    const s = { ai: { liveProvider: "gemini", fileProvider: "local" }, voice: { writer: "" }, media: { writer: "chatgpt" } } as unknown as Parameters<typeof writerOf>[0];
+    expect([writerOf(s, "voice"), writerOf(s, "media")]).toEqual(["gemini", "chatgpt"]);
+    s.media.writer = "";
+    expect(writerOf(s, "media")).toBe("local");
   });
 });
 

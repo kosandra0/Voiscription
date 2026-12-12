@@ -3,6 +3,15 @@
 use crate::error::{AppError, AppResult};
 use crate::storage::transcripts::TranscriptDetail;
 
+/// The transcript as it reads in one of its translations, for TXT and Markdown.
+pub fn translated(mut t: TranscriptDetail, language: &str) -> AppResult<TranscriptDetail> {
+    let found = t.translations.iter().find(|x| x.language == language).map(|x| x.text.clone());
+    t.enhanced_text = Some(found.ok_or_else(|| AppError::NotFound("Translation not found".into()))?);
+    t.selected_text_version = format!("translation:{language}");
+    t.has_timestamps = false;
+    Ok(t)
+}
+
 pub fn render(t: &TranscriptDetail, format: &str) -> AppResult<String> {
     match format {
         "txt" => Ok(format!("{}\n", t.selected_text().trim_end())),
@@ -36,6 +45,9 @@ fn markdown(t: &TranscriptDetail) -> String {
     }
     if let Some(d) = t.duration_ms {
         s.push_str(&format!("- **Duration:** {}\n", clock(d, false)));
+    }
+    if let Some((name, _)) = t.selected_text_version.strip_prefix("translation:").and_then(crate::language::target) {
+        s.push_str(&format!("- **Translated into:** {name}\n"));
     }
     s.push_str(&format!("- **Provider / model:** {} / {}\n", t.provider, t.model));
     if let Some(l) = &t.detected_language {
@@ -115,6 +127,7 @@ mod tests {
             is_favorite: false,
             folder: None,
             segments,
+            translations: Vec::new(),
             has_timestamps: has,
         }
     }

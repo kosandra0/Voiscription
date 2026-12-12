@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { Question } from "./lib/ask";
 import {
   api,
   errorMessage,
@@ -13,7 +14,7 @@ import {
   type ShortcutResult,
 } from "./lib/tauri";
 
-export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates" | "statistics";
+export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates" | "guide" | "statistics";
 
 export interface Toast {
   id: number;
@@ -41,6 +42,14 @@ interface Store {
   toasts: Toast[];
   libraryVersion: number;
   closePrompt: boolean;
+  online: boolean;
+  /** The user closed the message about the missing connection. */
+  offlineSeen: boolean;
+  /** A yes/no question on screen (see lib/ask.ts). */
+  question: Question | null;
+  /** Lives here so a translation keeps its progress after the page is left. */
+  translating: { id: string; language: string; done: number; total: number } | null;
+  translate: (id: string, language: string) => Promise<boolean>;
   go: (page: Page, libraryOpenId?: string | null) => void;
   toast: (level: Toast["level"], message: string) => void;
   dismissToast: (id: number) => void;
@@ -73,6 +82,27 @@ export const useStore = create<Store>((set, get) => ({
   toasts: [],
   libraryVersion: 0,
   closePrompt: false,
+  online: true,
+  offlineSeen: false,
+  question: null,
+  translating: null,
+  translate: async (id, language) => {
+    if (get().translating) {
+      get().toast("info", "Another translation is still running.");
+      return false;
+    }
+    set({ translating: { id, language, done: 0, total: 0 } });
+    try {
+      const kept = await api.translateTranscript(id, language);
+      get().toast(kept ? "warning" : "success", kept ? `Translated, except for ${kept === 1 ? "one part" : `${kept} parts`} that stayed as they were. Translate again to retry.` : "Translated");
+      return true;
+    } catch (e) {
+      get().toast("error", errorMessage(e));
+      return false;
+    } finally {
+      set({ translating: null });
+    }
+  },
   go: (page, libraryOpenId = null) => set({ page, libraryOpenId }),
   toast: (level, message) => {
     const id = ++toastId;
@@ -92,7 +122,7 @@ export const useStore = create<Store>((set, get) => ({
       api.localStatus(),
       api.registerShortcuts().catch(() => [] as ShortcutResult[]),
     ]);
-    set({ settings, appInfo, providers, recording, jobs, registry, local, shortcutProblems: shortcuts.filter((r) => !r.ok) });
+    set({ settings, appInfo, online: appInfo.online, providers, recording, jobs, registry, local, shortcutProblems: shortcuts.filter((r) => !r.ok) });
   },
   refreshProviders: async () => {
     try {

@@ -16,6 +16,8 @@ pub enum SecretProvider {
     Qwen,
     Groq,
     Openrouter,
+    /// Not a key: the sign-in with a ChatGPT account (see transcription/chatgpt.rs).
+    Chatgpt,
 }
 
 impl SecretProvider {
@@ -27,6 +29,7 @@ impl SecretProvider {
             "qwen" => Ok(Self::Qwen),
             "groq" => Ok(Self::Groq),
             "openrouter" => Ok(Self::Openrouter),
+            "chatgpt" => Ok(Self::Chatgpt),
             _ => Err(AppError::Validation(format!("Unknown provider '{s}'"))),
         }
     }
@@ -38,10 +41,11 @@ impl SecretProvider {
             Self::Qwen => "qwen",
             Self::Groq => "groq",
             Self::Openrouter => "openrouter",
+            Self::Chatgpt => "chatgpt",
         }
     }
-    pub fn all() -> [SecretProvider; 6] {
-        [Self::Openai, Self::Gemini, Self::Anthropic, Self::Qwen, Self::Groq, Self::Openrouter]
+    pub fn all() -> [SecretProvider; 7] {
+        [Self::Openai, Self::Gemini, Self::Anthropic, Self::Qwen, Self::Groq, Self::Openrouter, Self::Chatgpt]
     }
 }
 
@@ -58,11 +62,18 @@ pub fn validate_key_shape(key: &str) -> AppResult<String> {
 }
 
 pub fn store_key(provider: SecretProvider, key: &str) -> AppResult<()> {
+    if provider == SecretProvider::Chatgpt {
+        return Err(AppError::Validation("ChatGPT uses a sign-in, not a key.".into()));
+    }
     let key = validate_key_shape(key)?;
     imp::write(&target(provider.as_str()), &key)
 }
 
 pub fn read_key(provider: SecretProvider) -> AppResult<Option<String>> {
+    if provider == SecretProvider::Chatgpt {
+        // The requests get their token themselves; callers only need to know that there is a sign-in.
+        return Ok(crate::transcription::chatgpt::signed_in().then(String::new));
+    }
     imp::read(&target(provider.as_str()))
 }
 
@@ -72,6 +83,40 @@ pub fn delete_key(provider: SecretProvider) -> AppResult<()> {
 
 pub fn has_key(provider: SecretProvider) -> bool {
     matches!(read_key(provider), Ok(Some(_)))
+}
+
+/// Windows takes up to 2,560 bytes per entry; a sign-in can be longer.
+const PIECE: usize = 2400;
+
+fn piece(name: &str, i: usize) -> String {
+    format!("Voiscrption/sign-in/{name}/{i}")
+}
+
+/// Stores a secret of any length in as many entries as it needs.
+pub fn store_long(name: &str, secret: &str) -> AppResult<()> {
+    if !secret.is_ascii() {
+        return Err(AppError::Credential("unexpected characters in the sign-in".into()));
+    }
+    let mut n = 0;
+    for part in secret.as_bytes().chunks(PIECE) {
+        imp::write(&piece(name, n), std::str::from_utf8(part).unwrap_or_default())?;
+        n += 1;
+    }
+    while imp::read(&piece(name, n))?.is_some() {
+        imp::delete(&piece(name, n))?;
+        n += 1;
+    }
+    Ok(())
+}
+
+pub fn read_long(name: &str) -> AppResult<Option<String>> {
+    let mut all = String::new();
+    let mut n = 0;
+    while let Some(part) = imp::read(&piece(name, n))? {
+        all.push_str(&part);
+        n += 1;
+    }
+    Ok((n > 0).then_some(all))
 }
 
 pub fn require_key(provider: SecretProvider) -> AppResult<String> {
@@ -176,6 +221,20 @@ mod tests {
         assert!(validate_key_shape("short").is_err());
         assert!(validate_key_shape("sk-abc def ghi jkl mno pqr").is_err());
         assert_eq!(validate_key_shape("  sk-0123456789abcdefXYZ  ").unwrap(), "sk-0123456789abcdefXYZ");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn long_secrets_are_split() {
+        let name = format!("test-{}", uuid::Uuid::new_v4());
+        assert_eq!(read_long(&name).unwrap(), None);
+        let long: String = ('a'..='z').cycle().take(6000).collect();
+        store_long(&name, &long).unwrap();
+        assert_eq!(read_long(&name).unwrap(), Some(long));
+        store_long(&name, "short").unwrap();
+        assert_eq!(read_long(&name).unwrap().as_deref(), Some("short"));
+        store_long(&name, "").unwrap();
+        assert_eq!(read_long(&name).unwrap(), None);
     }
 
     /// Round-trips a dummy value through the real Windows Credential Manager under a unique

@@ -36,7 +36,8 @@ pub struct StreamTarget {
     pub rate: u32,
     pub frame_ms: u32,
     pub tx: tokio::sync::mpsc::Sender<AudioMsg>,
-    pub vad: bool,
+    /// Finds the pauses between phrases; `AudioMsg::Commit` is sent at each.
+    pub vad: Option<Vad>,
 }
 
 pub type LevelFn = Box<dyn Fn(f32, f32) + Send + 'static>;
@@ -248,9 +249,15 @@ fn build_stream(
             let open = |config: &cpal::StreamConfig| {
                 let tx = data_tx.clone();
                 let dropped = dropped.clone();
+                let mut first = true;
                 device.build_input_stream(
                     config.clone(),
-                    move |data: &[$t], _: &cpal::InputCallbackInfo| push_mono::<$t>(data, channels, &tx, &dropped),
+                    move |data: &[$t], _: &cpal::InputCallbackInfo| {
+                        if std::mem::take(&mut first) {
+                            prefer_this_thread();
+                        }
+                        push_mono::<$t>(data, channels, &tx, &dropped)
+                    },
                     err_fn.clone(),
                     None,
                 )
@@ -277,12 +284,30 @@ fn build_stream(
     Ok((stream, CaptureInfo { device_name, sample_rate, channels, fell_back_to_default: fell_back }))
 }
 
-/// Real-time callback body: downmix to mono and hand off. Never blocks.
+/// Asks Windows to run the calling thread like those of audio programs, so that a busy PC does not make holes in the sound.
+fn prefer_this_thread() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            AvSetMmThreadCharacteristicsW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+        };
+        let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+        let mut index = 0u32;
+        // SAFETY: a null-terminated name and a live counter; the calling thread's own pseudo handle.
+        unsafe {
+            if AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index).is_null() {
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+            }
+        }
+    }
+}
+
 /// Stream errors that do not end capture.
 pub fn is_transient(kind: cpal::ErrorKind) -> bool {
     matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged)
 }
 
+/// Real-time callback body: downmix to mono and hand off. Never blocks.
 fn push_mono<T>(data: &[T], channels: u16, tx: &SyncSender<Vec<f32>>, dropped: &AtomicU64)
 where
     T: Sample,
@@ -319,14 +344,13 @@ struct StreamFeeder {
 }
 
 impl StreamFeeder {
-    fn new(target: StreamTarget, in_rate: u32) -> Self {
+    fn new(mut target: StreamTarget, in_rate: u32) -> Self {
         let frame_samples = (target.rate as usize * target.frame_ms as usize) / 1000;
-        let vad = if target.vad { Some(Vad::new(target.rate)) } else { None };
         StreamFeeder {
             resampler: Resampler::new(in_rate, target.rate),
             pending: Vec::with_capacity(frame_samples * 2),
             frame_samples: frame_samples.max(1),
-            vad,
+            vad: target.vad.take(),
             scratch: Vec::with_capacity(4096),
             closed: false,
             target,

@@ -60,6 +60,8 @@ pub struct ProviderError {
     pub kind: ProviderErrorKind,
     /// Human readable, secret-free. Provider messages are truncated and keys scrubbed.
     pub message: String,
+    /// How long the provider asks to wait after a limit was reached, if it says so.
+    pub wait: Option<std::time::Duration>,
 }
 
 impl std::fmt::Display for ProviderError {
@@ -73,6 +75,7 @@ impl std::error::Error for ProviderError {}
 pub fn display_name(provider: &str) -> &str {
     match provider {
         "openai" => "OpenAI",
+        "chatgpt" => "ChatGPT",
         "gemini" => "Google Gemini",
         "anthropic" => "Anthropic Claude",
         "qwen" => "Qwen Cloud",
@@ -85,7 +88,7 @@ pub fn display_name(provider: &str) -> &str {
 
 impl ProviderError {
     pub fn new(provider: &str, kind: ProviderErrorKind, message: impl Into<String>) -> Self {
-        ProviderError { provider: provider.to_string(), kind, message: message.into() }
+        ProviderError { provider: provider.to_string(), kind, message: message.into(), wait: None }
     }
 
     pub fn not_configured(provider: &str) -> Self {
@@ -133,7 +136,8 @@ impl ProviderError {
             _ => (ProviderErrorKind::BadRequest, "Unexpected response from the provider"),
         };
         let message = if detail.is_empty() { format!("{prefix}.") } else { format!("{prefix}: {detail}") };
-        ProviderError::new(provider, kind, message)
+        let wait = if status == 429 { wait_of(body) } else { None };
+        ProviderError { wait, ..ProviderError::new(provider, kind, message) }
     }
 
     pub fn from_reqwest(provider: &str, e: &reqwest::Error) -> Self {
@@ -161,6 +165,16 @@ impl ProviderError {
     pub fn malformed(provider: &str, what: &str) -> Self {
         ProviderError::new(provider, ProviderErrorKind::Malformed, format!("Unexpected response format ({what})."))
     }
+}
+
+/// Gemini names the limit ("…PerDay…") and a delay such as "35s". A daily limit is tried again every half hour.
+fn wait_of(body: &str) -> Option<std::time::Duration> {
+    if body.contains("PerDay") || body.to_lowercase().contains("per day") {
+        return Some(std::time::Duration::from_secs(1800));
+    }
+    let after = &body[body.find("\"retryDelay\"")? + 12..];
+    let number: String = after.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
+    number.parse().ok().map(|s: u64| std::time::Duration::from_secs(s.clamp(5, 600)))
 }
 
 /// Pulls `error.message` (OpenAI / Gemini / Anthropic all use this shape) from a JSON body,
@@ -302,6 +316,11 @@ mod tests {
         let q = ProviderError::from_status("openai", 429, r#"{"error":{"message":"You exceeded your current quota"}}"#);
         assert_eq!(q.kind, ProviderErrorKind::Quota);
         assert!(!q.retryable());
+        assert_eq!(q.wait, None);
+        let secs = |body| ProviderError::from_status("gemini", 429, body).wait.map(|w| w.as_secs());
+        assert_eq!(secs(r#"{"error":{"message":"x","details":[{"retryDelay": "35.4s"}]}}"#), Some(35));
+        let daily = r#"{"error":{"details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"},{"retryDelay":"7s"}]}}"#;
+        assert_eq!(secs(daily), Some(1800));
         let r = ProviderError::from_status("openai", 429, r#"{"error":{"message":"Rate limit reached"}}"#);
         assert_eq!(r.kind, ProviderErrorKind::RateLimited);
         assert!(r.retryable());

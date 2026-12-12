@@ -7,6 +7,7 @@ export const PRICING_LABELS: Record<PricingClass, string> = {
   freeTrial: "Free trial · account required",
   freeModelRouterKey: "Free models · router key required",
   paid: "Paid · usage-based",
+  plan: "Included in your plan",
   unknown: "Unknown · check your account",
 };
 
@@ -17,6 +18,7 @@ export const MODEL_PRICING_LABELS: Record<PricingClass, string> = {
   freeTrial: "Trial, then paid",
   freeModelRouterKey: "Free model",
   paid: "Paid",
+  plan: "Included in your plan",
   unknown: "Price not known",
 };
 
@@ -52,7 +54,7 @@ const MATCH: Record<Filter, (p: RegistryProvider) => boolean> = {
   file: (p) => supports(p, "file"),
   text: (p) => supports(p, "text"),
   freeTier: (p) => p.pricing === "freeTier" || p.pricing === "freeModelRouterKey",
-  noKey: (p) => p.auth === "none",
+  noKey: (p) => p.auth !== "apiKey",
   multilingual: (p) => p.multilingual,
 };
 
@@ -130,7 +132,7 @@ export function buildModels(p: RegistryProvider, test: ProviderTestRecord | null
     rows.push({
       id: m.id,
       name: m.id,
-      pricing: m.free ? "freeModelRouterKey" : p.pricing === "freeModelRouterKey" || p.pricing === "paid" ? "paid" : "unknown",
+      pricing: p.pricing === "plan" ? "plan" : m.free ? "freeModelRouterKey" : p.pricing === "freeModelRouterKey" || p.pricing === "paid" ? "paid" : "unknown",
       streaming: STREAMING_OF[use],
       languages: null,
       timestamps: false,

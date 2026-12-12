@@ -1,5 +1,5 @@
 // Pure helpers for the Statistics page (unit tested).
-import type { UsageDay } from "./tauri";
+import type { UsageDay, UsageSlot } from "./tauri";
 
 /** Typing speed used for "time saved": an average typist on a keyboard. */
 export const TYPING_WPM = 40;
@@ -11,6 +11,19 @@ export interface Bar {
   days: number;
   words: number;
   ms: number;
+  /** For parts of a day: the time under the bar and the whole span, e.g. "09:35" and "09:35 to 09:40". */
+  time?: { short: string; long: string };
+}
+
+const clock = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** Bars for the last hour or today. */
+export function slotBars(slots: UsageSlot[]): Bar[] {
+  return slots.map((s) => {
+    const from = new Date(s.at);
+    const short = clock(from);
+    return { date: s.at, days: 0, words: s.words, ms: s.ms, time: { short, long: `${short} to ${clock(new Date(from.getTime() + s.minutes * 60_000))}` } };
+  });
 }
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

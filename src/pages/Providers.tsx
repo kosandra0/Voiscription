@@ -171,14 +171,14 @@ export default function Providers() {
             </div>
             <h2>Connect a cloud provider</h2>
           </div>
-          <p className="muted">Free tiers and paid models. You need an account and an API key. App plans such as ChatGPT Plus, Claude Pro or Gemini do not include API access.</p>
+          <p className="muted">Free tiers and paid models. Most need an account and an API key. A ChatGPT plan can correct and translate after a sign-in, but OpenAI does not let it take audio. Claude and Gemini app plans cannot be used in other apps; an API key can.</p>
           <div className="row">
             <Button onClick={() => jump("catalogue")}>See providers</Button>
           </div>
         </Card>
       </div>
 
-      <Card title="Models in use" description="What the app uses for each task. It never switches to another provider by itself.">
+      <Card title="Models in use" description="What the app uses for each task. It never switches to another provider by itself. When a Gemini model is at its limit, another Gemini model goes on, and the file queue says so.">
         {TASKS.map((t) => (
           <TaskRow key={t.use} {...t} onPick={pick} />
         ))}

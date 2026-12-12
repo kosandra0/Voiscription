@@ -9,8 +9,8 @@ export type Theme = "dark" | "light" | "system" | "lagoon" | "dusk" | "forest" |
 export type TitleBar = "windows" | "traffic" | "pill" | "minimal" | "system";
 export type Accent = "theme" | "slate" | "sage" | "amber" | "rose" | "violet";
 export type InsertionMode = "live" | "onStop" | "preview";
-/** Cloud providers that take an API key. */
-export type ProviderId = "openai" | "gemini" | "anthropic" | "groq" | "openrouter" | "qwen";
+/** Cloud providers that take an API key, and the sign-in with a ChatGPT plan. */
+export type ProviderId = "chatgpt" | "openai" | "gemini" | "anthropic" | "groq" | "openrouter" | "qwen";
 /** What a task can use: a cloud provider, the engine on this PC, or nothing yet. */
 export type TaskProvider = ProviderId | "local" | "";
 export type ModelUse = "live" | "file" | "text";
@@ -33,7 +33,8 @@ export interface AppSettings {
   };
   audio: { inputDeviceId: string | null; autoFallback: boolean };
   voice: {
-    shortcuts: { toggle: string; pushToTalk: string; widget: string };
+    /** `cancel` works only while voice typing runs and may be a single key such as Escape. */
+    shortcuts: { toggle: string; pushToTalk: string; widget: string; cancel: string };
     pushToTalkEnabled: boolean;
     insertionMode: InsertionMode;
     language: string;
@@ -50,11 +51,19 @@ export interface AppSettings {
     /** Language code, "" = do not translate. */
     translateTo: string;
     script: "native" | "latin";
+    /** Who corrects and translates the text; "" = the provider that transcribes. */
+    writer: string;
     /** 0 = never stop by itself. */
     idleStopMinutes: number;
     /** The text model hears each phrase again (Gemini only). */
     listenAgain: boolean;
+    /** The chosen text model answers first, instead of Gemini's quick one. */
+    careful: boolean;
     learn: boolean;
+    /** Cancelling types the words recognised so far. */
+    cancelTypes: boolean;
+    /** Size of the floating widget in percent, 60 to 130. */
+    widgetSize: number;
   };
   recording: { folder: string | null; autoTitle: boolean; confirmDelete: boolean };
   ai: {
@@ -69,6 +78,7 @@ export interface AppSettings {
       geminiFile: string;
       geminiText: string;
       claudeText: string;
+      chatgptText: string;
       qwenLive: string;
       qwenFile: string;
       qwenText: string;
@@ -84,7 +94,7 @@ export interface AppSettings {
     deleteTempAudio: boolean;
   };
   performance: { lowResource: "auto" | "on" | "off"; maxConcurrentJobs: number; ffmpegThreads: number; pauseWhenHidden: boolean };
-  media: { ffmpegDir: string | null; translateTo: string; script: "native" | "latin"; correct: boolean; speakers: boolean };
+  media: { ffmpegDir: string | null; translateTo: string; script: "native" | "latin"; writer: string; correct: boolean; speakers: boolean };
   general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean; statistics: boolean };
 }
 
@@ -110,6 +120,8 @@ export interface AppInfo {
   logDir: string;
   lowResourceActive: boolean;
   system: SystemInfo;
+  /** Windows reports an internet connection. */
+  online: boolean;
   /** Languages the translator offers; `latin`: written in Latin letters anyway. */
   languages: Array<{ code: string; name: string; latin: boolean }>;
 }
@@ -127,7 +139,7 @@ export interface ProviderStatus { provider: ProviderId; hasKey: boolean; lastTes
 export interface ModelInfo { id: string; uses: ModelUse[]; free: boolean }
 
 export type Capability = "liveTranscription" | "fileTranscription" | "textEnhancement" | "localOfflineTranscription";
-export type PricingClass = "freeLocal" | "freeTier" | "freeTrial" | "freeModelRouterKey" | "paid" | "unknown";
+export type PricingClass = "freeLocal" | "freeTier" | "freeTrial" | "freeModelRouterKey" | "paid" | "plan" | "unknown";
 export interface RegistryModel {
   id: string;
   name: string;
@@ -143,7 +155,7 @@ export interface RegistryProvider {
   name: string;
   summary: string;
   integration: "available" | "notIntegrated";
-  auth: "none" | "apiKey";
+  auth: "none" | "apiKey" | "account";
   capabilities: Capability[];
   pricing: PricingClass;
   pricingNote: string;
@@ -220,6 +232,8 @@ export interface JobInfo {
   model: string;
   status: "queued" | "preparing" | "transcribing" | "completed" | "failed" | "cancelled";
   stage: string;
+  /** Something to know while it goes on, for example that another model took over. */
+  note: string | null;
   chunksDone: number;
   chunksTotal: number;
   error: string | null;
@@ -229,6 +243,7 @@ export interface JobInfo {
   partStartedAt: number | null;
   expectedMs: number | null;
 }
+export interface TrayState { active: boolean; widget: boolean }
 export interface FfmpegStatus { found: boolean; ffmpegPath: string | null; ffprobePath: string | null; version: string | null; source: string | null }
 export interface TranscriptSummary {
   id: string;
@@ -248,6 +263,8 @@ export interface TranscriptSummary {
   languages: string[];
 }
 export interface Segment { id: string; sequence: number; text: string; startMs: number | null; endMs: number | null; speaker: string | null; isFinal: boolean }
+export interface Translation { language: string; text: string; outdated: boolean; createdAt: string }
+export interface TranslationProgress { id: string; done: number; total: number }
 export interface TranscriptDetail {
   id: string;
   title: string;
@@ -268,6 +285,7 @@ export interface TranscriptDetail {
   isFavorite: boolean;
   folder: string | null;
   segments: Segment[];
+  translations: Translation[];
   hasTimestamps: boolean;
 }
 export interface ListFilter {
@@ -283,6 +301,7 @@ export interface ListFilter {
 /** One line of a ranking: an app, language, provider or source. An empty name is not known. */
 export interface UsagePart { name: string; words: number; ms: number; sessions: number }
 export interface UsageDay { date: string; words: number; ms: number }
+export interface UsageSlot { at: string; minutes: number; words: number; ms: number }
 export interface UsageSummary {
   words: number;
   ms: number;
@@ -291,6 +310,8 @@ export interface UsageSummary {
   activeDays: number;
   streak: number;
   days: UsageDay[];
+  /** Parts of the last hour or of today; empty for longer periods. */
+  slots: UsageSlot[];
   apps: UsagePart[];
   languages: UsagePart[];
   sources: UsagePart[];
@@ -368,6 +389,9 @@ export const api = {
   providerStatus: () => invoke<ProviderStatus[]>("provider_status"),
   saveApiKey: (provider: ProviderId, key: string) => invoke<void>("save_api_key", { provider, key }),
   removeApiKey: (provider: ProviderId) => invoke<void>("remove_api_key", { provider }),
+  /** Opens the browser and resolves when the sign-in is complete. */
+  chatgptSignIn: () => invoke<void>("chatgpt_sign_in"),
+  cancelChatgptSignIn: () => invoke<void>("cancel_chatgpt_sign_in"),
   testProvider: (provider: ProviderId) => invoke<ProviderTest>("test_provider", { provider }),
   providerRegistry: () => invoke<RegistryProvider[]>("provider_registry"),
   /** Opens one of the provider's official pages in the browser. The address comes from the registry, not the UI. */
@@ -387,6 +411,9 @@ export const api = {
   dictationActive: () => invoke<boolean>("dictation_active"),
   dictationMetrics: () => invoke<LatencyMetrics[]>("dictation_metrics"),
   dictationSnapshot: () => invoke<DictationSnapshot>("dictation_snapshot"),
+  trayState: () => invoke<TrayState>("tray_state"),
+  trayMenuReady: (width: number, height: number) => invoke<void>("tray_menu_ready", { width, height }),
+  trayAction: (action: string) => invoke<void>("tray_action", { action }),
   setWidgetVisible: (visible: boolean) => invoke<void>("set_widget_visible", { visible }),
   copyText: (text: string) => invoke<void>("copy_text", { text }),
   restartAsAdmin: () => invoke<void>("restart_as_admin"),
@@ -412,7 +439,8 @@ export const api = {
   clearFinishedJobs: () => invoke<void>("clear_finished_jobs"),
   listTranscripts: (filter: ListFilter) => invoke<TranscriptSummary[]>("list_transcripts", { filter }),
   getTranscript: (id: string) => invoke<TranscriptDetail>("get_transcript", { id }),
-  updateTranscriptText: (id: string, version: "original" | "enhanced", text: string) =>
+  /** `version`: "original", "enhanced" or "translation:<language>". */
+  updateTranscriptText: (id: string, version: string, text: string) =>
     /** Returns how many misheard words the app learned from the edit. */
     invoke<number>("update_transcript_text", { id, version, text }),
   getLearned: () => invoke<Learned>("get_learned"),
@@ -426,16 +454,21 @@ export const api = {
   listFolders: () => invoke<string[]>("list_folders"),
   deleteTranscript: (id: string) => invoke<void>("delete_transcript", { id }),
   clearHistory: () => invoke<number>("clear_history"),
-  /** The last `days` days; 0 = everything. */
-  usageSummary: (days: number) => invoke<UsageSummary>("usage_summary", { days }),
+  /** "hour", "today" or a number of days; "0" = everything. */
+  usageSummary: (period: string) => invoke<UsageSummary>("usage_summary", { period }),
+  /** Returns how many parts could not be translated. */
+  translateTranscript: (id: string, language: string) => invoke<number>("translate_transcript", { id, language }),
+  deleteTranslation: (id: string, language: string) => invoke<void>("delete_translation", { id, language }),
+  /** Recording id → id of the newest transcript made from it. */
+  recordingTranscripts: () => invoke<Record<string, string>>("recording_transcripts"),
   clearUsage: () => invoke<void>("clear_usage"),
   renameSpeaker: (id: string, from: string, to: string) => invoke<void>("rename_speaker", { id, from, to }),
   selectTextVersion: (id: string, version: "original" | "enhanced") => invoke<void>("select_text_version", { id, version }),
   acceptEnhanced: (id: string, text: string) => invoke<void>("accept_enhanced", { id, text }),
   enhanceText: (text: string, preset: Preset, custom?: string, provider?: string) =>
     invoke<{ text: string; model: string; ms: number }>("enhance_text", { text, preset, custom: custom ?? null, provider: provider ?? null }),
-  exportTranscript: (id: string, format: "txt" | "md" | "srt" | "vtt", path: string) =>
-    invoke<void>("export_transcript", { id, format, path }),
+  exportTranscript: (id: string, format: "txt" | "md" | "srt" | "vtt", path: string, language: string | null = null) =>
+    invoke<void>("export_transcript", { id, format, path, language }),
 };
 
 export const EVENTS = {
@@ -449,9 +482,13 @@ export const EVENTS = {
   providerError: "provider-error",
   notice: "app-notice",
   library: "library-changed",
+  usage: "usage-changed",
+  translation: "translation-progress",
   localInstall: "local-install-progress",
   closeRequested: "close-requested",
   settings: "settings-changed",
+  openPage: "open-page",
+  connection: "connection-changed",
 } as const;
 
 /** Audio levels and unconfirmed words are sent to this window only while it is on screen. */

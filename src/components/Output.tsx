@@ -1,11 +1,11 @@
 // What becomes of the spoken words: which engine, which language, which letters, and what the app has learned.
 import { useEffect, useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
-import { GraduationCap, Languages, Plus, X } from "lucide-react";
+import { ask } from "../lib/ask";
+import { GraduationCap, Languages, Lightbulb, Plus, X } from "lucide-react";
 import { api, errorMessage, type Learned, type ModelUse, type TaskProvider } from "../lib/tauri";
 import { hintCodes, languageName, providerName } from "../lib/formatting";
 import { supports } from "../lib/catalogue";
-import { providerFor, taskState, usable } from "../lib/providerState";
+import { modelFor, providerFor, taskState, usable, writerOf } from "../lib/providerState";
 import { useStore } from "../store";
 import { Button, Card, Field, Segmented, Select, Toggle } from "./ui";
 
@@ -37,20 +37,87 @@ export function EngineSelect({ use }: { use: ModelUse }) {
   );
 }
 
+/** Made by Google for this task; each has a free limit of its own. */
+const GEMINI_SPEECH = { live: "gemini-transcribe-live-1", file: "gemini-transcribe-1" } as const;
+
+/** One click to Google's current speech model. The chosen model is never changed silently. */
+export function ModelSuggestion({ use }: { use: "live" | "file" }) {
+  const ai = useStore((s) => s.settings!.ai);
+  const test = useStore((s) => s.providers.find((p) => p.provider === "gemini")?.lastTest);
+  const update = useStore((s) => s.updateSettings);
+  const better = GEMINI_SPEECH[use];
+  const now = modelFor(ai, "gemini", use);
+  if (providerFor(ai, use) !== "gemini" || !now || now === better || !test?.models.some((m) => m.id === better)) return null;
+  return (
+    <div className="notice info">
+      <Lightbulb size={17} aria-hidden />
+      <div>
+        <p>
+          {use === "file"
+            ? `Google now has a model made for recordings, ${better}. It has its own free limit, and gives the time of each word, so subtitles work too. You are using ${now}.`
+            : `Google now recommends ${better} for live speech. It is the newer model for several languages in one sentence. You are using ${now}.`}
+        </p>
+        <div className="row">
+          <Button size="sm" onClick={() => update((s) => void (s.ai.models[use === "file" ? "geminiFile" : "geminiLive"] = better))}>
+            Use {better}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Who corrects and translates the text, for voice typing or for files. */
+function WriterSelect({ scope }: { scope: "voice" | "media" }) {
+  const settings = useStore((s) => s.settings)!;
+  const providers = useStore((s) => s.providers);
+  const registry = useStore((s) => s.registry);
+  const local = useStore((s) => s.local);
+  const update = useStore((s) => s.updateSettings);
+  const speech = providerFor(settings.ai, scope === "voice" ? "live" : "file");
+  const value = settings[scope].writer;
+  const others = registry
+    .filter((p) => supports(p, "text") && p.id !== speech)
+    .map((p) => {
+      const ready = usable(taskState(providers, local, settings.ai, "text", p.id));
+      return { value: p.id as string, label: ready ? p.name : `${p.name} (connect it first)`, disabled: !ready };
+    });
+  const model = value && modelFor(settings.ai, value, "text");
+  return (
+    <Field
+      label="Correct and translate with"
+      hint={
+        value && value !== speech
+          ? `${providerName(value)}${model ? ` · ${model}` : ""} gets the text, never your voice.${speech === "gemini" ? " Gemini helps out when it is slow or at its limit." : ""}${scope === "voice" ? " Each phrase can take a few seconds longer." : ""}`
+          : speech === "local"
+            ? "Offline models cannot do this. Choose a provider to add it; only the text is sent."
+            : "Choose another provider, such as your ChatGPT plan, to spare the limits of this one."
+      }
+    >
+      <Select
+        ariaLabel="Correct and translate with"
+        value={value === speech ? "" : value}
+        onChange={(v) => update((s) => void (s[scope].writer = v))}
+        options={[{ value: "", label: speech === "local" ? "Nobody (offline)" : "The same provider" }, ...others]}
+      />
+    </Field>
+  );
+}
+
 /** Translation and script, for voice typing (`voice`) or for files (`media`). */
 export function OutputFields({ scope }: { scope: "voice" | "media" }) {
   const settings = useStore((s) => s.settings)!;
   const languages = useStore((s) => s.appInfo?.languages) ?? [];
   const update = useStore((s) => s.updateSettings);
   const { translateTo, script } = settings[scope];
-  const offline = (scope === "voice" ? settings.ai.liveProvider : settings.ai.fileProvider) === "local";
+  const offline = writerOf(settings, scope) === "local";
   const target = languages.find((l) => l.code === translateTo);
   const blocked = !!translateTo && (offline || !settings.ai.enhancementEnabled);
   return (
     <>
       <Field
         label="Translate into"
-        error={blocked ? (offline ? "Offline models cannot translate. Choose a cloud provider, or do not translate." : "Turn on AI text enhancement under AI Providers to translate.") : null}
+        error={blocked ? (offline ? "Offline models cannot translate. Choose who translates, or do not translate." : "Turn on AI text enhancement under AI Providers to translate.") : null}
         hint={target ? `Speak any language. ${scope === "voice" ? "The text is typed" : "The transcript is written"} in ${target.name}; the Library keeps the original too.` : "Off: the text stays in the language you speak."}
       >
         <Select
@@ -82,6 +149,7 @@ export function OutputFields({ scope }: { scope: "voice" | "media" }) {
           ]}
         />
       </Field>
+      <WriterSelect scope={scope} />
     </>
   );
 }
@@ -99,7 +167,9 @@ export function LanguageSuggestion() {
       .catch(() => {});
   }, [version]);
   const codes = hintCodes(usual);
-  if (language || usual.length === 0) return null;
+  // Gemini finds the languages itself, and better without a list when they change inside a sentence.
+  const gemini = useStore((s) => s.settings!.ai.liveProvider === "gemini");
+  if (language || gemini || usual.length === 0) return null;
   return (
     <div className="notice info">
       <Languages size={17} aria-hidden />

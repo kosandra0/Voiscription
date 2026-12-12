@@ -19,7 +19,11 @@ import {
 import { applyAppearance } from "./lib/appearance";
 import { formatDuration, joinPhrase, languageName, levelToUnit, providerName, tailText } from "./lib/formatting";
 import { NO_WORDS, shortProvider } from "./lib/live";
+import { installTooltips, removeContextMenu } from "./lib/tooltips";
 import "./styles.css";
+
+installTooltips();
+removeContextMenu();
 
 /** Short labels: the head line also shows the time and the provider. */
 function label(s: DictationStatePayload | null): string {
@@ -47,6 +51,7 @@ function Widget() {
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [target, setTarget] = useState("");
+  const [cancelTypes, setCancelTypes] = useState(true);
   const levelRef = useRef<HTMLSpanElement>(null);
   const partialId = useRef("");
   const sessionId = useRef("");
@@ -58,24 +63,38 @@ function Widget() {
     const apply = (s: AppSettings) => {
       applyAppearance(s.appearance);
       setTarget(s.voice.translateTo);
+      setCancelTypes(s.voice.cancelTypes);
+      // The window has the same size: see widget.rs.
+      document.documentElement.style.zoom = String(s.voice.widgetSize / 100);
     };
     api.getSettings().then(apply).catch(() => {});
-    // Catch up with a session that started before this window existed.
-    api
-      .dictationSnapshot()
-      .then((snap) => {
+    // Counts what the events told us, so that an older picture of the session never replaces newer news.
+    let news = 0;
+    // Catches up with a session that started before this window could listen, or while it was hidden.
+    const catchUp = async (tries = 4): Promise<void> => {
+      const before = news;
+      try {
+        const snap = await api.dictationSnapshot();
         if (disposed || !snap.state) return;
+        if (news !== before) return tries > 0 ? catchUp(tries - 1) : undefined;
         setState(snap.state);
         sessionId.current = snap.state.sessionId;
         setText(snap.finalText);
         setPartial(snap.partial);
         setStartedAt(snap.startedAtMs);
         if (snap.state.state === "error") setError(snap.state.error);
-      })
-      .catch(() => {});
+      } catch {
+        // The next event brings the state.
+      }
+    };
+    const shown = () => {
+      if (!document.hidden) void catchUp();
+    };
+    document.addEventListener("visibilitychange", shown);
     const subs = [
       on<AppSettings>(EVENTS.settings, apply),
       on<DictationStatePayload>(EVENTS.dictation, (p) => {
+        news++;
         setState(p);
         // "connecting" is sent once per connection step; only a new session starts over.
         if (p.state === "connecting" && sessionId.current !== p.sessionId) {
@@ -102,6 +121,7 @@ function Widget() {
         setPartial(p.text);
       }),
       on<TextPayload>(EVENTS.final, (p) => {
+        news++;
         setText((t) => joinPhrase(t, p.text, p.goesOn).slice(-400));
         // Only clear the partial of the same utterance; a final may trail a newer one.
         if (partialId.current === p.itemId) setPartial("");
@@ -112,8 +132,12 @@ function Widget() {
         levelRef.current.style.transform = `scaleX(${levelToUnit(p.rms).toFixed(3)})`;
       }),
     ];
+    // Only once the events arrive: anything between the picture and the first event would be missed otherwise, such as
+    // the change from connecting to listening.
+    void Promise.all(subs).then(() => catchUp());
     return () => {
       disposed = true;
+      document.removeEventListener("visibilitychange", shown);
       subs.forEach((s) => s.then((u) => u()));
     };
   }, []);
@@ -190,7 +214,7 @@ function Widget() {
           <button
             className="icon-btn"
             aria-label="Cancel voice typing"
-            title="Cancel: nothing more is typed"
+            title={cancelTypes ? "End now and type what was recognised" : "Cancel: nothing more is typed"}
             onClick={() => api.cancelDictation().catch((e) => setError(errorMessage(e)))}
           >
             <X size={16} />

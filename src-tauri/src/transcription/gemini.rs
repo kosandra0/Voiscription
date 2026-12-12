@@ -5,10 +5,10 @@
 //!   `serverContent.interimInputTranscription`, finalized text in `serverContent.inputTranscription`.
 //!   The server sends its JSON in binary WebSocket frames; `session::decode` reads both kinds.
 //!   Connections last up to ~10 minutes; `goAway` + `sessionResumption` handles are used to resume.
-//! * File: `models/{model}:generateContent` with inline audio. The model must be one the user's
-//!   key can access (picked from the provider-returned list); no model is silently substituted.
-//!   `gemini-transcribe-1` is documented for Google Cloud project/region credentials, which this
-//!   release does not support (see docs/KNOWN_LIMITATIONS.md).
+//! * File: `models/{model}:generateContent` with inline audio. General models get written instructions;
+//!   `gemini-transcribe-1`, made for this, takes options instead and returns the time of every word
+//!   (https://ai.google.dev/gemini-api/docs, read 2026-12-12). When a model is at its limit, the job queue goes on with
+//!   the next of `FILE_MODELS` and says so.
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -17,12 +17,30 @@ use tokio_tungstenite::tungstenite::Message;
 use super::http::{client, send_json, ModelInfo, GEMINI_BASE};
 use super::protocol::{build_request, LiveEvent, LiveProtocol};
 use super::speakers::{self, Known};
-use super::types::{FileTranscription, ProviderError, ProviderErrorKind, TranscriptionOptions};
+use super::types::{FileTranscription, ProviderError, ProviderErrorKind, TimedSegment, TranscriptionOptions};
 
 const P: &str = "gemini";
 pub const LIVE_RATE: u32 = 16_000;
 /// Inline requests are limited to 20 MB total; 5 min of 16 kHz PCM16 is ~9.6 MB (~12.8 MB base64).
 pub const FILE_CHUNK_SECS: u32 = 300;
+/// Google's model for audio files. Its free tier has its own limit of 300 requests a day.
+pub const TRANSCRIBER: &str = "gemini-transcribe-1";
+/// Models that can do a file when the chosen one is at its limit, best first. All have a free tier of their own.
+const FILE_MODELS: &[&str] = &[TRANSCRIBER, "gemini-3.6-flash", "gemini-3.5-flash-lite"];
+/// Between a voice sample and what follows it.
+const SAMPLE_GAP_MS: i64 = 700;
+
+/// The chosen model, then those that can take over.
+pub fn file_models(chosen: &str) -> Vec<&str> {
+    let others = FILE_MODELS.iter().copied().filter(|m| *m != chosen);
+    std::iter::once(chosen).filter(|m| !m.is_empty()).chain(others).collect()
+}
+
+/// A model that takes audio and options, but no written instructions.
+fn is_transcriber(model: &str) -> bool {
+    let m = model.to_lowercase();
+    m.contains("transcribe") && !m.contains("live")
+}
 
 /// Agent and media models that list `generateContent` but cannot transcribe or edit a text.
 pub fn unsuitable(model: &str) -> bool {
@@ -153,18 +171,220 @@ pub async fn transcribe_file(
             "Choose a Gemini file transcription model under AI Providers (test the key to load the list).",
         ));
     }
+    let send = |body: Value| {
+        let req = client()
+            .post(format!("{GEMINI_BASE}/models/{model}:generateContent"))
+            .header("x-goog-api-key", key)
+            .timeout(std::time::Duration::from_secs(600))
+            .json(&body);
+        send_json(P, req)
+    };
+    if is_transcriber(model) {
+        let pcm = crate::audio::wav::pcm_of(&wav);
+        let voices = Samples::new(known);
+        let v = send(transcriber_body(&voices.before(pcm), opts, known.is_some())).await?;
+        if let Some(done) = read_transcriber(&v, &voices, known)? {
+            return Ok(done);
+        }
+        // Without word times the samples cannot be told from the recording: once more without them.
+        let none = Samples::new(None);
+        let v = send(transcriber_body(&none.before(pcm), opts, known.is_some())).await?;
+        return read_transcriber(&v, &none, known)?.ok_or_else(|| ProviderError::malformed(P, "no transcript"));
+    }
     let body = file_body(&wav, opts, known);
     drop(wav);
-    let req = client()
-        .post(format!("{GEMINI_BASE}/models/{model}:generateContent"))
-        .header("x-goog-api-key", key)
-        .timeout(std::time::Duration::from_secs(600))
-        .json(&body);
-    let v = send_json(P, req).await?;
+    let v = send(body).await?;
     let text = extract_text(&v)?;
     let turns = if known.is_some() { speakers::parse(&text) } else { Vec::new() };
     let text = if known.is_some() { speakers::write(&turns) } else { text };
     Ok(FileTranscription { text, segments: Vec::new(), language: None, turns })
+}
+
+/// Short samples of the voices known so far. `gemini-transcribe-1` takes no explanations, so they are put in front of the
+/// recording, and the labels it gives them there say who is who in the rest.
+struct Samples {
+    /// Name, start and end (ms) of each sample.
+    voices: Vec<(String, i64, i64)>,
+    pcm: Vec<u8>,
+}
+
+impl Samples {
+    fn new(known: Option<&Known>) -> Self {
+        const BYTES_PER_MS: i64 = LIVE_RATE as i64 * 2 / 1000;
+        let mut s = Samples { voices: Vec::new(), pcm: Vec::new() };
+        for v in known.iter().flat_map(|k| k.samples()) {
+            let from = s.length_ms();
+            s.pcm.extend_from_slice(&v.sample);
+            s.voices.push((v.name.clone(), from, s.length_ms()));
+            s.pcm.resize(s.pcm.len() + (SAMPLE_GAP_MS * BYTES_PER_MS) as usize, 0);
+        }
+        s
+    }
+
+    fn length_ms(&self) -> i64 {
+        self.pcm.len() as i64 * 1000 / (LIVE_RATE as i64 * 2)
+    }
+
+    fn before(&self, pcm: &[u8]) -> Vec<u8> {
+        crate::audio::wav::wav_bytes(&[self.pcm.as_slice(), pcm].concat(), LIVE_RATE)
+    }
+
+    fn voice_at(&self, ms: i64) -> Option<&str> {
+        self.voices.iter().find(|(_, from, to)| (*from..*to).contains(&ms)).map(|(name, _, _)| name.as_str())
+    }
+}
+
+fn transcriber_body(wav: &[u8], opts: &TranscriptionOptions, speakers: bool) -> Value {
+    let data = base64::engine::general_purpose::STANDARD.encode(wav);
+    let mut config = json!({ "mode": "VERBATIM", "wordTimestamp": true });
+    if speakers {
+        config["diarization"] = json!(true);
+    }
+    // Left out, the model finds the languages itself, also when they change inside a sentence.
+    if !opts.languages.is_empty() {
+        config["languageCodes"] = json!(opts.languages);
+    }
+    if !opts.vocabulary.is_empty() {
+        config["customVocabulary"] = json!(opts.vocabulary);
+    }
+    json!({
+        "contents": [{ "role": "user", "parts": [{ "inlineData": { "mimeType": "audio/wav", "data": data } }] }],
+        "generationConfig": { "audioTranscriptionConfig": config }
+    })
+}
+
+/// "1.250s" as milliseconds.
+fn offset_ms(v: &Value) -> Option<i64> {
+    let seconds: f64 = v.as_str()?.strip_suffix('s')?.parse().ok()?;
+    seconds.is_finite().then(|| (seconds * 1000.0).round() as i64)
+}
+
+/// A subtitle is ended by a pause or after this long.
+const SUBTITLE_MS: i64 = 6_000;
+const SUBTITLE_PAUSE_MS: i64 = 1_200;
+
+/// What one person says, with the place of every word in the text: `(from, to, start ms, end ms)`.
+struct Speech {
+    label: String,
+    text: String,
+    words: Vec<(usize, usize, i64, i64)>,
+}
+
+fn speeches(v: &Value) -> Vec<Speech> {
+    let parts = v["candidates"][0]["content"]["parts"].as_array();
+    let read = |p: &Value| {
+        let t = &p["audioTranscription"];
+        let text = t["text"].as_str().or(p["text"].as_str())?.trim().to_string();
+        let mut words = Vec::new();
+        let mut at = 0;
+        for w in t["words"].as_array().into_iter().flatten() {
+            let (Some(word), Some(start)) = (w["word"].as_str().map(str::trim), offset_ms(&w["startOffset"])) else {
+                continue;
+            };
+            let Some(found) = text[at..].find(word).filter(|_| !word.is_empty()) else { continue };
+            let end = offset_ms(&w["endOffset"]).unwrap_or(start);
+            words.push((at + found, at + found + word.len(), start, end.max(start)));
+            at += found + word.len();
+        }
+        let label = t["speakerLabel"].as_str().unwrap_or("").to_string();
+        (!text.is_empty()).then_some(Speech { label, text, words })
+    };
+    parts.into_iter().flatten().filter_map(read).collect()
+}
+
+/// `None`: the answer cannot be separated from the voice samples in front of the recording.
+fn read_transcriber(
+    v: &Value,
+    samples: &Samples,
+    known: Option<&Known>,
+) -> Result<Option<FileTranscription>, ProviderError> {
+    // Blocked, refused or empty answers are told apart there.
+    extract_text(v)?;
+    let mut all = speeches(v);
+    let start = samples.length_ms();
+    let mut names: Vec<(String, String)> = Vec::new();
+    if start > 0 {
+        if all.iter().any(|s| s.words.is_empty()) {
+            return Ok(None);
+        }
+        for s in &mut all {
+            let inside = s.words.iter().take_while(|w| w.2 < start - SAMPLE_GAP_MS / 2).count();
+            for w in &s.words[..inside] {
+                if let Some(name) = samples.voice_at((w.2 + w.3) / 2) {
+                    let taken = names.iter().any(|(label, n)| *label == s.label || n == name);
+                    if !taken {
+                        names.push((s.label.clone(), name.to_string()));
+                    }
+                }
+            }
+            // The recording begins after the last word of the samples.
+            let cut = s.words.get(inside).map_or(s.text.len(), |w| w.0);
+            let cut = if inside == 0 { 0 } else { cut };
+            s.text.drain(..cut);
+            s.words.drain(..inside);
+            for w in &mut s.words {
+                *w = (w.0 - cut, w.1 - cut, (w.2 - start).max(0), (w.3 - start).max(0));
+            }
+        }
+        all.retain(|s| !s.text.trim().is_empty());
+    }
+    let mut next = known.map_or(1, Known::next_number);
+    let mut name_of = |label: &str| match names.iter().find(|(l, _)| l == label) {
+        Some((_, name)) => name.clone(),
+        None => {
+            let name = format!("Speaker {next}");
+            next += 1;
+            names.push((label.to_string(), name.clone()));
+            name
+        }
+    };
+    let mut turns = Vec::new();
+    let mut segments = Vec::new();
+    let mut timed = true;
+    for s in &all {
+        let speaker = known.map(|_| name_of(&s.label));
+        timed &= !s.words.is_empty();
+        segments.extend(subtitles(s, speaker.as_deref()));
+        if let Some(speaker) = speaker {
+            turns.push(speakers::Turn { speaker, text: s.text.trim().into(), at_ms: s.words.first().map(|w| w.2) });
+        }
+    }
+    if !timed {
+        segments.clear();
+    }
+    let text = if known.is_some() {
+        speakers::write(&turns)
+    } else {
+        all.iter().map(|s| s.text.trim()).collect::<Vec<_>>().join(" ")
+    };
+    Ok(Some(FileTranscription { text, segments, language: None, turns }))
+}
+
+/// Cuts a speech into subtitles at sentence ends, pauses and after a few seconds.
+fn subtitles(s: &Speech, speaker: Option<&str>) -> Vec<TimedSegment> {
+    let mut out = Vec::new();
+    let mut first = 0;
+    for i in 0..s.words.len() {
+        let next = s.words.get(i + 1);
+        let until = next.map_or(s.text.len(), |n| n.0);
+        let ends = s.text[..until].trim_end().ends_with(['.', '?', '!', '।', '…', '。', '？', '！']);
+        let pause = next.is_some_and(|n| n.2 - s.words[i].3 >= SUBTITLE_PAUSE_MS);
+        let long = s.words[i].3 - s.words[first].2 >= SUBTITLE_MS;
+        if next.is_none() || ends || pause || long {
+            let from = if first == 0 { 0 } else { s.words[first].0 };
+            let text = s.text[from..until].trim();
+            if !text.is_empty() {
+                out.push(TimedSegment {
+                    text: text.into(),
+                    start_ms: s.words[first].2,
+                    end_ms: s.words[i].3,
+                    speaker: speaker.map(String::from),
+                });
+            }
+            first = i + 1;
+        }
+    }
+    out
 }
 
 /// Reads `candidates[0].content.parts[].text`; maps safety blocks to a clear error.
@@ -256,6 +476,10 @@ impl LiveProtocol for GeminiLive {
         build_request(P, &url, &[])
     }
     fn setup_messages(&mut self) -> Vec<String> {
+        // Words of an earlier connection that never became final must not share their number with new ones.
+        if !std::mem::take(&mut self.interim).is_empty() {
+            self.turn += 1;
+        }
         let mut transcription = json!({ "mode": "VERBATIM" });
         // Empty: detect. Several: hints about the languages present, so that a switch is followed.
         transcription["languageCodes"] = json!(self.languages);
@@ -289,6 +513,11 @@ impl LiveProtocol for GeminiLive {
     }
     fn commit_message(&self) -> Option<String> {
         None
+    }
+    /// Documented for an on-device pause detector: the server finalizes at once instead of waiting for its own silence
+    /// time, and the next audio message opens the stream again.
+    fn pause_message(&self) -> Option<String> {
+        self.end_messages(false).pop()
     }
     fn end_messages(&self, _pending_speech: bool) -> Vec<String> {
         vec![json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()]
@@ -363,6 +592,96 @@ impl LiveProtocol for GeminiLive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transcription::speakers::Voice;
+
+    /// Label, text, and each word with its start and end in seconds.
+    type Part<'a> = (&'a str, &'a str, &'a [(&'a str, f64, f64)]);
+
+    fn answer(parts: &[Part]) -> Value {
+        let parts: Vec<Value> = parts
+            .iter()
+            .map(|(label, text, words)| {
+                let words: Vec<Value> = words
+                    .iter()
+                    .map(|(w, a, b)| json!({ "word": w, "startOffset": format!("{a:.3}s"), "endOffset": format!("{b:.3}s") }))
+                    .collect();
+                json!({ "text": text, "audioTranscription": { "text": text, "speakerLabel": label, "languageCode": "en", "words": words } })
+            })
+            .collect();
+        json!({ "candidates": [{ "content": { "parts": parts }, "finishReason": "STOP" }] })
+    }
+
+    #[test]
+    fn the_transcriber_takes_options_instead_of_instructions() {
+        assert!(is_transcriber(TRANSCRIBER) && !is_transcriber("gemini-transcribe-live-1"));
+        assert!(!is_transcriber("gemini-3.6-flash"));
+        assert_eq!(file_models("gemini-3.6-flash"), ["gemini-3.6-flash", TRANSCRIBER, "gemini-3.5-flash-lite"]);
+        assert_eq!(file_models(TRANSCRIBER)[1], "gemini-3.6-flash");
+        let opts = TranscriptionOptions::new("", vec!["Tauri".into()]);
+        let b = transcriber_body(&[1, 2], &opts, true);
+        let c = &b["generationConfig"]["audioTranscriptionConfig"];
+        assert_eq!(
+            (&c["mode"], &c["diarization"], &c["wordTimestamp"]),
+            (&json!("VERBATIM"), &json!(true), &json!(true))
+        );
+        assert_eq!(c["customVocabulary"][0], "Tauri");
+        assert!(c.get("languageCodes").is_none(), "left out: every language is detected");
+        assert!(b["contents"][0]["parts"][0].get("text").is_none());
+        assert_eq!(b["contents"][0]["parts"][0]["inlineData"]["mimeType"], "audio/wav");
+        assert!(transcriber_body(&[], &opts, false)["generationConfig"]["audioTranscriptionConfig"]
+            .get("diarization")
+            .is_none());
+    }
+
+    #[test]
+    fn the_transcribers_words_become_turns_and_subtitles() {
+        let v = answer(&[
+            (
+                "spk:0",
+                "Hello there. How are you?",
+                &[("Hello", 0.1, 0.4), ("there.", 0.4, 0.8), ("How", 1.0, 1.1), ("are", 1.1, 1.2), ("you?", 1.2, 1.5)],
+            ),
+            ("spk:1", "ठीक हूँ।", &[("ठीक", 2.0, 2.3), ("हूँ।", 2.3, 2.6)]),
+        ]);
+        let none = Samples::new(None);
+        let r = read_transcriber(&v, &none, Some(&Known::default())).unwrap().unwrap();
+        assert_eq!(r.text, "Speaker 1: Hello there. How are you?\n\nSpeaker 2: ठीक हूँ।");
+        let times: Vec<_> = r.segments.iter().map(|s| (s.text.as_str(), s.start_ms, s.end_ms)).collect();
+        assert_eq!(times, [("Hello there.", 100, 800), ("How are you?", 1000, 1500), ("ठीक हूँ।", 2000, 2600)]);
+        assert_eq!(r.segments[2].speaker.as_deref(), Some("Speaker 2"));
+        // Not asked to tell the speakers apart.
+        let r = read_transcriber(&v, &none, None).unwrap().unwrap();
+        assert!(r.turns.is_empty() && r.text == "Hello there. How are you? ठीक हूँ।");
+        // Times missing: the text is kept, subtitles are not made up.
+        let v = json!({ "candidates": [{ "content": { "parts": [{ "text": "Only text." }] } }] });
+        let r = read_transcriber(&v, &none, None).unwrap().unwrap();
+        assert!(r.text == "Only text." && r.segments.is_empty());
+    }
+
+    #[test]
+    fn voices_keep_their_names_in_later_parts() {
+        let voice = |name: &str, ms: usize| Voice { name: name.into(), sample: vec![0; ms * 32] };
+        let known = Known { voices: vec![voice("Speaker 1", 2000), voice("Speaker 2", 2000)], tail: String::new() };
+        let samples = Samples::new(Some(&known));
+        assert_eq!(samples.length_ms(), 5400);
+        // The second voice speaks first in this part, right after its own sample; a new one follows.
+        let v = answer(&[
+            ("spk:0", "One sample.", &[("One", 0.2, 0.5), ("sample.", 0.5, 1.5)]),
+            (
+                "spk:1",
+                "Two sample. Now me.",
+                &[("Two", 2.9, 3.2), ("sample.", 3.2, 4.4), ("Now", 5.6, 5.9), ("me.", 5.9, 6.2)],
+            ),
+            ("spk:0", "Hello.", &[("Hello.", 7.0, 7.4)]),
+            ("spk:2", "New here.", &[("New", 8.0, 8.2), ("here.", 8.2, 8.5)]),
+        ]);
+        let r = read_transcriber(&v, &samples, Some(&known)).unwrap().unwrap();
+        assert_eq!(r.text, "Speaker 2: Now me.\n\nSpeaker 1: Hello.\n\nSpeaker 3: New here.");
+        assert_eq!(r.turns[0].at_ms, Some(200), "times count from the start of the part");
+        // Without times the samples cannot be taken out: ask again without them.
+        let v = json!({ "candidates": [{ "content": { "parts": [{ "text": "One sample. Hello." }] } }] });
+        assert!(read_transcriber(&v, &samples, Some(&known)).unwrap().is_none());
+    }
 
     #[test]
     fn setup_and_audio_shapes() {

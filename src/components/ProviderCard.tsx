@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
-import { Bot, CircleAlert, CircleCheck, CircleDashed, Cloud, ExternalLink, HardDrive, Route, Sparkles, Waves, Zap, type LucideIcon } from "lucide-react";
+import { ask } from "../lib/ask";
+import { Bot, CircleUserRound, CircleAlert, CircleCheck, CircleDashed, Cloud, ExternalLink, HardDrive, Route, Sparkles, Waves, Zap, type LucideIcon } from "lucide-react";
 import { api, errorMessage, type AppSettings, type ModelUse, type ProviderId, type ProviderLink, type RegistryProvider } from "../lib/tauri";
 import { buildModels, CAPABILITY_LABELS, isConnected, MODEL_PRICING_LABELS, PRICING_LABELS, supports } from "../lib/catalogue";
 import { apiKeySchema } from "../lib/validation";
@@ -9,7 +9,7 @@ import { liveLevels, modelFor, providerState } from "../lib/providerState";
 import { useStore } from "../store";
 import { Badge, Button, Card, Field, Select } from "./ui";
 
-const ICONS: Record<string, LucideIcon> = { local: HardDrive, gemini: Sparkles, openai: Waves, groq: Zap, qwen: Cloud, openrouter: Route, anthropic: Bot };
+const ICONS: Record<string, LucideIcon> = { local: HardDrive, gemini: Sparkles, openai: Waves, groq: Zap, qwen: Cloud, openrouter: Route, anthropic: Bot, chatgpt: CircleUserRound };
 
 const LINKS: Array<{ link: ProviderLink; label: string; url: (p: RegistryProvider) => string | null }> = [
   { link: "key", label: "Get a key", url: (p) => p.keyUrl },
@@ -128,6 +128,79 @@ export function CopyDiagnosticsButton() {
     >
       Copy diagnostics
     </Button>
+  );
+}
+
+/** Sign-in with a ChatGPT account instead of a key. */
+function Account({ p }: { p: RegistryProvider }) {
+  const refresh = useStore((s) => s.refreshProviders);
+  const toast = useStore((s) => s.toast);
+  const status = useStore((s) => s.providers.find((x) => x.provider === p.id));
+  const [busy, setBusy] = useState<"in" | "out" | "test" | null>(null);
+  const last = status?.lastTest ?? null;
+  const run = async (what: "in" | "out" | "test", job: () => Promise<unknown>) => {
+    setBusy(what);
+    try {
+      await job();
+      return true;
+    } catch (e) {
+      toast("error", errorMessage(e));
+      return false;
+    } finally {
+      await refresh();
+      setBusy(null);
+    }
+  };
+  const signIn = async () => {
+    if (!(await run("in", api.chatgptSignIn))) return;
+    const ok = await ask("Your ChatGPT plan can now correct and translate text. Choose it for AI enhancement under Models in use, and for voice typing and files under \"Correct and translate with\" on those pages. It counts towards the limits of your plan, which you can see in the ChatGPT settings.", {
+      title: "You're using your ChatGPT plan",
+      okLabel: "Got it",
+      cancelLabel: "Manage usage",
+    });
+    if (!ok) api.openProviderLink(p.id, "pricing").catch((e) => toast("error", errorMessage(e)));
+  };
+  return (
+    <div className="stack">
+      <p className="hint">{p.setup}</p>
+      <div className="row">
+        {busy === "in" ? (
+          <>
+            <Button variant="primary" busy>
+              Waiting for your browser
+            </Button>
+            <Button onClick={() => api.cancelChatgptSignIn().catch(() => {})}>Cancel</Button>
+          </>
+        ) : status?.hasKey ? (
+          <>
+            <Button busy={busy === "test"} disabled={busy !== null} onClick={() => run("test", () => api.testProvider("chatgpt"))}>
+              Test connection
+            </Button>
+            <Button
+              variant="danger"
+              busy={busy === "out"}
+              disabled={busy !== null}
+              onClick={async () => {
+                if (await ask("Sign out of ChatGPT in this app? You can sign in again at any time.", { title: "Sign out", kind: "warning", okLabel: "Sign out", cancelLabel: "Stay signed in" })) run("out", () => api.removeApiKey("chatgpt"));
+              }}
+            >
+              Sign out
+            </Button>
+          </>
+        ) : (
+          <Button variant="primary" icon={<ExternalLink size={15} />} disabled={busy !== null} onClick={signIn}>
+            Continue with ChatGPT
+          </Button>
+        )}
+      </div>
+      {status?.hasKey && last && (
+        <div className={`test-line ${last.ok ? "ok" : "bad"}`} role="status">
+          {last.ok ? <CircleCheck size={15} aria-hidden /> : <CircleAlert size={15} aria-hidden />}
+          {last.ok ? ` Using ChatGPT plan. Tested ${formatDate(last.at)}, ${last.models.length} models listed` : ` Last test failed ${formatDate(last.at)}: ${last.message ?? "unknown error"}`}
+        </div>
+      )}
+      <p className="hint">Test connection: {p.testNote}</p>
+    </div>
   );
 }
 
@@ -322,7 +395,7 @@ export function ProviderCard({ p, onPickModel }: { p: RegistryProvider; onPickMo
             {CAPABILITY_LABELS[c]}
           </Badge>
         ))}
-        <Badge tone="outline">{isLocal ? "No API key" : "API key"}</Badge>
+        <Badge tone="outline">{isLocal ? "No API key" : p.auth === "account" ? "Sign in, no API key" : "API key"}</Badge>
         <Badge tone="outline">{PRICING_LABELS[p.pricing]}</Badge>
       </div>
       <div className="row card-foot">
@@ -346,11 +419,11 @@ export function ProviderCard({ p, onPickModel }: { p: RegistryProvider; onPickMo
       {open && (
         <>
           <div className="divider" />
-          {open === "setup" ? <Setup p={p} /> : <ModelSummary p={p} onPick={onPickModel} />}
+          {open === "setup" ? p.auth === "account" ? <Account p={p} /> : <Setup p={p} /> : <ModelSummary p={p} onPick={onPickModel} />}
           <Disclosure p={p} />
           <div className="row">
             {LINKS.filter((l) => l.url(p)).map((l) => (
-              <ProviderLinkButton key={l.link} p={p} link={l.link} label={l.label} />
+              <ProviderLinkButton key={l.link} p={p} link={l.link} label={p.auth === "account" && l.link === "pricing" ? "Manage usage" : l.label} />
             ))}
           </div>
         </>

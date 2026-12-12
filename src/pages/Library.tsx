@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ask, save } from "@tauri-apps/plugin-dialog";
-import { BookText, Copy, Download, Folder, Search, Sparkles, Star, Trash2 } from "lucide-react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { BookText, Copy, Download, Folder, Languages, Search, Sparkles, Star, Trash2 } from "lucide-react";
 import { api, errorMessage, type ListFilter, type TranscriptDetail, type TranscriptSummary } from "../lib/tauri";
 import { exportFileName, findMatches, formatDate, formatDuration, languageName, providerName, SOURCE_LABELS, speakersOf, wordCount } from "../lib/formatting";
+import { ask } from "../lib/ask";
 import { titleSchema } from "../lib/validation";
 import { useStore } from "../store";
-import { Badge, Button, Card, Empty, Modal, PageHeader, Segmented, Select } from "../components/ui";
+import { Badge, Button, Card, Empty, Modal, PageHeader, Progress, Segmented, Select } from "../components/ui";
+
+/** "original", "enhanced" or "translation:<language>". */
+type View = string;
+const languageOf = (v: View) => (v.startsWith("translation:") ? v.slice(12) : null);
+
+function textOf(t: TranscriptDetail, v: View): string {
+  const language = languageOf(v);
+  if (language) return t.translations.find((x) => x.language === language)?.text ?? t.originalText;
+  return v === "enhanced" && t.enhancedText != null ? t.enhancedText : t.originalText;
+}
 
 function clock(ms: number | null): string {
   if (ms == null) return "";
@@ -91,12 +102,56 @@ function Speakers({ text, disabled, onRename }: { text: string; disabled: boolea
   );
 }
 
+/** Translates the transcript. The original stays; the buttons above the text switch between them. */
+function Translator({ t, view, disabled, onDone, onRemove }: { t: TranscriptDetail; view: View; disabled: boolean; onDone: (language: string) => void; onRemove: (language: string) => void }) {
+  const languages = useStore((s) => s.appInfo?.languages) ?? [];
+  const preferred = useStore((s) => s.settings!.media.translateTo || s.settings!.voice.translateTo);
+  const running = useStore((s) => s.translating);
+  const translate = useStore((s) => s.translate);
+  const [choice, setChoice] = useState("");
+  const shown = t.translations.find((x) => x.language === languageOf(view));
+  const target = choice || shown?.language || preferred || (t.languages.includes("en") ? "hi" : "en");
+  const busy = running?.id === t.id;
+  const exists = t.translations.some((x) => x.language === target);
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="row">
+        <span className="muted row" style={{ gap: 6 }}>
+          <Languages size={15} aria-hidden /> Translate into
+        </span>
+        <div style={{ width: 200 }}>
+          <Select ariaLabel="Translate into" value={target} onChange={setChoice} disabled={busy} options={languages.map((l) => ({ value: l.code, label: l.name }))} />
+        </div>
+        <Button size="sm" variant={exists ? "secondary" : "primary"} busy={busy} disabled={disabled || (!!running && !busy)} title={disabled ? "Save your changes first" : undefined} onClick={async () => (await translate(t.id, target)) && onDone(target)}>
+          {exists ? "Translate again" : "Translate"}
+        </Button>
+        {shown && !busy && (
+          <Button size="sm" variant="ghost" onClick={() => onRemove(shown.language)}>
+            Delete this translation
+          </Button>
+        )}
+      </div>
+      {busy && (
+        <div className="stack" style={{ gap: 4 }}>
+          <Progress value={running.total > 1 ? running.done / running.total : null} label="Translating" />
+          <p className="hint">
+            Translating into {languageName(running.language)}
+            {running.total > 1 ? `, part ${running.done + 1} of ${running.total}` : ""}. You can go on working.
+          </p>
+        </div>
+      )}
+      {shown?.outdated && !busy && <p className="hint">The transcript was changed after this translation was made. Translate it again to include the changes.</p>}
+    </div>
+  );
+}
+
 function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onDeleted: () => void }) {
   const toast = useStore((s) => s.toast);
   const go = useStore((s) => s.go);
   const libraryVersion = useStore((s) => s.libraryVersion);
   const [t, setT] = useState<TranscriptDetail | null>(null);
   const [text, setText] = useState("");
+  const [view, setView] = useState<View>("original");
   const [title, setTitle] = useState("");
   const [find, setFind] = useState("");
   const [saving, setSaving] = useState(false);
@@ -104,12 +159,14 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
   // Timed segments are built only once the section is opened: a long file can have thousands.
   const [segmentsOpen, setSegmentsOpen] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (show?: View) => {
     try {
       const d = await api.getTranscript(id);
       setT(d);
       setTitle(d.title);
-      setText(d.selectedTextVersion === "enhanced" && d.enhancedText != null ? d.enhancedText : d.originalText);
+      const v = show ?? d.selectedTextVersion;
+      setView(v);
+      setText(textOf(d, v));
     } catch (e) {
       toast("error", errorMessage(e));
     }
@@ -124,16 +181,20 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
   }, [libraryVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!t) return <Card>Loading…</Card>;
-  const version = t.selectedTextVersion;
-  const saved = version === "enhanced" && t.enhancedText != null ? t.enhancedText : t.originalText;
+  const translated = languageOf(view);
+  const saved = textOf(t, view);
   const dirty = text !== saved;
   const matches = find ? findMatches(text, find).length : 0;
 
   const saveText = async () => {
     setSaving(true);
     try {
-      const learned = await api.updateTranscriptText(t.id, version, text);
-      setT({ ...t, ...(version === "enhanced" ? { enhancedText: text } : { originalText: text }) });
+      const learned = await api.updateTranscriptText(t.id, view, text);
+      setT(
+        translated
+          ? { ...t, translations: t.translations.map((x) => (x.language === translated ? { ...x, text } : x)) }
+          : { ...t, ...(view === "enhanced" ? { enhancedText: text } : { originalText: text }), translations: t.translations.map((x) => ({ ...x, outdated: true })) },
+      );
       toast("success", learned ? `Saved. Learned ${learned === 1 ? "1 correction" : `${learned} corrections`} from your edit.` : "Saved");
     } catch (e) {
       toast("error", errorMessage(e));
@@ -142,11 +203,12 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
     }
   };
 
-  const switchVersion = async (v: "original" | "enhanced") => {
+  const switchVersion = async (v: View) => {
     if (dirty && !(await ask("Discard unsaved edits?", { title: "Unsaved changes", kind: "warning", okLabel: "Discard", cancelLabel: "Keep editing" }))) return;
     try {
-      await api.selectTextVersion(t.id, v);
-      await load();
+      // A translation is only looked at; "original" or "enhanced" is remembered.
+      if (v === "original" || v === "enhanced") await api.selectTextVersion(t.id, v);
+      await load(v);
     } catch (e) {
       toast("error", errorMessage(e));
     }
@@ -154,17 +216,18 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
 
   const exportAs = async (format: "txt" | "md" | "srt" | "vtt") => {
     if (dirty) return toast("warning", "Save your edits before exporting.");
-    const path = await save({ defaultPath: exportFileName(t.title, format), filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+    const name = translated ? `${t.title} (${languageName(translated)})` : t.title;
+    const path = await save({ defaultPath: exportFileName(name, format), filters: [{ name: format.toUpperCase(), extensions: [format] }] });
     if (!path) return;
     try {
-      await api.exportTranscript(t.id, format, path);
+      await api.exportTranscript(t.id, format, path, translated);
       toast("success", `Exported ${format.toUpperCase()}`);
     } catch (e) {
       toast("error", errorMessage(e));
     }
   };
 
-  const subtitlesOk = t.hasTimestamps && version === "original";
+  const subtitlesOk = t.hasTimestamps && view === "original";
 
   return (
     <Card>
@@ -234,14 +297,15 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
       </div>
 
       <div className="row">
-        {t.enhancedText != null && (
+        {(t.enhancedText != null || t.translations.length > 0) && (
           <Segmented
             ariaLabel="Text version"
-            value={version}
+            value={view}
             onChange={switchVersion}
             options={[
               { value: "original", label: "Original" },
-              { value: "enhanced", label: "AI-enhanced" },
+              ...(t.enhancedText != null ? [{ value: "enhanced", label: "AI-enhanced" }] : []),
+              ...t.translations.map((x) => ({ value: `translation:${x.language}`, label: languageName(x.language) })),
             ]}
           />
         )}
@@ -259,13 +323,29 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
         </div>
       </div>
 
+      <Translator
+        t={t}
+        view={view}
+        disabled={dirty}
+        onDone={(language) => load(`translation:${language}`)}
+        onRemove={async (language) => {
+          if (!(await ask(`Delete the translation into ${languageName(language)}? The original stays.`, { title: "Delete translation", kind: "warning", okLabel: "Delete", cancelLabel: "Keep" }))) return;
+          try {
+            await api.deleteTranslation(t.id, language);
+            await load();
+          } catch (e) {
+            toast("error", errorMessage(e));
+          }
+        }}
+      />
+
       <Speakers
         text={text}
         disabled={dirty}
         onRename={async (from, to) => {
           try {
             await api.renameSpeaker(t.id, from, to);
-            await load();
+            await load(view);
           } catch (e) {
             toast("error", errorMessage(e));
           }

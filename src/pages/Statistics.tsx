@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../lib/ask";
 import { ChartColumn } from "lucide-react";
-import { api, errorMessage, type UsagePart, type UsageSummary } from "../lib/tauri";
+import { api, errorMessage, EVENTS, onVisible, type UsagePart, type UsageSummary } from "../lib/tauri";
 import { formatDay, formatSpan, languageName, providerName, SOURCE_LABELS } from "../lib/formatting";
-import { bars, niceMax, savedMs, TYPING_WPM, type Bar } from "../lib/usage";
+import { bars, niceMax, savedMs, slotBars, TYPING_WPM, type Bar } from "../lib/usage";
 import { useStore } from "../store";
-import { Button, Card, Empty, PageHeader, Segmented, Toggle } from "../components/ui";
+import { Badge, Button, Card, Empty, PageHeader, Segmented, Toggle } from "../components/ui";
 
-type Range = "7" | "30" | "365" | "0";
+type Range = "hour" | "today" | "7" | "30" | "365" | "0";
 const num = (n: number) => n.toLocaleString();
 const short = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 function barLabel(b: Bar): string {
+  if (b.time) return b.time.long;
   if (b.days === 1) return formatDay(b.date);
   const end = new Date(`${b.date}T12:00:00`);
   end.setDate(end.getDate() + b.days - 1);
@@ -32,7 +33,7 @@ function WordsChart({ data }: { data: Bar[] }) {
             <span>{num(top * f)}</span>
           </div>
         ))}
-        <div className="chart-bars" role="list" aria-label="Words per day">
+        <div className="chart-bars" role="list" aria-label="Words over time">
           {data.map((b, i) => (
             <button
               key={b.date}
@@ -57,7 +58,7 @@ function WordsChart({ data }: { data: Bar[] }) {
         )}
       </div>
       <div className="chart-axis" aria-hidden>
-        {data.map((b, i) => (i % every === 0 ? <span key={b.date} style={{ left: `${((i + 0.5) / data.length) * 100}%` }}>{short(b.date)}</span> : null))}
+        {data.map((b, i) => (i % every === 0 ? <span key={b.date} style={{ left: `${((i + 0.5) / data.length) * 100}%` }}>{b.time?.short ?? short(b.date)}</span> : null))}
       </div>
     </figure>
   );
@@ -108,17 +109,31 @@ export default function Statistics() {
   const [range, setRange] = useState<Range>("30");
   const [data, setData] = useState<UsageSummary | null>(null);
   const [cleared, setCleared] = useState(0);
+  const speaking = useStore((s) => !!s.dictation && ["connecting", "listening", "finishing"].includes(s.dictation.state));
+  // Counts every phrase while you speak, and moves on with the clock.
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const next = () => document.hidden || setTick((n) => n + 1);
+    const un = onVisible<null>(EVENTS.usage, next);
+    const timer = window.setInterval(next, 60_000);
+    document.addEventListener("visibilitychange", next);
+    return () => {
+      un.then((f) => f());
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", next);
+    };
+  }, []);
 
   useEffect(() => {
     let current = true;
     api
-      .usageSummary(Number(range))
+      .usageSummary(range)
       .then((d) => current && setData(d))
       .catch((e) => toast("error", errorMessage(e)));
     return () => {
       current = false;
     };
-  }, [range, version, cleared, toast]);
+  }, [range, version, cleared, tick, toast]);
 
   const dictated = data?.sources.find((p) => p.name === "dictation");
   const speed = dictated && dictated.ms > 0 ? Math.round(dictated.words / (dictated.ms / 60_000)) : null;
@@ -129,7 +144,7 @@ export default function Statistics() {
         { value: num(data.sessions), label: "dictations and transcripts" },
         { value: speed ? `${speed}` : "–", label: "words a minute while dictating" },
         { value: dictated ? formatSpan(savedMs(dictated.words, dictated.ms)) : "–", label: `saved against typing ${TYPING_WPM} words a minute` },
-        { value: `${data.activeDays}`, label: data.activeDays === 1 ? "active day" : "active days" },
+        ...(data.slots.length ? [] : [{ value: `${data.activeDays}`, label: data.activeDays === 1 ? "active day" : "active days" }]),
         { value: `${data.streak}`, label: data.streak === 1 ? "day in a row" : "days in a row" },
       ]
     : [];
@@ -145,6 +160,8 @@ export default function Statistics() {
             value={range}
             onChange={setRange}
             options={[
+              { value: "hour", label: "Last hour" },
+              { value: "today", label: "Today" },
               { value: "7", label: "7 days" },
               { value: "30", label: "30 days" },
               { value: "365", label: "12 months" },
@@ -166,6 +183,11 @@ export default function Statistics() {
               <div>
                 <span className="words-total">{num(data.words)}</span>
                 <span className="words-unit">words</span>
+                {on && speaking && (
+                  <span className="words-live">
+                    <Badge tone="accent">Counting as you speak</Badge>
+                  </span>
+                )}
               </div>
               <dl className="figures">
                 {figures.map((f) => (
@@ -176,7 +198,7 @@ export default function Statistics() {
                 ))}
               </dl>
             </div>
-            <WordsChart data={bars(data.days, Number(range))} />
+            <WordsChart data={data.slots.length ? slotBars(data.slots) : bars(data.days, Number(range) || 0)} />
           </Card>
           <div className="grid-2 tops">
             <Ranking

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bars, niceMax, savedMs } from "./usage";
+import { bars, niceMax, savedMs, slotBars } from "./usage";
 
 const day = (date: string, words: number) => ({ date, words, ms: words * 500 });
 const today = new Date(2026, 11, 12, 9);
@@ -20,6 +20,13 @@ describe("statistics", () => {
     const years = bars([day("2022-01-01", 3), day("2026-12-12", 4)], 0, today);
     expect(years.length).toBeLessThanOrEqual(60);
     expect(years.reduce((s, x) => s + x.words, 0)).toBe(7);
+  });
+
+  it("names the parts of an hour", () => {
+    const b = slotBars([{ at: "2026-12-12T09:35:00", minutes: 5, words: 7, ms: 3000 }]);
+    expect(b[0]).toMatchObject({ words: 7, ms: 3000 });
+    expect(b[0].time!.short).toContain("35");
+    expect(b[0].time!.long).toContain("40");
   });
 
   it("shows one bar when there is nothing", () => {

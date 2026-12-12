@@ -5,11 +5,12 @@ import { useStore } from "../store";
 import { Kbd } from "./ui";
 
 /**
- * Click, then press a key combination. Escape cancels, Backspace clears.
+ * Click, then press a key combination. Escape cancels, Backspace clears. With `single`, one key such as Escape is enough,
+ * and clicking elsewhere cancels.
  * While listening, the app's global shortcuts are paused so the current combination can be pressed without
  * starting dictation; they are re-registered on every exit path (save, cancel, blur, unmount).
  */
-export function ShortcutInput({ value, onChange, ariaLabel }: { value: string; onChange: (v: string) => void; ariaLabel: string }) {
+export function ShortcutInput({ value, onChange, ariaLabel, single = false }: { value: string; onChange: (v: string) => void; ariaLabel: string; single?: boolean }) {
   const [recording, setRecording] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const suspended = useRef(false);
@@ -46,7 +47,7 @@ export function ShortcutInput({ value, onChange, ariaLabel }: { value: string; o
           if (!recording) return;
           e.preventDefault();
           e.stopPropagation();
-          if (e.key === "Escape") {
+          if (e.key === "Escape" && !single) {
             stop();
             return;
           }
@@ -55,7 +56,7 @@ export function ShortcutInput({ value, onChange, ariaLabel }: { value: string; o
             stop();
             return;
           }
-          const r = acceleratorFromEvent(e);
+          const r = acceleratorFromEvent(e, single);
           if (r === null) return;
           if (typeof r === "object") {
             setError(r.error);
@@ -67,7 +68,7 @@ export function ShortcutInput({ value, onChange, ariaLabel }: { value: string; o
           stop();
         }}
       >
-        {recording ? <span className="muted">Press keys… (Esc to cancel)</span> : <Kbd accel={value} />}
+        {recording ? <span className="muted">{single ? "Press a key…" : "Press keys… (Esc to cancel)"}</span> : <Kbd accel={value} />}
       </button>
       {error && (
         <p className="field-error" role="alert">

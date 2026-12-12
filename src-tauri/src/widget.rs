@@ -58,10 +58,38 @@ pub fn plan(req: Request, exists: bool, visible: bool) -> Plan {
     }
 }
 
+/// The window at 100 %. The page zooms its content to the same size (see widget.tsx).
+const WIDTH: f64 = 380.0;
+const HEIGHT: f64 = 112.0;
+
+fn size(percent: u8) -> tauri::LogicalSize<f64> {
+    let scale = f64::from(percent) / 100.0;
+    tauri::LogicalSize::new((WIDTH * scale).round(), (HEIGHT * scale).round())
+}
+
+/// Applies a new size at once; the middle of the widget stays where it is.
+pub fn resize(app: &AppHandle, percent: u8) {
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(win) = app2.get_webview_window(LABEL) else { return };
+        let (Ok(pos), Ok(old)) = (win.outer_position(), win.outer_size()) else { return };
+        let new = size(percent).to_physical::<i32>(win.scale_factor().unwrap_or(1.0));
+        let (x, y) = (pos.x + (old.width as i32 - new.width) / 2, pos.y + (old.height as i32 - new.height) / 2);
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+            // SAFETY: our own window handle, on its own thread; the flags avoid activation.
+            unsafe { SetWindowPos(hwnd.0 as _, std::ptr::null_mut(), x, y, new.width, new.height, flags) };
+        }
+    });
+}
+
 fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let first = size(app.state::<crate::state::AppState>().settings().voice.widget_size);
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("widget.html".into()))
         .title("Voiscrption dictation")
-        .inner_size(380.0, 112.0)
+        .inner_size(first.width, first.height)
         .resizable(false)
         .decorations(false)
         .transparent(true)
@@ -76,6 +104,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Ok(hwnd) = win.hwnd() {
         make_non_activating(hwnd.0 as isize);
     }
+    crate::no_browser_menu(&win);
     position_default(&win);
     tracing::info!("widget window created");
     Ok(win)

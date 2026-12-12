@@ -15,6 +15,7 @@ export const MODEL_KEYS: Record<ProviderId, Partial<Record<ModelUse, keyof Ai["m
   openai: { live: "openaiLive", file: "openaiFile", text: "openaiText" },
   gemini: { live: "geminiLive", file: "geminiFile", text: "geminiText" },
   anthropic: { text: "claudeText" },
+  chatgpt: { text: "chatgptText" },
   qwen: { live: "qwenLive", file: "qwenFile", text: "qwenText" },
   groq: { file: "groqFile", text: "groqText" },
   openrouter: { text: "openrouterText" },
@@ -32,6 +33,11 @@ export function providerFor(ai: Ai, use: ModelUse) {
   return use === "live" ? ai.liveProvider : use === "file" ? ai.fileProvider : ai.enhanceProvider;
 }
 
+/** The provider that corrects and translates: the chosen one, or the one that transcribes. */
+export function writerOf(s: AppSettings, scope: "voice" | "media"): string {
+  return s[scope].writer || (scope === "voice" ? s.ai.liveProvider : s.ai.fileProvider);
+}
+
 /**
  * Honest status for a provider: a saved key is not the same as a working connection.
  * `id` is the provider chosen for a task ("" when none is chosen).
@@ -39,10 +45,10 @@ export function providerFor(ai: Ai, use: ModelUse) {
 export function providerState(providers: ProviderStatus[], id: string): ProviderState {
   if (!id) return { kind: "notSelected", label: "Not set up", tone: "warn" };
   const p = providers.find((x) => x.provider === id);
-  if (!p || !p.hasKey) return { kind: "noKey", label: "No API key", tone: "warn" };
-  if (!p.lastTest) return { kind: "untested", label: "Key saved · not tested", tone: "neutral" };
+  if (!p || !p.hasKey) return { kind: "noKey", label: id === "chatgpt" ? "Not signed in" : "No API key", tone: "warn" };
+  if (!p.lastTest) return { kind: "untested", label: id === "chatgpt" ? "Signed in · not tested" : "Key saved · not tested", tone: "neutral" };
   if (!p.lastTest.ok) return { kind: "failed", label: "Last test failed", tone: "bad" };
-  return { kind: "tested", label: "Connection tested", tone: "good" };
+  return { kind: "tested", label: id === "chatgpt" ? "Using ChatGPT plan" : "Connection tested", tone: "good" };
 }
 
 /**

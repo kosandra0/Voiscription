@@ -97,6 +97,8 @@ pub struct ShortcutSettings {
     pub toggle: String,
     pub push_to_talk: String,
     pub widget: String,
+    /// Ends the running session at once; registered only while one runs. The only one that may be a single key.
+    pub cancel: String,
 }
 
 impl Default for ShortcutSettings {
@@ -105,6 +107,7 @@ impl Default for ShortcutSettings {
             toggle: "Ctrl+Shift+Space".into(),
             push_to_talk: "Ctrl+Alt+Space".into(),
             widget: "Ctrl+Shift+V".into(),
+            cancel: "Escape".into(),
         }
     }
 }
@@ -138,12 +141,30 @@ pub struct VoiceSettings {
     pub translate_to: String,
     /// "native" | "latin" (every language in English letters)
     pub script: String,
+    /// The provider whose text model corrects and translates; "" = the one that transcribes. It gets text, never sound.
+    pub writer: String,
     /// Voice typing stops by itself after this many minutes without words; 0 = never.
     pub idle_stop_minutes: u8,
     /// Let the text model hear each phrase again (Gemini only): better words in every language, accents and feeling.
     pub listen_again: bool,
+    /// Correct with the chosen text model first instead of the provider's quick one (Gemini only).
+    pub careful: bool,
     /// Learn misheard words, names and languages from the user's own text (kept on this PC).
     pub learn: bool,
+    /// Cancelling types the words recognised so far; off = they are thrown away.
+    pub cancel_types: bool,
+    /// Size of the floating widget in percent.
+    #[serde(deserialize_with = "lenient_widget")]
+    pub widget_size: u8,
+}
+
+pub const WIDGET_SIZES: std::ops::RangeInclusive<u8> = 60..=130;
+const DEFAULT_WIDGET_SIZE: u8 = 85;
+
+fn lenient_widget<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let (least, most) = (f64::from(*WIDGET_SIZES.start()), f64::from(*WIDGET_SIZES.end()));
+    Ok(v.as_f64().map(|r| r.round().clamp(least, most) as u8).unwrap_or(DEFAULT_WIDGET_SIZE))
 }
 
 impl Default for VoiceSettings {
@@ -163,9 +184,13 @@ impl Default for VoiceSettings {
             correction: "full".into(),
             translate_to: String::new(),
             script: "native".into(),
+            writer: String::new(),
             idle_stop_minutes: 2,
             listen_again: true,
+            careful: false,
             learn: true,
+            cancel_types: true,
+            widget_size: DEFAULT_WIDGET_SIZE,
         }
     }
 }
@@ -195,6 +220,8 @@ pub struct ModelSettings {
     pub gemini_file: String,
     pub gemini_text: String,
     pub claude_text: String,
+    /// Chosen from the plan's own list at the first sign-in.
+    pub chatgpt_text: String,
     pub qwen_live: String,
     pub qwen_file: String,
     pub qwen_text: String,
@@ -205,6 +232,8 @@ pub struct ModelSettings {
 
 /// Takes audio and text, and has a free tier (Google's model and pricing pages, 2026-12-12).
 const GEMINI_GENERAL: &str = "gemini-3.6-flash";
+/// Made for transcribing files; its free tier allows 300 requests a day (same pages).
+const GEMINI_FILE: &str = crate::transcription::gemini::TRANSCRIBER;
 
 impl Default for ModelSettings {
     fn default() -> Self {
@@ -215,9 +244,10 @@ impl Default for ModelSettings {
             // No safe universal default: the user picks from the list the provider returns.
             openai_text: String::new(),
             gemini_live: "gemini-transcribe-live-1".into(),
-            gemini_file: GEMINI_GENERAL.into(),
+            gemini_file: GEMINI_FILE.into(),
             gemini_text: GEMINI_GENERAL.into(),
             claude_text: "claude-opus-5-5".into(),
+            chatgpt_text: String::new(),
             qwen_live: "qwen-audio-3.1-asr-flash-streaming".into(),
             qwen_file: "qwen3-asr-flash".into(),
             qwen_text: "qwen3.7-plus".into(),
@@ -284,6 +314,7 @@ impl AiSettings {
             ("gemini", "file") => &m.gemini_file,
             ("gemini", "text") => &m.gemini_text,
             ("anthropic", "text") => &m.claude_text,
+            ("chatgpt", "text") => &m.chatgpt_text,
             ("qwen", "live") => &m.qwen_live,
             ("qwen", "file") => &m.qwen_file,
             ("qwen", "text") => &m.qwen_text,
@@ -324,6 +355,7 @@ pub struct MediaSettings {
     /// For file and recording transcripts, as in `VoiceSettings`.
     pub translate_to: String,
     pub script: String,
+    pub writer: String,
     /// Correct grammar and misheard words of the finished transcript. The original is kept.
     pub correct: bool,
     /// Tell the voices apart and begin each turn with "Speaker 1:", where the provider can.
@@ -336,6 +368,7 @@ impl Default for MediaSettings {
             ffmpeg_dir: None,
             translate_to: String::new(),
             script: "native".into(),
+            writer: String::new(),
             correct: false,
             speakers: true,
         }
@@ -369,9 +402,10 @@ impl AppSettings {
     /// Clamps and normalises every field. Run on load and on save (Rust-side validation).
     pub fn sanitized(mut self) -> Self {
         // Earlier versions offered agent models here; they refuse every request of this app.
-        for m in [&mut self.ai.models.gemini_file, &mut self.ai.models.gemini_text] {
+        let m = &mut self.ai.models;
+        for (m, usual) in [(&mut m.gemini_file, GEMINI_FILE), (&mut m.gemini_text, GEMINI_GENERAL)] {
             if m.trim().is_empty() || crate::transcription::gemini::unsuitable(m) {
-                *m = GEMINI_GENERAL.into();
+                *m = usual.into();
             }
         }
         let a = &mut self.appearance;
@@ -392,6 +426,7 @@ impl AppSettings {
         one_of(&mut v.target_policy, &["current", "original"], "current");
         one_of(&mut v.correction, &["light", "full"], "full");
         v.idle_stop_minutes = v.idle_stop_minutes.min(60);
+        v.widget_size = v.widget_size.clamp(*WIDGET_SIZES.start(), *WIDGET_SIZES.end());
         for (target, script) in
             [(&mut v.translate_to, &mut v.script), (&mut self.media.translate_to, &mut self.media.script)]
         {
@@ -399,6 +434,11 @@ impl AppSettings {
                 target.clear();
             }
             one_of(script, &["native", "latin"], "native");
+        }
+        for writer in [&mut v.writer, &mut self.media.writer] {
+            if !crate::transcription::registry::supports(writer, "text") {
+                writer.clear();
+            }
         }
         v.language = crate::transcription::types::split_languages(&v.language).join(", ");
         v.vocabulary = v
@@ -431,6 +471,7 @@ impl AppSettings {
             &mut ai.models.gemini_file,
             &mut ai.models.gemini_text,
             &mut ai.models.claude_text,
+            &mut ai.models.chatgpt_text,
         ] {
             *m = sanitize_model_id(m);
         }
@@ -564,6 +605,8 @@ mod tests {
         s.ai.live_provider = "groq".into();
         s.ai.file_provider = "groq".into();
         s.ai.enhance_provider = "local".into();
+        s.voice.writer = "chatgpt".into();
+        s.media.writer = "local".into();
         s.ai.local_model = "../evil".into();
         s.ai.qwen_region = "mars".into();
         s.ai.models.groq_text = " openai/gpt-oss-20b\n".into();
@@ -571,6 +614,11 @@ mod tests {
         assert_eq!(s.ai.live_provider, "", "Groq has no live transcription");
         assert_eq!(s.ai.file_provider, "groq");
         assert_eq!(s.ai.enhance_provider, "");
+        assert_eq!(
+            (s.voice.writer.as_str(), s.media.writer.as_str()),
+            ("chatgpt", ""),
+            "only providers with text models"
+        );
         assert_eq!((s.ai.local_model.as_str(), s.ai.qwen_region.as_str()), ("", "intl"));
         assert_eq!(s.ai.model_for("groq", "text"), "openai/gpt-oss-20b");
         assert_eq!(s.ai.model_for("groq", "live"), "");

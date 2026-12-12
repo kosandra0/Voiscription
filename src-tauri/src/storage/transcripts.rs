@@ -40,6 +40,17 @@ pub struct TranscriptSummary {
     pub languages: Vec<String>,
 }
 
+/// The transcript in another language, next to the original.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Translation {
+    pub language: String,
+    pub text: String,
+    /// The transcript was edited after it was translated.
+    pub outdated: bool,
+    pub created_at: String,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptDetail {
@@ -62,6 +73,7 @@ pub struct TranscriptDetail {
     pub is_favorite: bool,
     pub folder: Option<String>,
     pub segments: Vec<Segment>,
+    pub translations: Vec<Translation>,
     /// True when at least one segment carries real provider timestamps (enables SRT/VTT).
     pub has_timestamps: bool,
 }
@@ -69,7 +81,7 @@ pub struct TranscriptDetail {
 impl TranscriptDetail {
     pub fn selected_text(&self) -> &str {
         match (&*self.selected_text_version, &self.enhanced_text) {
-            ("enhanced", Some(e)) => e,
+            (version, Some(e)) if version != "original" => e,
             _ => &self.original_text,
         }
     }
@@ -244,6 +256,7 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
                 is_favorite: r.get::<_, i64>("is_favorite")? != 0,
                 folder: r.get("folder")?,
                 segments: Vec::new(),
+                translations: Vec::new(),
                 has_timestamps: false,
             })
         })
@@ -265,6 +278,21 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
         })
     })?;
     detail.segments = segs.collect::<Result<Vec<_>, _>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT language, text, source_text, created_at FROM transcript_translations
+         WHERE transcript_id = ?1 ORDER BY created_at",
+    )?;
+    let translations = stmt.query_map(params![id], |r| {
+        let of: String = r.get(2)?;
+        Ok(Translation {
+            language: r.get(0)?,
+            text: r.get(1)?,
+            outdated: of != detail.original_text && Some(&of) != detail.enhanced_text.as_ref(),
+            created_at: r.get(3)?,
+        })
+    })?;
+    let translations = translations.collect::<Result<Vec<_>, _>>()?;
+    detail.translations = translations;
     detail.languages = crate::language::of_transcript(
         detail.detected_language.as_deref(),
         &detail.original_text,
@@ -276,6 +304,52 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
 }
 
 const MAX_TEXT_CHARS: usize = 5_000_000;
+
+/// Saves a translation of `source`; an earlier one in the same language is replaced.
+pub fn save_translation(db: &Db, id: &str, language: &str, source: &str, text: &str) -> AppResult<()> {
+    db.conn()?.execute(
+        "INSERT INTO transcript_translations (transcript_id, language, text, source_text, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (transcript_id, language) DO UPDATE SET
+           text = excluded.text, source_text = excluded.source_text, created_at = excluded.created_at",
+        params![id, language, text, source, now_iso()],
+    )?;
+    Ok(())
+}
+
+/// Saves an edited translation.
+pub fn update_translation(db: &Db, id: &str, language: &str, text: &str) -> AppResult<()> {
+    if text.len() > MAX_TEXT_CHARS {
+        return Err(AppError::Validation("Transcript is too large".into()));
+    }
+    let n = db.conn()?.execute(
+        "UPDATE transcript_translations SET text = ?3 WHERE transcript_id = ?1 AND language = ?2",
+        params![id, language, text],
+    )?;
+    if n == 0 {
+        return Err(AppError::NotFound("Translation not found".into()));
+    }
+    Ok(())
+}
+
+/// The newest transcript made from each recording.
+pub fn of_recordings(db: &Db) -> AppResult<std::collections::HashMap<String, String>> {
+    let conn = db.conn()?;
+    let mut stmt = conn.prepare(
+        "SELECT source_id, id FROM transcripts WHERE source_type = 'recording' AND source_id IS NOT NULL
+         ORDER BY created_at",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn delete_translation(db: &Db, id: &str, language: &str) -> AppResult<()> {
+    db.conn()?.execute(
+        "DELETE FROM transcript_translations WHERE transcript_id = ?1 AND language = ?2",
+        params![id, language],
+    )?;
+    Ok(())
+}
 
 /// Autosave of the editor. `version` is "original" or "enhanced".
 pub fn update_text(db: &Db, id: &str, version: &str, text: &str) -> AppResult<()> {
@@ -369,6 +443,7 @@ pub fn delete(db: &Db, id: &str) -> AppResult<()> {
     let mut conn = db.conn()?;
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM transcript_segments WHERE transcript_id = ?1", params![id])?;
+    tx.execute("DELETE FROM transcript_translations WHERE transcript_id = ?1", params![id])?;
     let n = tx.execute("DELETE FROM transcripts WHERE id = ?1", params![id])?;
     tx.commit()?;
     if n == 0 {
@@ -382,12 +457,13 @@ pub fn delete_all(db: &Db) -> AppResult<usize> {
     let mut conn = db.conn()?;
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM transcript_segments", [])?;
+    tx.execute("DELETE FROM transcript_translations", [])?;
     let n = tx.execute("DELETE FROM transcripts", [])?;
     tx.commit()?;
     Ok(n)
 }
 
-/// Gives a speaker another name: at the start of every paragraph, in both versions and in the segments.
+/// Gives a speaker another name: at the start of every paragraph, in all versions, translations and segments.
 pub fn rename_speaker(db: &Db, id: &str, from: &str, to: &str) -> AppResult<()> {
     let to = to.trim();
     if to.is_empty() || to.chars().count() > 40 || to.contains([':', '\n', '\r']) {
@@ -414,6 +490,18 @@ pub fn rename_speaker(db: &Db, id: &str, from: &str, to: &str) -> AppResult<()> 
         "UPDATE transcripts SET original_text = ?2, enhanced_text = ?3, updated_at = ?4 WHERE id = ?1",
         params![id, swap(&original), enhanced.as_deref().map(swap), now_iso()],
     )?;
+    let translations: Vec<(String, String, String)> = {
+        let mut stmt =
+            tx.prepare("SELECT language, text, source_text FROM transcript_translations WHERE transcript_id = ?1")?;
+        let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for (language, text, source) in translations {
+        tx.execute(
+            "UPDATE transcript_translations SET text = ?3, source_text = ?4 WHERE transcript_id = ?1 AND language = ?2",
+            params![id, language, swap(&text), swap(&source)],
+        )?;
+    }
     tx.execute(
         "UPDATE transcript_segments SET speaker_label = ?3 WHERE transcript_id = ?1 AND speaker_label = ?2",
         params![id, from, to],
@@ -425,6 +513,31 @@ pub fn rename_speaker(db: &Db, id: &str, from: &str, to: &str) -> AppResult<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translations_live_next_to_the_transcript() {
+        let db = Db::open_in_memory().unwrap();
+        let id = sample(&db, "Call", vec![]);
+        update_text(&db, &id, "original", "Speaker 1: नमस्ते\n\nSpeaker 2: हाँ").unwrap();
+        let original = get(&db, &id).unwrap().original_text;
+        save_translation(&db, &id, "en", &original, "Speaker 1: Hello\n\nSpeaker 2: Yes").unwrap();
+        save_translation(&db, &id, "or", &original, "x").unwrap();
+        save_translation(&db, &id, "or", &original, "y").unwrap();
+        let t = get(&db, &id).unwrap();
+        assert_eq!(t.original_text, original, "the original is untouched");
+        assert_eq!(t.translations.len(), 2);
+        rename_speaker(&db, &id, "Speaker 1", "Asha").unwrap();
+        let en = |db: &Db| get(db, &id).unwrap().translations.into_iter().find(|t| t.language == "en").unwrap();
+        assert!(en(&db).text.starts_with("Asha: Hello") && !en(&db).outdated);
+        update_text(&db, &id, "original", "something else").unwrap();
+        update_translation(&db, &id, "en", "Edited").unwrap();
+        assert!(en(&db).outdated && en(&db).text == "Edited");
+        delete_translation(&db, &id, "or").unwrap();
+        assert!(update_translation(&db, &id, "or", "z").is_err());
+        delete(&db, &id).unwrap();
+        let left = "SELECT COUNT(*) FROM transcript_translations";
+        assert_eq!(db.conn().unwrap().query_row(left, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
 
     fn sample(db: &Db, title: &str, segs: Vec<NewSegment>) -> String {
         insert_completed(

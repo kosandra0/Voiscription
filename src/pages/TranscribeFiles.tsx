@@ -4,10 +4,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { CircleCheck, CircleX, FileAudio, RotateCcw, TriangleAlert, Upload, X } from "lucide-react";
 import { api, errorMessage, type FfmpegStatus, type JobInfo } from "../lib/tauri";
 import { formatDuration, jobEstimate, providerName } from "../lib/formatting";
-import { modelFor, taskState, usable } from "../lib/providerState";
+import { modelFor, taskState, usable, writerOf } from "../lib/providerState";
 import { useStore } from "../store";
 import { Badge, Button, Card, Empty, PageHeader, Progress, Toggle } from "../components/ui";
-import { EngineSelect, OutputFields } from "../components/Output";
+import { EngineSelect, ModelSuggestion, OutputFields } from "../components/Output";
 
 const AUDIO = ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
 const VIDEO = ["mp4", "mov", "mkv", "avi", "webm", "m4v"];
@@ -64,8 +64,13 @@ function JobRow({ job }: { job: JobInfo }) {
           </span>
         </span>
         {running && <Progress value={job.status === "transcribing" ? fraction : null} label={`Progress for ${job.title}`} />}
+        {running && job.note && <p className="hint">{job.note}</p>}
         {job.error && <p className="field-error">{job.error}</p>}
-        {job.status === "failed" && job.chunksDone > 0 && <p className="hint">Retry continues from part {job.chunksDone + 1}; finished parts are kept.</p>}
+        {job.status === "failed" && (
+          <p className="hint">
+            Retry uses the provider chosen below{job.chunksDone > 0 ? ` and continues from part ${job.chunksDone + 1}; finished parts are kept, if the new provider takes parts of that length` : ""}.
+          </p>
+        )}
       </div>
       <div className="row">
         {job.status === "completed" && job.transcriptId && (
@@ -251,16 +256,17 @@ export default function TranscribeFiles() {
 
       {ready && (
         <Card title="How to write the transcript">
-          <div className="grid-3 output-row">
+          <ModelSuggestion use="file" />
+          <div className="grid-2 output-row">
             <EngineSelect use="file" />
             <OutputFields scope="media" />
           </div>
           <Toggle
             label="Correct grammar and misheard words"
             hint={
-              isLocal
-                ? "Needs a cloud provider. Offline transcripts keep the recognised words."
-                : "The finished text is sent to the same provider once more, in parts of about 500 words. The Library keeps the original too."
+              writerOf(settings, "media") === "local"
+                ? "Choose a provider under \"Correct and translate with\". Until then, offline transcripts keep the recognised words."
+                : `The finished text is sent to ${providerName(writerOf(settings, "media"))} in parts of about 500 words. The Library keeps the original too.`
             }
             checked={settings.media.correct}
             onChange={(v) => update((s) => void (s.media.correct = v))}

@@ -1,4 +1,4 @@
-//! Text enhancement (cleanup, rewrite, summarise) through Claude, OpenAI, Gemini, Qwen, Groq or OpenRouter models.
+//! Text enhancement (cleanup, rewrite, summarise) through Claude, OpenAI, ChatGPT, Gemini, Qwen, Groq or OpenRouter models.
 //! Claude is a text provider only: it never receives audio in this app.
 //! The result is a preview; the original transcript is only replaced when the user accepts.
 
@@ -147,7 +147,7 @@ fn time_limit(chars: usize) -> Duration {
 
 /// Uses `main`. If it is not done after `wait`, or fails in a way that another model may not, `backup` runs too and the
 /// first good answer counts. The flag says whether it came from the backup.
-async fn first_answer<T>(
+pub(super) async fn first_answer<T>(
     main: impl Future<Output = Result<T, ProviderError>>,
     backup: impl Future<Output = Result<T, ProviderError>>,
     wait: Duration,
@@ -271,6 +271,7 @@ pub(super) async fn request(
         match provider {
             "anthropic" => claude(key, model, system, user).await,
             "openai" => openai(key, model, system, user).await,
+            "chatgpt" => super::chatgpt::answer(model, system, user, fast).await,
             "gemini" => gemini(key, model, system, user, sound, fast).await,
             "groq" => compat::chat(provider, compat::GROQ_BASE, key, model, system, user).await,
             "openrouter" => compat::chat(provider, compat::OPENROUTER_BASE, key, model, system, user).await,
@@ -356,7 +357,7 @@ async fn openai(key: &str, model: &str, system: &str, user: &str) -> Result<Stri
     parse_openai(&v)
 }
 
-fn parse_openai(v: &Value) -> Result<String, ProviderError> {
+pub(super) fn parse_openai(v: &Value) -> Result<String, ProviderError> {
     if let Some(t) = v.get("output_text").and_then(|t| t.as_str()) {
         return Ok(t.trim().to_string());
     }

@@ -31,6 +31,8 @@ pub enum PricingClass {
     /// Free `:free` models behind a key.
     FreeModelRouterKey,
     Paid,
+    /// Part of an app plan the user already has.
+    Plan,
     Unknown,
 }
 
@@ -39,6 +41,8 @@ pub enum PricingClass {
 pub enum AuthMethod {
     None,
     ApiKey,
+    /// A sign-in in the browser; no key.
+    Account,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +213,27 @@ pub static PROVIDERS: &[Provider] = &[
                 PricingClass::FreeTier,
                 "The model before it. Works the same way; costs more on a paid account.",
             ),
+            file(
+                "gemini-transcribe-1",
+                "Gemini Transcribe 1",
+                PricingClass::FreeTier,
+                true,
+                "Made for recordings: 93 languages, speakers and the time of every word, for SRT/VTT. Its own free limit.",
+            ),
+            file(
+                "gemini-3.6-flash",
+                "Gemini 3.6 Flash",
+                PricingClass::FreeTier,
+                false,
+                "General model that also listens. Follows spoken context well, but its free limit is small.",
+            ),
+            file(
+                "gemini-3.5-flash-lite",
+                "Gemini 3.5 Flash-Lite",
+                PricingClass::FreeTier,
+                false,
+                "Fast, with a larger free limit. Less accurate with noise and several speakers.",
+            ),
         ],
     },
     Provider {
@@ -332,17 +357,40 @@ pub static PROVIDERS: &[Provider] = &[
         )],
     },
     Provider {
+        id: "chatgpt",
+        name: "ChatGPT plan",
+        summary: "Sign in with your ChatGPT account and use your plan to correct and translate: what you dictate, your files and recordings, and in AI Enhancement. No API key.",
+        integration: Integration::Available,
+        auth: AuthMethod::Account,
+        capabilities: &[TextEnhancement],
+        pricing: PricingClass::Plan,
+        pricing_note: "Uses the limits of your own ChatGPT plan, which you share with ChatGPT itself. Voiscrption charges nothing. OpenAI names the Go, Plus, Pro and Business plans.",
+        checked: CHECKED,
+        data_note: "Text (never audio) is sent to OpenAI where you chose it for correcting or translating. The app cannot see your ChatGPT conversations.",
+        setup: "Your browser opens OpenAI's sign-in page. The app never sees your password, and the sign-in is kept in Windows Credential Manager. This is a preview by OpenAI, and OpenAI does not allow audio with it: turning speech into text needs Gemini, an offline model or an OpenAI API key. Your plan can then correct and translate that text, under \"Correct and translate with\" on the Voice Typing and Transcribe Files pages.",
+        multilingual: true,
+        discovery: true,
+        test_note: "Checks the sign-in by listing the models of your plan. Sends no text and uses none of your limit.",
+        regions: &[],
+        key_url: None,
+        docs_url: "https://help.openai.com/en/articles/20001542",
+        pricing_url: Some("https://chatgpt.com/settings/usage"),
+        terms_url: Some("https://openai.com/policies/terms-of-use"),
+        privacy_url: Some("https://openai.com/policies/privacy-policy"),
+        models: &[],
+    },
+    Provider {
         id: "anthropic",
         name: "Anthropic Claude",
-        summary: "Text enhancement only. Claude does not transcribe audio.",
+        summary: "Corrects and translates what you dictate, your files and recordings, and works in AI Enhancement. Claude does not take audio.",
         integration: Integration::Available,
         auth: AuthMethod::ApiKey,
         capabilities: &[TextEnhancement],
         pricing: PricingClass::Paid,
         pricing_note: "Usage-based. Claude app plans are billed separately from the API.",
         checked: CHECKED,
-        data_note: "Transcript text (never audio) is sent to Anthropic when you ask for an enhancement.",
-        setup: "Create a key in the Claude Console > API keys. Haiku and Sonnet are Claude text models, not speech services.",
+        data_note: "Text (never audio) is sent to Anthropic where you chose it for correcting or translating.",
+        setup: "Create a key in the Claude Console > API keys. A sign-in with a Claude Pro or Max plan is not possible: Anthropic does not permit other apps to offer it. After Test connection, the app lists the models your key can use.",
         multilingual: true,
         discovery: true,
         test_note: LIST_TEST,
@@ -454,10 +502,10 @@ mod tests {
                 assert_eq!(m.use_for == "live", m.streaming == Streaming::True, "{}", m.id);
             }
             // Every connectable cloud provider has a credential slot, and only those.
-            let needs_key = p.integration == Integration::Available && p.auth == AuthMethod::ApiKey;
+            let needs_key = p.integration == Integration::Available && p.auth != AuthMethod::None;
             assert_eq!(needs_key, SecretProvider::parse(p.id).is_ok(), "{}", p.id);
         }
-        assert_eq!(SecretProvider::all().len(), 6);
+        assert_eq!(SecretProvider::all().len(), 7);
     }
 
     #[test]
@@ -472,10 +520,14 @@ mod tests {
     fn capabilities_are_not_overstated() {
         assert!(supports("local", "live") && supports("local", "file") && !supports("local", "text"));
         assert!(!supports("anthropic", "live") && !supports("anthropic", "file"));
+        assert!(supports("chatgpt", "text") && !supports("chatgpt", "live") && !supports("chatgpt", "file"));
         assert!(!supports("groq", "live") && !supports("openrouter", "file"));
         assert!(!supports("huggingface", "file"), "a provider without an adapter is never selectable");
         assert!(is_known("gemini", "gemini-transcribe-live-1", "live"));
         assert!(!is_known("gemini", "gemini-transcribe-live-1", "file"));
+        for model in crate::transcription::gemini::file_models("") {
+            assert!(is_known("gemini", model, "file"), "{model}");
+        }
         assert!(!is_known("openai", "gpt-realtime", "live"));
     }
 

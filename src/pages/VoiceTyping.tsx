@@ -7,7 +7,7 @@ import { supports } from "../lib/catalogue";
 import { shortProvider, stateHint, stateTitle } from "../lib/live";
 import { CopyDiagnosticsButton, LiveLevels, LiveTestButton } from "../components/ProviderCard";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
-import { EngineSelect, LanguageSuggestion, LearnedCard, OutputFields } from "../components/Output";
+import { EngineSelect, LanguageSuggestion, LearnedCard, ModelSuggestion, OutputFields } from "../components/Output";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Kbd, LevelMeter, PageHeader } from "../components/ui";
 
@@ -19,7 +19,7 @@ function LiveMeter({ active }: { active: boolean }) {
 const LANGUAGE_PRESETS = [
   ["Automatic", ""],
   ["Hindi and English", "hi-IN, en-IN"],
-  ["Hindi, English, Bengali, Odia", "hi-IN, en-IN, bn-IN, or-IN"],
+
   ["English (India)", "en-IN"],
   ["Hindi", "hi-IN"],
 ] as const;
@@ -190,9 +190,11 @@ export default function VoiceTyping() {
               </span>
             )}
             {active ? (
-              <span>
-                Cancel <Kbd accel="Esc" />
-              </span>
+              settings.voice.shortcuts.cancel && (
+                <span>
+                  End at once <Kbd accel={settings.voice.shortcuts.cancel} />
+                </span>
+              )
             ) : (
               <Button size="sm" variant="ghost" icon={<Keyboard size={14} />} onClick={() => document.getElementById("shortcuts")?.scrollIntoView({ block: "center" })}>
                 Change shortcuts
@@ -215,12 +217,13 @@ export default function VoiceTyping() {
           </div>
           {active && (
             <Button variant="ghost" icon={<X size={16} />} onClick={() => api.cancelDictation().catch((e) => toast("error", errorMessage(e)))}>
-              Cancel without typing
+              {settings.voice.cancelTypes ? "End now and type what was recognised" : "Cancel without typing"}
             </Button>
           )}
         </div>
 
-        <div className="grid-3 output-row" id="output">
+        <ModelSuggestion use="live" />
+        <div className="grid-2 output-row" id="output">
           <EngineSelect use="live" />
           <OutputFields scope="voice" />
         </div>
@@ -264,7 +267,9 @@ export default function VoiceTyping() {
                 if (v !== settings.voice.language) update((s) => void (s.voice.language = v));
               }}
             />
-            <span className="hint">{isLocal ? "Offline models understand one language each. Choose another model under AI Providers." : "Empty: detected automatically. If you switch between languages, name them all, for example hi-IN, en-IN. This helps the provider write each one in its own script."}</span>
+            <span className="hint">{isLocal ? "Offline models understand one language each. Choose another model under AI Providers." : provider === "gemini"
+                ? "Leave this on Automatic if you mix languages: Gemini then recognises each one by itself, also inside a sentence. If you speak only one language and it mishears you, name that one."
+                : "Automatic: detected by the provider. If it picks the wrong language, name the ones you speak, for example hi-IN, en-IN."}</span>
           </label>
           {!isLocal && (
             <div className="row">

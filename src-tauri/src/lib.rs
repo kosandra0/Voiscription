@@ -10,6 +10,7 @@ pub mod insertion;
 pub mod language;
 pub mod logging;
 pub mod media;
+pub mod network;
 pub mod paths;
 pub mod recording;
 pub mod romanise;
@@ -18,13 +19,12 @@ pub mod state;
 pub mod storage;
 pub mod system;
 pub mod transcription;
+pub mod tray;
 pub mod widget;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::media::jobs::JobManager;
@@ -101,6 +101,7 @@ pub fn run() {
             // Before the UI lists recordings: finish any left as .partial.wav by a crash (header rewrite only).
             recording::recover_interrupted(&handle.state::<AppState>());
             handle.state::<AppState>().jobs.start_worker(handle.clone());
+            network::watch(handle.clone());
             let results = hotkeys::apply(&handle, &shortcuts, ptt);
             for r in results.iter().filter(|r| !r.ok) {
                 tracing::warn!("shortcut {} not registered: {:?}", r.action, r.error);
@@ -109,7 +110,7 @@ pub fn run() {
             // administrator rights above can stay open for minutes.
             build_main(&handle, own_frame)?;
             // The floating widget is created lazily on first show (see widget.rs).
-            build_tray(&handle)?;
+            tray::build(&handle)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -118,6 +119,9 @@ pub fn run() {
                 WindowEvent::Resized(_) | WindowEvent::Focused(_) | WindowEvent::ScaleFactorChanged { .. }
             ) {
                 frame::clean_corner(window.app_handle());
+            }
+            if window.label() == tray::LABEL && matches!(event, WindowEvent::Focused(false)) {
+                tray::hide(window.app_handle());
             }
             if window.label() != "main" {
                 return;
@@ -167,6 +171,8 @@ pub fn run() {
             commands::core::save_api_key,
             commands::core::remove_api_key,
             commands::core::test_provider,
+            commands::core::chatgpt_sign_in,
+            commands::core::cancel_chatgpt_sign_in,
             commands::core::provider_registry,
             commands::core::open_provider_link,
             commands::core::test_live_session,
@@ -185,6 +191,9 @@ pub fn run() {
             commands::core::dictation_metrics,
             commands::core::dictation_snapshot,
             commands::core::set_widget_visible,
+            tray::tray_state,
+            tray::tray_menu_ready,
+            tray::tray_action,
             commands::core::copy_text,
             commands::core::quit_app,
             commands::core::show_main_window,
@@ -219,6 +228,9 @@ pub fn run() {
             commands::library::delete_transcript,
             commands::library::clear_history,
             commands::library::usage_summary,
+            commands::library::translate_transcript,
+            commands::library::delete_translation,
+            commands::library::recording_transcripts,
             commands::library::clear_usage,
             commands::library::rename_speaker,
             commands::library::select_text_version,
@@ -233,7 +245,7 @@ pub fn run() {
 /// The main window. With its own frame it is transparent, so that the page can round its corners; the page also draws
 /// the title bar then.
 fn build_main(app: &AppHandle, own_frame: bool) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Voiscrption")
         .inner_size(1180.0, 760.0)
         .min_inner_size(860.0, 560.0)
@@ -243,6 +255,7 @@ fn build_main(app: &AppHandle, own_frame: bool) -> tauri::Result<()> {
         .shadow(!own_frame)
         .on_page_load(|w, _| frame::clean_corner(w.app_handle()))
         .build()?;
+    no_browser_menu(&w);
     Ok(())
 }
 
@@ -253,44 +266,6 @@ pub(crate) fn set_frame(app: &AppHandle, own_frame: bool) {
             tracing::warn!("title bar not changed: {e}");
         }
     }
-}
-
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Open Voiscrption", true, None::<&str>)?;
-    let toggle = MenuItem::with_id(app, "toggle", "Start / stop voice typing", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &toggle, &sep, &quit])?;
-    let mut builder = TrayIconBuilder::with_id("main-tray")
-        .tooltip("Voiscrption")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => show_main(app),
-            "toggle" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = transcription::live::toggle(&app, "tray").await {
-                        events::notice(&app, "error", e.to_string());
-                    }
-                });
-            }
-            "quit" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move { shutdown(&app).await });
-            }
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                show_main(tray.app_handle());
-            }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
-    Ok(())
 }
 
 /// Shows the main window in front. Runs on the main thread.
@@ -308,6 +283,31 @@ pub(crate) fn show_main(app: &AppHandle) {
     // Not there yet while Windows asks about administrator rights at the start.
     if let Some(state) = app.try_state::<AppState>() {
         state.main_hidden.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Takes away what belongs to a browser and not to an app: the right-click menu (Back, Refresh, Print) and, in the
+/// finished app, keys such as Ctrl+R and Ctrl+P. Copy, paste and undo keep working.
+pub(crate) fn no_browser_menu(w: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+        use windows_core::Interface;
+        let r = w.with_webview(|view| {
+            // SAFETY: COM calls on the webview's own controller, on its own (the main) thread.
+            let done = unsafe {
+                view.controller().CoreWebView2().and_then(|v| v.Settings()).and_then(|s| {
+                    s.SetAreDefaultContextMenusEnabled(false)?;
+                    s.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(cfg!(debug_assertions))
+                })
+            };
+            if let Err(e) = done {
+                tracing::info!("browser menu not turned off: {e}");
+            }
+        });
+        if let Err(e) = r {
+            tracing::info!("browser menu not turned off: {e}");
+        }
     }
 }
 

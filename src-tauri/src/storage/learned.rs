@@ -184,11 +184,20 @@ pub fn from_edit(db: &Db, old: &str, new: &str) -> AppResult<usize> {
     Ok(pairs.len())
 }
 
-/// Words that start with a capital inside a sentence, or have one in the middle: names, products, places.
-fn names_in(text: &str) -> Vec<String> {
+/// Not a name, although it was written with a capital: after a quotation mark, as a label, or by mistake. As a hint such a
+/// word would make the recogniser hear it more often.
+fn everyday(word: &str) -> bool {
     const EVERYDAY: &str = "i i'm i'll i've i'd english hindi spanish bengali odia monday tuesday wednesday thursday \
          friday saturday sunday january february march april may june july august september october november december \
-         ok okay mr mrs sir";
+         ok okay mr mrs sir then that last done yes click main display theme connect laughing speaker open close file \
+         home page button menu settings start stop save text word words hello thank thanks good great well just also \
+         because after before maybe every some any all more most very only even still again here there let see say said";
+    let w = word.to_lowercase();
+    EVERYDAY.split_whitespace().any(|e| e == w) || crate::language::is_everyday(&w)
+}
+
+/// Words that start with a capital inside a sentence, or have one in the middle: names, products, places.
+fn names_in(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut start = true;
     for raw in text.split_whitespace() {
@@ -201,7 +210,7 @@ fn names_in(text: &str) -> Vec<String> {
         if named
             && word.chars().count() >= 3
             && word.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '\''))
-            && !EVERYDAY.split_whitespace().any(|e| e == word.to_lowercase())
+            && !everyday(word)
             && !out.iter().any(|o| o == word)
         {
             out.push(word.to_string());
@@ -249,7 +258,8 @@ impl Learned {
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.names.iter().filter(|n| !n.hidden && n.count >= NAME_SESSIONS).map(|n| n.value.as_str())
+        let known = |n: &&Counted| !n.hidden && n.count >= NAME_SESSIONS && !everyday(&n.value);
+        self.names.iter().filter(known).map(|n| n.value.as_str())
     }
 
     /// Codes of the languages spoken regularly, the most used first.

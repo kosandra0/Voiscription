@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { AudioPlayer } from "../components/AudioPlayer";
-import { ask } from "@tauri-apps/plugin-dialog";
-import { AudioLines, Circle, FileText, FolderOpen, Mic, Pause, Pencil, Play, Search, Square, Star, Trash2, X } from "lucide-react";
+import { ask } from "../lib/ask";
+import { AudioLines, BookText, Circle, FileText, FolderOpen, Mic, Pause, Pencil, Play, Search, Square, Star, Trash2, X } from "lucide-react";
 import { api, errorMessage, type InputDevice, type Recording } from "../lib/tauri";
 import { formatBytes, formatDate, formatDuration, levelToUnit } from "../lib/formatting";
 import { titleSchema } from "../lib/validation";
@@ -81,6 +81,7 @@ export default function Studio() {
   const go = useStore((s) => s.go);
   const [busy, setBusy] = useState(false);
   const [list, setList] = useState<Recording[] | null>(null);
+  const [transcripts, setTranscripts] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [favOnly, setFavOnly] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -100,6 +101,10 @@ export default function Studio() {
     }, 150);
     return () => window.clearTimeout(t);
   }, [query, favOnly, libraryVersion, toast]);
+
+  useEffect(() => {
+    api.recordingTranscripts().then(setTranscripts).catch(() => {});
+  }, [libraryVersion]);
 
   useEffect(() => {
     api.listInputDevices().then(setDevices).catch(() => setDevices([]));
@@ -269,6 +274,11 @@ export default function Studio() {
                   <button className="icon-btn" aria-label={`Show ${r.title} in folder`} title="Show in folder" disabled={!r.fileExists} onClick={() => run(() => api.openRecordingExternal(r.id, true))}>
                     <FolderOpen size={16} />
                   </button>
+                  {transcripts[r.id] && (
+                    <Button size="sm" variant="primary" icon={<BookText size={14} />} title="Read, correct or translate the transcript" onClick={() => go("library", transcripts[r.id])}>
+                      Open transcript
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     icon={<FileText size={14} />}
@@ -281,7 +291,7 @@ export default function Studio() {
                       })
                     }
                   >
-                    Transcribe
+                    {transcripts[r.id] ? "Transcribe again" : "Transcribe"}
                   </Button>
                   <button className="icon-btn danger" aria-label={`Delete the audio file of ${r.title}`} title="Delete audio file" onClick={() => remove(r)}>
                     <Trash2 size={16} />

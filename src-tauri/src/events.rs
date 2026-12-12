@@ -13,9 +13,15 @@ pub const DICTATION_METRICS: &str = "dictation-metrics";
 pub const JOB_PROGRESS: &str = "job-progress";
 pub const PROVIDER_ERROR: &str = "provider-error";
 pub const NOTICE: &str = "app-notice";
+pub const USAGE_CHANGED: &str = "usage-changed";
+pub const TRANSLATION_PROGRESS: &str = "translation-progress";
 pub const LIBRARY_CHANGED: &str = "library-changed";
 pub const LOCAL_INSTALL: &str = "local-install-progress";
 pub const CLOSE_REQUESTED: &str = "close-requested";
+/// The internet connection was lost (false) or is back (true).
+pub const CONNECTION: &str = "connection-changed";
+/// The tray menu asks the main window for a page.
+pub const OPEN_PAGE: &str = "open-page";
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]

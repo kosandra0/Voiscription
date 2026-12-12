@@ -17,7 +17,7 @@ use crate::system::{self, SystemInfo};
 use crate::transcription::http::ModelInfo;
 use crate::transcription::live::LatencyMetrics;
 use crate::transcription::local::{self, LocalStatus, SpeechDir};
-use crate::transcription::{compat, enhancement, gemini, openai, qwen, registry};
+use crate::transcription::{chatgpt, compat, enhancement, gemini, openai, qwen, registry};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +36,8 @@ pub struct AppInfo {
     pub log_dir: String,
     pub low_resource_active: bool,
     pub system: SystemInfo,
+    /// Windows reports an internet connection.
+    pub online: bool,
     pub languages: Vec<TargetLanguage>,
 }
 
@@ -86,6 +88,13 @@ pub async fn save_settings(
     } else {
         Vec::new()
     };
+    if old.voice.shortcuts.cancel != new.voice.shortcuts.cancel && state.dictation.is_active() {
+        hotkeys::set_cancel_shortcut(&app, false);
+        hotkeys::set_cancel_shortcut(&app, true);
+    }
+    if old.voice.widget_size != new.voice.widget_size {
+        crate::widget::resize(&app, new.voice.widget_size);
+    }
     let low = compute_low_resource(&new);
     state.low_resource.store(low, std::sync::atomic::Ordering::Relaxed);
     let own = |s: &AppSettings| s.appearance.title_bar != "system";
@@ -118,6 +127,7 @@ pub async fn app_info(state: State<'_, AppState>) -> AppResult<AppInfo> {
         log_dir: state.paths.log_dir.to_string_lossy().into(),
         low_resource_active: state.is_low_resource(),
         system: system::system_info(),
+        online: crate::network::is_online(),
         languages: crate::language::TARGETS
             .iter()
             .map(|&(code, name, latin)| TargetLanguage { code, name, latin })
@@ -166,7 +176,11 @@ pub async fn save_api_key(state: State<'_, AppState>, provider: String, key: Str
 #[tauri::command]
 pub async fn remove_api_key(app: AppHandle, state: State<'_, AppState>, provider: String) -> AppResult<()> {
     let p = SecretProvider::parse(&provider)?;
-    security::delete_key(p)?;
+    if p == SecretProvider::Chatgpt {
+        chatgpt::sign_out().await?;
+    } else {
+        security::delete_key(p)?;
+    }
     provider_tests::clear(&state.db, p.as_str())?;
     // Clear selections that depended on this key so nothing points at a missing credential.
     let mut s = state.settings();
@@ -200,6 +214,7 @@ pub async fn test_provider(state: State<'_, AppState>, provider: String) -> AppR
         SecretProvider::Openai => openai::list_models(&key).await,
         SecretProvider::Gemini => gemini::list_models(&key).await,
         SecretProvider::Anthropic => enhancement::list_claude_models(&key).await,
+        SecretProvider::Chatgpt => chatgpt::list_models().await,
         SecretProvider::Groq => compat::list_groq_models(&key).await,
         SecretProvider::Openrouter => compat::list_openrouter_models(&key).await,
         // No documented model list: this proves the key and region only.
@@ -225,6 +240,37 @@ pub async fn test_provider(state: State<'_, AppState>, provider: String) -> AppR
     Ok(ProviderTest { provider, ok: true, models: result? })
 }
 
+fn open_in_browser(app: &AppHandle, url: &str) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    if system::open_unelevated(url) {
+        return Ok(());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| AppError::Io(format!("could not open the browser: {e}")))
+}
+
+/// Opens OpenAI's sign-in page (through a short address on this PC) and waits for the answer. Then lists the models of the plan and picks one if none is set.
+#[tauri::command]
+pub async fn chatgpt_sign_in(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    chatgpt::sign_in(|url| open_in_browser(&app, url)).await?;
+    provider_tests::clear(&state.db, chatgpt::ID)?;
+    let test = test_provider(state.clone(), chatgpt::ID.into()).await?;
+    let mut s = state.settings();
+    let chosen = &mut s.ai.models.chatgpt_text;
+    if !test.models.iter().any(|m| m.id == *chosen) {
+        if let Some(first) = chatgpt::first_choice(&test.models) {
+            *chosen = first.to_string();
+            store_settings(&app, &state, s)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_chatgpt_sign_in() -> AppResult<()> {
+    chatgpt::cancel_sign_in();
+    Ok(())
+}
+
 /// The curated provider and model registry (static data, no network).
 #[tauri::command]
 pub async fn provider_registry() -> AppResult<&'static [registry::Provider]> {
@@ -234,14 +280,10 @@ pub async fn provider_registry() -> AppResult<&'static [registry::Provider]> {
 /// Opens an official provider page in the default browser. The UI names the page; it never passes an address.
 #[tauri::command]
 pub async fn open_provider_link(app: AppHandle, provider: String, link: String) -> AppResult<()> {
-    use tauri_plugin_opener::OpenerExt;
     let url = registry::provider(&provider)
         .and_then(|p| p.link(&link))
         .ok_or_else(|| AppError::NotFound("This provider has no such page.".into()))?;
-    if system::open_unelevated(url) {
-        return Ok(());
-    }
-    app.opener().open_url(url, None::<&str>).map_err(|e| AppError::Io(format!("could not open the browser: {e}")))
+    open_in_browser(&app, url)
 }
 
 /// Opens a live session up to the provider's confirmation and closes it. Sends no audio.

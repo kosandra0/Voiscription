@@ -108,6 +108,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   openai: "OpenAI",
   gemini: "Google Gemini",
   anthropic: "Anthropic Claude",
+  chatgpt: "ChatGPT plan",
   groq: "Groq",
   openrouter: "OpenRouter",
   qwen: "Qwen Cloud",

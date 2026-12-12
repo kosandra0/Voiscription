@@ -1,11 +1,13 @@
 // Voice typing options shown both on the Voice Typing page and in Settings.
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../lib/tauri";
+import { providerName } from "../lib/formatting";
+import { writerOf } from "../lib/providerState";
 import { useStore } from "../store";
 import { Button, Card, Field, Segmented, Select, Toggle } from "./ui";
 import { ShortcutInput } from "./ShortcutInput";
 
-const DEFAULT_SHORTCUTS = { toggle: "Ctrl+Shift+Space", pushToTalk: "Ctrl+Alt+Space", widget: "Ctrl+Shift+V" };
+const DEFAULT_SHORTCUTS = { toggle: "Ctrl+Shift+Space", pushToTalk: "Ctrl+Alt+Space", widget: "Ctrl+Shift+V", cancel: "Escape" };
 
 export const ShortcutsCard = memo(function ShortcutsCard() {
   const settings = useStore((s) => s.settings)!;
@@ -21,8 +23,8 @@ export const ShortcutsCard = memo(function ShortcutsCard() {
   const problemFor = (action: string) => problems.find((p) => p.action === action)?.error;
 
   return (
-    <Card title="Shortcuts" id="shortcuts" description="Click a shortcut, then press your own key combination. Backspace clears it. Shortcuts work in every app; Esc cancels voice typing while it is active.">
-      <div className="grid-3">
+    <Card title="Shortcuts" id="shortcuts" description="Click a shortcut, then press your own key combination. Backspace clears it. Shortcuts work in every app.">
+      <div className="grid-2">
         <Field label="Start / stop voice typing" error={problemFor("toggle")}>
           <ShortcutInput ariaLabel="Toggle voice typing shortcut" value={sc.toggle} onChange={setShortcut("toggle")} />
         </Field>
@@ -32,7 +34,16 @@ export const ShortcutsCard = memo(function ShortcutsCard() {
         <Field label="Show / hide widget" error={problemFor("widget")}>
           <ShortcutInput ariaLabel="Widget shortcut" value={sc.widget} onChange={setShortcut("widget")} />
         </Field>
+        <Field label="End voice typing at once" error={problemFor("cancel")} hint="Taken only while voice typing runs. If other programs need Esc, choose another key, such as Pause, F8 or Ctrl+Alt+X.">
+          <ShortcutInput ariaLabel="Cancel shortcut" value={sc.cancel} onChange={setShortcut("cancel")} single />
+        </Field>
       </div>
+      <Toggle
+        label="Type what was recognised when I cancel"
+        hint={settings.voice.cancelTypes ? "The cancel key and the X on the widget stop the microphone and type your words at once, without waiting for corrections. Press again to stop all waiting." : "Cancelling throws away the words that were not typed yet. They stay in the Library if you save your dictations."}
+        checked={settings.voice.cancelTypes}
+        onChange={(v) => update((s) => void (s.voice.cancelTypes = v))}
+      />
       <Toggle
         label="Enable hold-to-talk"
         hint="Hold the keys while you speak. Your words are typed when you let go."
@@ -83,6 +94,40 @@ function AdminToggle() {
       )}
       {elevated && <p className="hint">{wanted ? "Active: Voiscrption is running as administrator." : "Voiscrption runs as administrator until you quit it."}</p>}
     </>
+  );
+}
+
+/** The widget follows when the slider rests. */
+function WidgetSize() {
+  const saved = useStore((s) => s.settings!.voice.widgetSize);
+  const update = useStore((s) => s.updateSettings);
+  const toast = useStore((s) => s.toast);
+  const [size, setSize] = useState(saved);
+  const timer = useRef(0);
+  useEffect(() => setSize(saved), [saved]);
+  const change = (x: number) => {
+    setSize(x);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => update((s) => void (s.voice.widgetSize = x)), 250);
+  };
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor="widget-size">
+        Size of the widget
+      </label>
+      <div className="radius-row">
+        <input id="widget-size" className="range" type="range" min={60} max={130} step={5} value={size} aria-valuetext={`${size} percent`} onChange={(e) => change(Number(e.target.value))} />
+        <output className="radius-value" htmlFor="widget-size">
+          {size} %
+        </output>
+        <Button size="sm" disabled={size === 85} onClick={() => change(85)}>
+          Reset
+        </Button>
+        <Button size="sm" onClick={() => api.setWidgetVisible(true).catch((e) => toast("error", errorMessage(e)))}>
+          Show the widget
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -151,9 +196,9 @@ export const TypingCard = memo(function TypingCard() {
       <Toggle
         label="Smart formatting"
         hint={
-          v.smartFormat && settings.ai.liveProvider === "local"
-            ? "Not used with offline models, which keep everything on this PC. With Gemini or another cloud provider it adds punctuation and corrects what you say."
-            : "Adds punctuation and corrects your words, phrase by phrase. They are sent as text to the provider that transcribes your speech, which takes about a second and counts towards its limits. The Library keeps the original too."
+          v.smartFormat && writerOf(settings, "voice") === "local"
+            ? "Not used now: offline models cannot do it. Choose a provider under \"Correct and translate with\" at the top of this page; only the text is sent."
+            : `Adds punctuation and corrects your words, phrase by phrase. They are sent as text to ${providerName(writerOf(settings, "voice")) || "the provider you chose"}, which takes a moment and counts towards its limits. The Library keeps the original too.`
         }
         checked={v.smartFormat}
         onChange={(x) => update((s) => void (s.voice.smartFormat = x))}
@@ -178,12 +223,20 @@ export const TypingCard = memo(function TypingCard() {
           />
         </Field>
       )}
-      {v.smartFormat && settings.ai.liveProvider === "gemini" && (
+      {v.smartFormat && writerOf(settings, "voice") === "gemini" && settings.ai.liveProvider === "gemini" && (
         <Toggle
           label="Listen again before writing"
           hint="The text model hears each phrase as well as reading it. That finds misheard words, keeps Hindi and other languages as you said them, and lets punctuation follow your tone. Your speech goes to Gemini a second time, which counts towards its limits."
           checked={v.listenAgain}
           onChange={(x) => update((s) => void (s.voice.listenAgain = x))}
+        />
+      )}
+      {v.smartFormat && writerOf(settings, "voice") === "gemini" && settings.ai.liveProvider === "gemini" && (
+        <Toggle
+          label="Best quality first"
+          hint="Your chosen text model corrects each phrase before Gemini's quick one is asked. It understands more, but it is slower and its free limit is smaller. Leave this off if text arrives late."
+          checked={v.careful}
+          onChange={(x) => update((s) => void (s.voice.careful = x))}
         />
       )}
       <Field label="Stop by itself when I am silent" hint={v.idleStopMinutes ? "Counted from the last recognised word. Your text is kept." : "Voice typing runs until you stop it."}>
@@ -210,6 +263,7 @@ export const TypingCard = memo(function TypingCard() {
         checked={v.widgetEnabled}
         onChange={(x) => update((s) => void (s.voice.widgetEnabled = x))}
       />
+      <WidgetSize />
     </Card>
   );
 });

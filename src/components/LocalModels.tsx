@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../lib/ask";
 import { Download, HardDrive, Trash2, X } from "lucide-react";
 import { api, errorMessage, type LocalModel } from "../lib/tauri";
 import { formatBytes, providerName } from "../lib/formatting";

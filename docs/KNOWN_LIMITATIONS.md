@@ -1,4 +1,4 @@
-# Known limitations (v1.3.0)
+# Known limitations (v1.5.0)
 
 ## Not yet verified against the real provider services
 
@@ -9,30 +9,40 @@
 
 - **Tried with a real Gemini account in 1.3.0:** changes while you speak, sentences that go on after a pause, Hindi, your own
   instruction, and speakers in a 3-minute call with two people. Long meetings with many people are untested.
-- **Text can come late in 1.3.0:** the last sentence sometimes appears only 10 to 20 seconds after it was spoken, or when you speak
-  again. On a free Gemini account the daily or per-minute limit can be reached; smart formatting then pauses. Both are being
-  worked on.
+- **New in 1.5.0 and tested with simulated answers only:** files with `gemini-transcribe-1`, the change to another Gemini model at a
+  limit, and correcting or translating phrases with a ChatGPT plan or Claude.
+- **Text came late in 1.3.0** (10 to 20 seconds after the last sentence). 1.4.0 tells Gemini when you pause and waits less for the
+  text model. This was tested with simulated answers; the time with a real account has not been measured.
+- **Continue with ChatGPT** was used with a real account for AI enhancement in 1.4.0. It is a preview by OpenAI for open-source apps,
+  and OpenAI does not say in which countries it works. **It takes no audio**, so a ChatGPT plan cannot transcribe voice typing, files or
+  recordings. It can correct and translate them.
+- **Signing in with a Claude plan is not possible.** Anthropic does not permit other apps to offer it. Claude works with an API key,
+  for text only: Claude does not take audio.
 
 The app reports provider errors in plain language and never saves a fake result.
 
 ## Smart formatting, translation and English letters
 
-- It works with cloud voice typing only when the same provider also has a text model (Gemini and Qwen have one set; for
-  OpenAI choose one under AI Providers). Offline models do not use it.
-- Offline models cannot translate. Voice typing then does not start and says why. English letters work offline for Indian
+- It needs a text model: that of the provider that transcribes (Gemini and Qwen have one set; for OpenAI choose one under AI
+  Providers), or the one chosen under *Correct and translate with*. After offline models it is used only if you choose one there.
+- A ChatGPT plan or Claude needs a few seconds for each phrase. After 4 seconds Gemini is asked too, if it recognises the speech;
+  after 7.5 seconds the phrase is typed as recognised.
+- **Letters:** each phrase is checked for Hindi, Bengali and other Indian languages in English letters, and asked about once more if
+  needed. The check knows common words, so a phrase of rare words only can slip through.
+- Offline models cannot translate by themselves. Voice typing then does not start and says why. English letters work offline for Indian
   scripts only, with simple letter rules, so some spellings differ from what you would type.
-- Each phrase waits for the text model, usually about a second. After 7 seconds (12 when translating) it is typed as
-  recognised. A phrase that could not be translated is typed as you said it, with a message.
+- Each phrase waits for the text model, usually about a second. After about 2 seconds a second model is asked too, and after about 4
+  seconds (8 when translating) the phrase is typed as recognised. A phrase that could not be translated is typed as you said it, with a message.
 - Each phrase is translated with the text before it, not with what you say next. Long sentences split by a pause can read less
   smoothly than a translation of the whole text. *Translate* on the AI Enhancement page handles the whole text at once.
 - **Listen again** works with Gemini only. The audio of each phrase is sent a second time, which uses more of your limits and can
-  take a moment longer. After 9 seconds (12 with a translation) the phrase is typed as recognised.
+  take a moment longer. If it is slow, the phrase is corrected without the sound.
 - **Changes while you speak** apply to translation, letters and correction, from the phrase being written on. Text that is already
   typed stays as it is. Another provider, model or language is used from the next start.
 - **A sentence that goes on after a pause:** the full stop is taken back only in the same window and only if you have not used the
   keyboard or mouse since. Otherwise the text goes on as a new sentence. Offline models write no full stops.
-- It uses extra requests, which count towards the provider's limits. If a limit is reached, it pauses for a minute
-  and your words are typed as recognised.
+- It uses extra requests, which count towards the provider's limits. A model at its limit rests and another one is used. If all are
+  at their limit, your words are typed as recognised, and a message says so at most once an hour.
 - A text model can still change a word you did not want changed. The recognised words are kept as *Original* in the Library.
 
 ## AI Enhancement
@@ -46,8 +56,8 @@ The app reports provider errors in plain language and never saves a fake result.
 
 ## Languages
 
-- If you switch languages while speaking, name them all in the Language field (for example `hi-IN, en-IN`). The provider
-  decides which script it writes; the app cannot force it.
+- With Gemini, leave the language on *Automatic* if you mix languages. Naming one helps if you speak only that one. The provider
+  decides which script it writes; smart formatting repairs it.
 - Language labels in the Library come from the provider when it names the language, otherwise from an estimate on your PC.
   Very short or mixed texts can be labelled wrongly or not at all.
 
@@ -94,12 +104,13 @@ The app reports provider errors in plain language and never saves a fake result.
 - Text is typed only while the target window has focus. Voiscrption checks this immediately before typing. If you
   click into Voiscrption's main window, it gives focus back to your app. Windows can refuse that request; in that
   case nothing is typed and the text stays in Voiscrption (copy it from the Voice Typing page or the Library).
-- While voice typing is active, `Esc` is reserved to cancel dictation, so it does not reach other apps until
-  dictation stops.
-- Typing happens only after a phrase is final, so there is a short delay after each pause.
+- While voice typing is active, the cancel key (`Esc`, or the one you chose) does not reach other apps.
+- **Words typed before the provider confirmed them:** after a pause of about 2 to 3 seconds without an answer, and when you cancel, the
+  words recognised so far are typed. If the provider corrects them later, only new words are added; typed ones stay.
+- Typing happens after a phrase ends, so there is a short delay after each pause.
 - If a voice typing session ends with an error, nothing more is typed. Words already transcribed are kept in the
   library (if saving dictations is on) and, with *Copy to clipboard if typing fails* on, copied to the clipboard when
-  some of them were not typed. A cancelled session is saved to the library but never copied.
+  some of them were not typed. A cancelled session is saved to the library.
 - When a provider drops the connection or is overloaded, Voiscrption reconnects several times and sends the audio that had
   no answer again (up to 60 seconds). If the provider stays unavailable, the session ends with the reason.
 
@@ -108,10 +119,12 @@ The app reports provider errors in plain language and never saves a fake result.
 - **Time left** for files is an estimate from earlier files with the same model. It is not shown before the first part is done,
   and it depends on the provider's speed.
 - **Timestamps / subtitles:** SRT and VTT export needs timestamps from the provider. Offline models, Groq and OpenAI
-  `whisper-1` return them (`whisper-1` is deprecated by OpenAI, with shutdown scheduled for 2027-02-26). `gpt-transcribe` and Gemini return
-  text only, so subtitle export is disabled for those transcripts.
-- **Gemini file model:** the default is `gemini-3.6-flash`. `gemini-transcribe-1` uses a different Google interface that this
-  app does not support yet. Agent models such as `antigravity-preview` are not offered because they refuse these requests.
+  `whisper-1` return them (`whisper-1` is deprecated by OpenAI, with shutdown scheduled for 2027-02-26), and so does
+  `gemini-transcribe-1`. `gpt-transcribe` and the other Gemini models return text only, so subtitle export is disabled for those transcripts.
+- **Gemini file model:** the default for new installations is `gemini-transcribe-1`; an earlier choice is kept, and the page offers the
+  new one. When a model is at its limit, the next one goes on, so one transcript can come from two models. The Library names both. Agent models such as `antigravity-preview` are not offered because they refuse these requests.
+- **Daily limits** of Gemini start again at midnight US Pacific time. The time in the message is calculated for your time zone and can be
+  an hour off in summer.
 - **FFmpeg is not included.** Without it, only WAV files and the app's own recordings can be transcribed.
 - **The job queue is kept in memory.** Quitting cancels queued and running jobs. Finished transcripts are already
   saved; unfinished parts are discarded.
@@ -134,6 +147,10 @@ The app reports provider errors in plain language and never saves a fake result.
 
 ## Other
 
+- **No internet connection** is what Windows reports. Behind a strict firewall or VPN, Windows can be wrong; the message can be closed, and
+  voice typing is refused only when there is no network at all.
+- **Shortcuts with the number pad** work while Num Lock is on. Keys that Windows does not pass on, such as Fn, cannot be used.
+
 - **Statistics** know the app only for text dictated with 1.3.0 or later. "Time saved" compares with typing 40 words a minute.
 - With rounded corners the window has no shadow. Choose *Original Windows bar* for the frame that Windows draws.
 - Windows only. Tested on Windows 10 Enterprise 22H2 (build 19045).
@@ -142,4 +159,5 @@ The app reports provider errors in plain language and never saves a fake result.
 - While you record a new shortcut in Settings, Voiscrption's own global shortcuts are paused, until the field loses
   focus.
 - The floating widget is created the first time it is shown, so its very first appearance takes a moment longer.
-- Delete confirmations use Windows dialogs whose default button is the action (Enter deletes).
+- **Translations in the Library** are made by the AI enhancement provider in parts. A part that fails stays in the original language,
+  and the app says how many. SRT and VTT export is for the original only.

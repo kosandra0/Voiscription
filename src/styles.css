@@ -141,9 +141,8 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; animation-iteration-count: 1 !important; }
 }
-/* Low-resource mode: keep functional feedback, drop decorative motion. */
+/* Low-resource mode: drop what moves all the time. Pages and the sidebar still glide: once, and by the graphics card. */
 :root[data-lowres="on"] { --glass-pop: var(--pop); --blur: none; }
-:root[data-lowres="on"] .page,
 :root[data-lowres="on"] .status-dot.live,
 :root[data-lowres="on"] .mic-button.listening::after,
 :root[data-lowres="on"] .widget-dot.listening { animation: none !important; }
@@ -263,7 +262,9 @@ strong { font-weight: 600; }
 .nav-item[aria-current="page"]::before {
   content: ""; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 3px;
   border-radius: 0 var(--radius-xs) var(--radius-xs) 0; background: var(--accent);
+  animation: mark-in var(--dur-slow) var(--ease-out);
 }
+@keyframes mark-in { from { transform: scaleY(0); } }
 .nav-sep { height: 1px; background: var(--border); margin: 10px 8px; }
 .sidebar-foot { margin-top: auto; padding-top: 10px; display: flex; flex-direction: column; gap: 4px; }
 .sidebar-foot .nav-item { font-size: 0.88rem; }
@@ -280,7 +281,7 @@ strong { font-weight: 600; }
   animation: page-in var(--dur-slow) var(--ease-out);
 }
 .page.wide { max-width: 1280px; }
-@keyframes page-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } }
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 8px; flex-wrap: wrap; }
 .page-head p { margin-top: 5px; max-width: 640px; }
 .page-actions, .card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -628,6 +629,13 @@ mark { background: rgb(220 174 90 / 0.35); color: inherit; border-radius: var(--
 .test-line.bad { color: var(--bad); }
 
 /* ---------- overlays ---------- */
+.offline-notice {
+  position: fixed; top: calc(var(--title-h) + 14px); left: 50%; transform: translateX(-50%); z-index: 49; width: min(520px, calc(100% - 32px));
+  display: flex; gap: 13px; align-items: flex-start; padding: 14px 16px; border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--warn) 9%, var(--pop)); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); box-shadow: var(--shadow-2);
+}
+.offline-notice > svg { flex: none; margin-top: 2px; color: var(--warn); }
+.offline-notice p { margin: 3px 0 10px; color: var(--text-2); }
 .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 50; max-width: 420px; }
 .toast {
   display: flex; gap: 10px; align-items: flex-start; padding: 11px 10px 11px 14px; border-radius: var(--radius);
@@ -659,10 +667,60 @@ mark { background: rgb(220 174 90 / 0.35); color: inherit; border-radius: var(--
 .steps li.done::before { content: "✓"; background: var(--good-soft); color: var(--good); }
 .steps li.done strong { color: var(--text-2); }
 
+/* ---------- hover labels (lib/tooltips.ts) ---------- */
+.tooltip {
+  position: fixed; left: 0; top: 0; z-index: 70; max-width: min(300px, calc(100% - 8px)); width: max-content;
+  padding: 5px 10px; border-radius: min(var(--radius-sm), 12px);
+  background: color-mix(in srgb, var(--accent) 12%, var(--pop)); border: 1px solid var(--accent-line); box-shadow: var(--shadow-2);
+  color: var(--text); font-size: 0.82rem; line-height: 1.4; overflow-wrap: anywhere;
+  pointer-events: none; opacity: 0; transform: translateY(3px); visibility: hidden;
+  transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), visibility 0s var(--dur-fast);
+}
+.tooltip.shown { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
+.widget-body .tooltip { padding: 2px 7px; box-shadow: none; }
+.words-live { margin-left: 14px; vertical-align: super; }
+
+/* ---------- guide ---------- */
+.guide { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 22px; align-items: start; }
+.guide-nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 3px; }
+.guide-nav .input-icon { margin-bottom: 8px; }
+.guide-nav .nav-item { text-align: left; }
+.guide-text .card { scroll-margin-top: 16px; }
+.guide-topic { display: flex; flex-direction: column; gap: 10px; padding: 16px 0; border-top: 1px solid var(--border); max-width: 76ch; }
+.guide-topic:first-of-type { border-top: 0; padding-top: 4px; }
+.guide-topic:last-child { padding-bottom: 2px; }
+.guide-topic p, .guide-topic li { color: var(--text-2); line-height: 1.6; }
+.guide-topic ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; }
+.guide-topic .kbd-group { margin: 0 2px; vertical-align: baseline; }
+@media (max-width: 900px) { .guide { grid-template-columns: 1fr; } .guide-nav { position: static; } .guide-nav .nav-item { display: none; } }
+
+/* ---------- menu of the tray icon (tray.tsx) ---------- */
+body.tray-body { background: transparent; overflow: hidden; }
+.tray-menu {
+  position: fixed; left: 12px; top: 12px; width: max-content; min-width: 228px; padding: 6px;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--glow-1) 45%, var(--pop)), var(--pop) 65%);
+  color: var(--text); border: 1px solid var(--border-strong); border-radius: calc(var(--radius) + 4px);
+  box-shadow: inset 0 1px 0 var(--edge), 0 4px 12px rgb(0 0 0 / 0.34);
+  outline: none; user-select: none; cursor: default;
+}
+.tray-menu button {
+  display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 11px; border: 0; border-radius: var(--radius-sm);
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.tray-menu button svg { color: var(--muted); flex: none; }
+.tray-menu button span { flex: 1; white-space: nowrap; }
+.tray-menu button small { color: var(--muted); font-size: 0.78rem; margin-left: 14px; white-space: nowrap; }
+.tray-menu button:hover, .tray-menu button:focus-visible { background: var(--accent-soft); color: var(--accent-strong); outline: none; }
+.tray-menu button:is(:hover, :focus-visible) svg { color: inherit; }
+.tray-menu button:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-line); }
+.tray-menu button.danger:is(:hover, :focus-visible) { background: var(--bad-soft); color: var(--bad); }
+.tray-menu hr { border: 0; border-top: 1px solid var(--border); margin: 5px 8px; }
+
 /* ---------- floating widget window ---------- */
 body.widget-body { background: transparent; overflow: hidden; }
 .widget {
-  margin: 8px; height: calc(100vh - 16px);
+  /* Not in vh: the page is zoomed to the size chosen in Settings. */
+  position: fixed; inset: 8px;
   display: flex; align-items: center; gap: 12px;
   padding: 10px 10px 10px 12px;
   background: linear-gradient(120deg, color-mix(in srgb, var(--glow-1) 45%, var(--pop)), var(--pop) 60%);

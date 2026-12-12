@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal permissions for the main window and the dictation widget. Provider networking, secrets, audio and files are handled by Rust commands, not by frontend plugins.",
-  "windows": ["main", "widget"],
+  "description": "Minimal permissions for the main window, the dictation widget and the tray menu. Provider networking, secrets, audio and files are handled by Rust commands, not by frontend plugins.",
+  "windows": ["main", "widget", "tray"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

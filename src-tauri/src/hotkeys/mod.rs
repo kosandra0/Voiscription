@@ -1,5 +1,5 @@
-//! Global shortcuts (configurable). Escape-to-cancel is registered only while dictation runs,
-//! so it never steals Escape from other apps the rest of the time.
+//! Global shortcuts (configurable). The cancel key (Escape, or the user's own) is registered only while dictation
+//! runs, so it is never taken from other apps the rest of the time.
 
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -56,16 +56,37 @@ pub fn normalize(accel: &str) -> String {
         .join("+")
 }
 
+/// Keys of keyboards and headsets that type nothing.
+const MEDIA_KEYS: &[&str] = &[
+    "MediaPlayPause",
+    "MediaStop",
+    "MediaTrackNext",
+    "MediaTrackPrevious",
+    "AudioVolumeMute",
+    "AudioVolumeDown",
+    "AudioVolumeUp",
+];
+
 pub fn parse(accel: &str) -> Result<Shortcut, String> {
     let n = normalize(accel);
     let parts: Vec<&str> = n.split('+').collect();
     let has_modifier = parts.iter().any(|p| matches!(*p, "Control" | "Alt" | "Shift" | "Super"));
     let key = parts.last().copied().unwrap_or("");
     let is_function_key = key.len() >= 2 && key.starts_with('F') && key[1..].chars().all(|c| c.is_ascii_digit());
-    if !has_modifier && !is_function_key {
+    if !has_modifier && !is_function_key && !MEDIA_KEYS.contains(&key) {
         return Err("Use at least one modifier (Ctrl, Alt, Shift or Win), or a function key.".into());
     }
     Shortcut::from_str(&n).map_err(|_| format!("'{accel}' is not a valid shortcut"))
+}
+
+/// The cancel key may also be a single key that types nothing, such as Escape or Pause.
+pub fn parse_cancel(accel: &str) -> Result<Shortcut, String> {
+    const ALONE: &[&str] = &["Escape", "Pause", "ScrollLock", "Insert", "End", "Home", "PageUp", "PageDown", "Delete"];
+    let n = normalize(accel);
+    if ALONE.contains(&n.as_str()) {
+        return Shortcut::from_str(&n).map_err(|_| format!("'{accel}' is not a valid shortcut"));
+    }
+    parse(accel)
 }
 
 pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
@@ -187,6 +208,18 @@ pub fn apply(app: &AppHandle, s: &ShortcutSettings, push_to_talk: bool) -> Vec<S
             }),
         }
     }
+    // The cancel key is registered only while dictation runs; here it is only checked.
+    let cancel = match parse_cancel(&s.cancel) {
+        _ if s.cancel.trim().is_empty() => None,
+        Ok(sc) => seen.get(&sc.id()).map(|other| format!("Already used by the {other} shortcut.")),
+        Err(e) => Some(e),
+    };
+    results.push(ShortcutResult {
+        action: "cancel",
+        accelerator: s.cancel.clone(),
+        ok: cancel.is_none(),
+        error: cancel,
+    });
     results
 }
 
@@ -211,13 +244,19 @@ pub fn set_cancel_shortcut(app: &AppHandle, on: bool) {
     let gs = app.global_shortcut();
     let Ok(mut cur) = reg.cancel.lock() else { return };
     if on && cur.is_none() {
-        if let Ok(sc) = Shortcut::from_str("Escape") {
-            if gs.register(sc).is_ok() {
-                if let Ok(mut m) = reg.map.lock() {
-                    m.insert(sc.id(), Action::Cancel);
-                }
-                *cur = Some(sc);
+        let wanted = app.state::<crate::state::AppState>().settings().voice.shortcuts.cancel;
+        let Ok(sc) = parse_cancel(&wanted) else { return };
+        // A key that already starts or stops voice typing keeps doing that.
+        if reg.map.lock().is_ok_and(|m| m.contains_key(&sc.id())) {
+            return;
+        }
+        if gs.register(sc).is_ok() {
+            if let Ok(mut m) = reg.map.lock() {
+                m.insert(sc.id(), Action::Cancel);
             }
+            *cur = Some(sc);
+        } else {
+            tracing::warn!("the cancel key is used by another program");
         }
     } else if !on {
         if let Some(sc) = cur.take() {
@@ -242,6 +281,18 @@ mod tests {
         assert!(parse("Ctrl+Shift+V").is_ok());
         assert!(parse("F9").is_ok());
         assert!(parse("A").is_err());
+        assert!(parse("Escape").is_err() && parse_cancel("Escape").is_ok() && parse_cancel("Esc").is_ok());
+        assert!(parse_cancel("Pause").is_ok() && parse_cancel("Ctrl+Shift+X").is_ok());
+        assert!(parse_cancel("A").is_err() && parse_cancel("Enter").is_err());
+        // The keys of the number pad, as the recorder writes them (see shortcut.ts).
+        for key in ["NumpadDecimal", "NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide", "NumpadEnter"] {
+            assert!(parse(&format!("Alt+{key}")).is_ok(), "{key}");
+            assert!(parse(key).is_err(), "{key} types something");
+        }
+        assert_ne!(parse("Alt+NumpadDecimal").unwrap().id(), parse("Alt+.").unwrap().id());
+        for key in MEDIA_KEYS {
+            assert!(parse(key).is_ok() && parse(&format!("Ctrl+{key}")).is_ok(), "{key}");
+        }
         assert!(parse("Ctrl+NotAKey").is_err());
         assert_ne!(parse("Ctrl+Shift+Space").unwrap().id(), parse("Ctrl+Alt+Space").unwrap().id());
         assert_eq!(parse("Ctrl+Shift+Space").unwrap().id(), parse("shift+ctrl+space").unwrap().id());

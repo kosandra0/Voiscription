@@ -122,7 +122,19 @@ pub fn open_unelevated(what: &str) -> bool {
         return false;
     }
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    std::process::Command::new(std::path::PathBuf::from(root).join("explorer.exe")).arg(what).spawn().is_ok()
+    let mut explorer = std::process::Command::new(std::path::PathBuf::from(root).join("explorer.exe"));
+    #[cfg(windows)]
+    {
+        // Always in quotation marks: Explorer splits an address at "," and "=" otherwise.
+        use std::os::windows::process::CommandExt;
+        if what.contains('"') {
+            return false;
+        }
+        explorer.raw_arg(format!("\"{what}\""));
+    }
+    #[cfg(not(windows))]
+    explorer.arg(what);
+    explorer.spawn().is_ok()
 }
 
 /// Windows version such as "10.0.19045" (no machine or user names).

@@ -82,6 +82,17 @@ const MIGRATIONS: &[&str] = &[
       sessions INTEGER NOT NULL DEFAULT 1
     );
     "#,
+    // v3: translations of transcripts. Adds a table; nothing existing changes.
+    r#"
+    CREATE TABLE IF NOT EXISTS transcript_translations (
+      transcript_id TEXT NOT NULL REFERENCES transcripts(id) ON DELETE CASCADE,
+      language TEXT NOT NULL,
+      text TEXT NOT NULL,
+      source_text TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (transcript_id, language)
+    );
+    "#,
 ];
 
 pub struct Db {

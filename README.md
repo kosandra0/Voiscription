@@ -17,12 +17,15 @@ G3240 with 8 GB RAM).
   - **When I stop:** the whole text is typed once, at the end.
   - **Preview only:** nothing is typed into other apps.
 
-  `Esc` cancels while dictating. A small floating widget (`Ctrl+Shift+V`) shows the live text without taking focus.
+  `Esc`, or a key you choose, ends dictation at once and types the words recognised so far. A small floating widget
+  (`Ctrl+Shift+V`, adjustable size) shows the live text without taking focus.
 - **Translator:** speak in one language and get the text in another, for voice typing and for files. 58 languages. Needs a
   cloud provider with a text model.
 - **Smart formatting** (cloud): punctuation, full grammar correction and misheard words corrected from the context, phrase by
   phrase, before the text is typed. Choose *Small fixes* to keep your own wording, or turn it off. The recognised words are
   always kept.
+- **Your choice of who corrects and translates:** the provider that transcribes, your ChatGPT plan, Claude or another one, also after
+  offline recognition. It gets only the text.
 - **Your choice of letters:** the language's own script, or English letters ("Main abhi so raha hun"). Letters, translation and
   correction can be changed while you speak.
 - **Listens again** (Gemini): the text model hears each phrase as well as reading it, to find misheard words and to follow your
@@ -37,10 +40,14 @@ G3240 with 8 GB RAM).
   loss is repaired at the next start and listed as *(recovered)*.
 - **Transcribe files:** MP3, M4A, WAV, FLAC, OGG, MP4, MOV, MKV and more. Long files are split at quiet points and
   processed part by part. Failed jobs resume from the failed part.
+- **Goes on at a limit** (Gemini): when the free limit of one model is used up, a file continues with the next one. Finished parts are kept,
+  and *Retry* can use another provider.
 - **Speakers** (Gemini): meetings, interviews and calls are written as "Speaker 1: …", "Speaker 2: …"; put in the real names in the
   Library.
-- **Statistics:** words, time, speed, languages and the apps you dictate into. Numbers only, on your PC.
-- **Library and editor:** language labels, search, filter, favourites and folders; edit transcripts; export TXT and Markdown. SRT and
+- **Statistics:** words, time, speed, languages and the apps you dictate into, for the last hour up to all time. They count while
+  you speak. Numbers only, on your PC.
+- **Library and editor:** language labels, search, filter, favourites and folders; edit transcripts; translate them into 58
+  languages and switch between the original and each translation; export TXT and Markdown. SRT and
   VTT export is available when the provider returned real timestamps.
 - **AI enhancement:** grammar correction, translation, clean-up, filler removal, tone changes, notes, email, summary, action items or a custom
   instruction. The result appears side by side with the original. The original is always kept.
@@ -57,9 +64,14 @@ G3240 with 8 GB RAM).
   | Groq | no | yes | yes | Free tier with limits, then usage-based |
   | OpenRouter | no | no | yes | Free models with daily limits; others usage-based |
   | Anthropic Claude | no | no | yes | Usage-based |
+  | ChatGPT plan (sign-in, no key; preview by OpenAI, text only) | no | no | yes | Included in your plan's limits |
+
+  *Text enhancement* includes correcting and translating what you dictate and your files.
 
   Costs were checked on 2026-12-12 and can change; the app links to each provider's pricing page. The app shows
   separately whether a key is saved, the connection works, a live session was confirmed and speech was recognised.
+- **Guide:** a page in the app that explains everything, with a search.
+- **Tells you when the internet is gone:** the AI providers cannot work then, and offline speech models go on.
 - **Update Log:** every build's changes, inside the app.
 - **Appearance:** nine glass themes, dark and light; accent colours; five styles of window buttons, including traffic lights;
   rounded corners for the window and for what is inside it, 0 to 24 px; a sidebar that collapses to icons; density; text size;
@@ -81,7 +93,7 @@ G3240 with 8 GB RAM).
 The installer is not code-signed, so Windows SmartScreen may show a warning the first time. Choose **More info**, then **Run
 anyway**. The SHA-256 checksums are on the release page.
 
-1. Download `Voiscrption_1.3.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
+1. Download `Voiscrption_1.5.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
 2. Open **AI Providers**. Either download a speech model under **Speech models on this PC**, or choose **Connect** on a
    provider, paste your API key and save it. **Test live session** checks voice typing without sending audio.
 3. Under **Models in use**, choose what **Voice typing** and **Files and recordings** use.
@@ -93,7 +105,7 @@ exit. An active recording is saved before the app exits.
 
 ## Privacy in short
 
-- API keys are stored in **Windows Credential Manager**. They are never stored in the database, settings or logs,
+- API keys and the ChatGPT sign-in are stored in **Windows Credential Manager**. They are never stored in the database, settings or logs,
   and are never sent to the UI.
 - With an offline model, audio never leaves your PC. With a cloud provider, audio is sent only to the provider you
   chose, and only while you dictate or transcribe.
@@ -126,7 +138,7 @@ npm run tauri build              # release build + NSIS installer in src-tauri/t
 | Logs (no transcript text, no keys) | `%APPDATA%\com.voiscrption.desktop\logs\` |
 | Speech engine and models (if downloaded) | `%APPDATA%\com.voiscrption.desktop\speech\` |
 | Temporary job audio | app cache folder; removed after each job and at startup |
-| API keys | Windows Credential Manager, generic credentials `Voiscrption/api-key/<provider>` |
+| API keys | Windows Credential Manager, generic credentials `Voiscrption/api-key/<provider>`; ChatGPT sign-in: `Voiscrption/sign-in/chatgpt/…` |
 
 ## More documentation
 

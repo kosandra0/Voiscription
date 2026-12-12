@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, Local, NaiveDate};
-use rusqlite::{params, OptionalExtension};
+use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Timelike};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use super::db::{now_iso, Db};
@@ -33,20 +33,36 @@ pub fn word_count(text: &str) -> i64 {
     spaced as i64 + (joined * 2 + 2) / 3
 }
 
-fn insert(db: &Db, at: &str, e: &Entry, app: Option<&str>, words: i64, ms: i64, first: bool) -> AppResult<()> {
-    db.conn()?.execute(
+fn insert(
+    conn: &Connection,
+    at: &str,
+    e: &Entry,
+    app: Option<&str>,
+    words: i64,
+    ms: i64,
+    first: bool,
+) -> AppResult<i64> {
+    conn.execute(
         "INSERT INTO usage (at, source, app, provider, languages, words, duration_ms, translated, sessions)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![at, e.source, app, e.provider, e.languages.join(","), words, ms, e.translated, first as i64],
     )?;
-    Ok(())
+    Ok(conn.last_insert_rowid())
 }
 
 /// Saves one entry. `apps` has the words typed into each app; the time is divided in the same proportion.
 pub fn record(db: &Db, e: &Entry, apps: &HashMap<String, i64>) -> AppResult<()> {
-    if !super::settings::load(db)?.general.statistics {
-        return Ok(());
+    if super::settings::load(db)?.general.statistics {
+        let mut conn = db.conn()?;
+        let tx = conn.transaction()?;
+        write(&tx, e, apps, true)?;
+        tx.commit()?;
     }
+    Ok(())
+}
+
+/// Returns the rows that were written.
+fn write(conn: &Connection, e: &Entry, apps: &HashMap<String, i64>, first: bool) -> AppResult<Vec<i64>> {
     let typed: i64 = apps.values().sum();
     let mut parts: Vec<(Option<&str>, i64)> = apps.iter().map(|(a, w)| (Some(a.as_str()), *w)).collect();
     parts.sort_by_key(|(_, w)| -w);
@@ -58,10 +74,62 @@ pub fn record(db: &Db, e: &Entry, apps: &HashMap<String, i64>) -> AppResult<()> 
     }
     let total = parts.iter().map(|(_, w)| *w).sum::<i64>().max(1);
     let now = now_iso();
+    let mut rows = Vec::new();
     for (i, (app, words)) in parts.into_iter().enumerate() {
-        insert(db, &now, e, app, words, e.duration_ms * words.max(0) / total, i == 0)?;
+        let ms = e.duration_ms * words.max(0) / total;
+        rows.push(insert(conn, &now, e, app, words, ms, first && i == 0)?);
     }
-    Ok(())
+    Ok(rows)
+}
+
+/// Words, time, and words by app.
+type Totals = (i64, i64, HashMap<String, i64>);
+
+/// The numbers of a dictation that is still running. They are written again after every phrase, so the Statistics page
+/// can follow; every five minutes a new set of rows begins, so that each word counts for the time it was said.
+#[derive(Default)]
+pub struct Running {
+    rows: Vec<i64>,
+    slot: i64,
+    /// What the rows have that are complete.
+    before: Totals,
+    last: Totals,
+    begun: bool,
+}
+
+const SLOT_SECS: i64 = 300;
+
+impl Running {
+    /// `e` and `apps` have the totals of the session so far.
+    pub fn update(&mut self, db: &Db, e: &Entry, apps: &HashMap<String, i64>) -> AppResult<()> {
+        self.update_at(db, e, apps, chrono::Utc::now().timestamp() / SLOT_SECS)
+    }
+
+    fn update_at(&mut self, db: &Db, e: &Entry, apps: &HashMap<String, i64>, slot: i64) -> AppResult<()> {
+        if !super::settings::load(db)?.general.statistics {
+            return Ok(());
+        }
+        if slot != self.slot && !self.rows.is_empty() {
+            self.rows.clear();
+            self.before = self.last.clone();
+            self.begun = true;
+        }
+        self.slot = slot;
+        let (words, ms, by_app) = &self.before;
+        let new = Entry { words: (e.words - words).max(0), duration_ms: (e.duration_ms - ms).max(0), ..*e };
+        let apps_new = apps.iter().map(|(a, w)| (a.clone(), w - by_app.get(a).unwrap_or(&0)));
+        let apps_new: HashMap<String, i64> = apps_new.filter(|(_, w)| *w > 0).collect();
+        let mut conn = db.conn()?;
+        let tx = conn.transaction()?;
+        for row in &self.rows {
+            tx.execute("DELETE FROM usage WHERE id = ?1", params![row])?;
+        }
+        let rows = write(&tx, &new, &apps_new, !self.begun)?;
+        tx.commit()?;
+        self.rows = rows;
+        self.last = (e.words, e.duration_ms, apps.clone());
+        Ok(())
+    }
 }
 
 /// Counts the transcripts that were saved before there were statistics. Runs once; the app they were typed into is not
@@ -96,7 +164,8 @@ pub fn count_older(db: &Db) -> AppResult<()> {
             duration_ms: *ms,
             translated: false,
         };
-        insert(db, at, &e, None, e.words, *ms, true)?;
+        let conn = db.conn()?;
+        insert(&conn, at, &e, None, e.words, *ms, true)?;
     }
     db.conn()?.execute(
         "INSERT INTO app_settings (key, value_json, updated_at) VALUES (?1, 'true', ?2)",
@@ -129,6 +198,38 @@ pub struct Day {
     pub ms: i64,
 }
 
+/// A part of the last hour or of today.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Slot {
+    /// When it begins, with the local offset.
+    pub at: String,
+    pub minutes: i64,
+    pub words: i64,
+    pub ms: i64,
+}
+
+/// What a summary covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Period {
+    /// The last 60 minutes, in parts of five.
+    Hour,
+    /// Since midnight, hour by hour.
+    Today,
+    /// The last days including today; 0 = everything.
+    Days(u32),
+}
+
+impl Period {
+    pub fn parse(s: &str) -> Period {
+        match s {
+            "hour" => Period::Hour,
+            "today" => Period::Today,
+            days => Period::Days(days.parse().unwrap_or(30).min(3660)),
+        }
+    }
+}
+
 #[derive(Serialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
@@ -141,6 +242,8 @@ pub struct Summary {
     pub streak: i64,
     /// Days that had entries, oldest first.
     pub days: Vec<Day>,
+    /// The parts of a short period, also the empty ones; none for periods of days.
+    pub slots: Vec<Slot>,
     pub apps: Vec<Part>,
     pub languages: Vec<Part>,
     pub sources: Vec<Part>,
@@ -160,13 +263,33 @@ fn ranked(map: HashMap<String, Part>) -> Vec<Part> {
     v
 }
 
-/// The last `days` days including today; 0 = everything.
-pub fn summary(db: &Db, days: u32) -> AppResult<Summary> {
-    summary_on(db, days, Local::now().date_naive())
+pub fn summary(db: &Db, period: Period) -> AppResult<Summary> {
+    summary_on(db, period, Local::now())
 }
 
-fn summary_on(db: &Db, days: u32, today: NaiveDate) -> AppResult<Summary> {
-    let from = (days > 0).then(|| today - chrono::Days::new(u64::from(days) - 1));
+/// Empty parts of a short period, oldest first. The last one is running now.
+fn slots(period: Period, now: DateTime<Local>) -> Vec<Slot> {
+    let (minutes, count, into) = match period {
+        Period::Hour => (5, 12, now.minute() % 5),
+        Period::Today => (60, i64::from(now.hour()) + 1, now.minute()),
+        Period::Days(_) => return Vec::new(),
+    };
+    let last = now.timestamp() / 60 * 60 - i64::from(into) * 60;
+    let at = |back: i64| Local.timestamp_opt(last - back * minutes * 60, 0).single();
+    let starts = (0..count).rev().filter_map(at);
+    starts.map(|t| Slot { at: t.to_rfc3339_opts(SecondsFormat::Secs, false), minutes, words: 0, ms: 0 }).collect()
+}
+
+fn summary_on(db: &Db, period: Period, now: DateTime<Local>) -> AppResult<Summary> {
+    let today = now.date_naive();
+    let from = match period {
+        Period::Days(0) | Period::Hour => None,
+        Period::Days(n) => Some(today - chrono::Days::new(u64::from(n) - 1)),
+        Period::Today => Some(today),
+    };
+    let mut slots = slots(period, now);
+    let begins: Vec<i64> =
+        slots.iter().filter_map(|s| DateTime::parse_from_rfc3339(&s.at).ok()).map(|t| t.timestamp()).collect();
     let (mut apps, mut langs, mut sources, mut providers) =
         (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let mut by_day: BTreeMap<NaiveDate, (i64, i64)> = BTreeMap::new();
@@ -185,6 +308,10 @@ fn summary_on(db: &Db, days: u32, today: NaiveDate) -> AppResult<Summary> {
         if from.is_some_and(|f| day < f) {
             continue;
         }
+        let slot = begins.iter().rposition(|b| at.timestamp() >= *b);
+        if period == Period::Hour && slot.is_none() {
+            continue;
+        }
         let (source, app, provider, languages): (String, String, String, String) =
             (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
         let (words, ms, translated, sessions): (i64, i64, i64, i64) = (r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?);
@@ -195,6 +322,10 @@ fn summary_on(db: &Db, days: u32, today: NaiveDate) -> AppResult<Summary> {
         let d = by_day.entry(day).or_default();
         d.0 += words;
         d.1 += ms;
+        if let Some(s) = slot.and_then(|i| slots.get_mut(i)) {
+            s.words += words;
+            s.ms += ms;
+        }
         if source == "dictation" {
             add(&mut apps, &app, words, ms, sessions);
         }
@@ -221,6 +352,7 @@ fn summary_on(db: &Db, days: u32, today: NaiveDate) -> AppResult<Summary> {
         s.streak += 1;
         expect = expect - chrono::Days::new(1);
     }
+    s.slots = slots;
     s.active_days = by_day.len() as i64;
     s.days = by_day.into_iter().map(|(d, (words, ms))| Day { date: d.to_string(), words, ms }).collect();
     s.apps = ranked(apps);
@@ -254,26 +386,66 @@ mod tests {
         let apps = HashMap::from([("Google Chrome".to_string(), 75), ("Windows PowerShell".to_string(), 25)]);
         record(&db, &entry(100, &langs), &apps).unwrap();
         record(&db, &entry(10, &langs[..1]), &HashMap::new()).unwrap();
-        let s = summary(&db, 7).unwrap();
+        let s = summary(&db, Period::Days(7)).unwrap();
         assert_eq!((s.words, s.sessions, s.ms, s.streak), (110, 2, 120_000, 1));
         assert_eq!(s.apps[0], Part { name: "Google Chrome".into(), words: 75, ms: 45_000, sessions: 1 });
         assert_eq!(s.apps[2].name, "", "kept in Voiscrption only");
         assert_eq!(s.languages[0], Part { name: "hi".into(), words: 61, ms: 90_000, sessions: 2 });
         clear(&db).unwrap();
-        assert_eq!(summary(&db, 0).unwrap().words, 0);
+        assert_eq!(summary(&db, Period::Days(0)).unwrap().words, 0);
+    }
+
+    #[test]
+    fn a_running_session_is_counted_as_it_grows() {
+        let db = Db::open_in_memory().unwrap();
+        let apps = |chrome: i64, word: i64| {
+            let all = [("Chrome".to_string(), chrome), ("Word".to_string(), word)];
+            all.into_iter().filter(|(_, w)| *w > 0).collect::<HashMap<_, _>>()
+        };
+        let e = |words, ms| Entry { duration_ms: ms, ..entry(words, &[]) };
+        let mut r = Running::default();
+        r.update_at(&db, &e(5, 3000), &apps(5, 0), 1).unwrap();
+        r.update_at(&db, &e(12, 8000), &apps(12, 0), 1).unwrap();
+        let s = summary(&db, Period::Days(0)).unwrap();
+        assert_eq!((s.words, s.ms, s.sessions), (12, 8000, 1), "written again, not added");
+        // Five minutes later the earlier words keep their own time.
+        r.update_at(&db, &e(20, 20_000), &apps(12, 8), 2).unwrap();
+        r.update_at(&db, &e(30, 30_000), &apps(12, 18), 2).unwrap();
+        let s = summary(&db, Period::Days(0)).unwrap();
+        assert_eq!((s.words, s.ms, s.sessions), (30, 30_000, 1), "still one session");
+        assert_eq!((s.apps[0].name.as_str(), s.apps[0].words), ("Word", 18));
+        assert_eq!((s.apps[1].name.as_str(), s.apps[1].words, s.apps[1].ms), ("Chrome", 12, 8000));
+        assert_eq!(summary(&db, Period::Hour).unwrap().slots.iter().map(|x| x.words).sum::<i64>(), 30);
+    }
+
+    #[test]
+    fn short_periods_are_divided_into_parts() {
+        let db = Db::open_in_memory().unwrap();
+        let now = Local.with_ymd_and_hms(2026, 12, 12, 9, 32, 40).unwrap();
+        for (minutes, words) in [(0, 1), (3, 2), (45, 4), (70, 8), (10 * 60, 16)] {
+            let at = (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+            insert(&db.conn().unwrap(), &at, &entry(words, &[]), None, words, 1000, true).unwrap();
+        }
+        let hour = summary_on(&db, Period::Hour, now).unwrap();
+        assert_eq!((hour.words, hour.slots.len(), hour.slots[11].words, hour.slots[10].words), (7, 12, 1, 2));
+        assert!(hour.slots[11].at.contains("T09:30:00") && hour.slots[0].at.contains("T08:35:00"));
+        let today = summary_on(&db, Period::Today, now).unwrap();
+        assert_eq!((today.words, today.slots.len(), today.slots[9].words, today.slots[8].words), (15, 10, 3, 12));
+        assert!(summary_on(&db, Period::Days(7), now).unwrap().slots.is_empty());
+        assert_eq!((Period::parse("hour"), Period::parse("365")), (Period::Hour, Period::Days(365)));
     }
 
     #[test]
     fn ranges_and_streaks_follow_the_calendar() {
         let db = Db::open_in_memory().unwrap();
-        let today = Local::now().date_naive();
+        let now = Local::now();
         for ago in [1i64, 2, 3, 20] {
             let at = (chrono::Utc::now() - chrono::Duration::days(ago)).to_rfc3339();
-            insert(&db, &at, &entry(5, &[]), None, 5, 1000, true).unwrap();
+            insert(&db.conn().unwrap(), &at, &entry(5, &[]), None, 5, 1000, true).unwrap();
         }
-        let s = summary_on(&db, 7, today).unwrap();
+        let s = summary_on(&db, Period::Days(7), now).unwrap();
         assert_eq!((s.words, s.active_days, s.streak), (15, 3, 3), "a streak is not over before the day is");
-        assert_eq!(summary_on(&db, 0, today).unwrap().words, 20);
+        assert_eq!(summary_on(&db, Period::Days(0), now).unwrap().words, 20);
     }
 
     #[test]
@@ -283,7 +455,8 @@ mod tests {
         s.general.statistics = false;
         crate::storage::settings::save(&db, &s).unwrap();
         record(&db, &entry(5, &[]), &HashMap::new()).unwrap();
-        assert_eq!(summary(&db, 0).unwrap().sessions, 0);
+        Running::default().update(&db, &entry(5, &[]), &HashMap::new()).unwrap();
+        assert_eq!(summary(&db, Period::Days(0)).unwrap().sessions, 0);
     }
 
     #[test]
@@ -307,7 +480,7 @@ mod tests {
         .unwrap();
         count_older(&db).unwrap();
         count_older(&db).unwrap();
-        let s = summary(&db, 0).unwrap();
+        let s = summary(&db, Period::Days(0)).unwrap();
         assert_eq!((s.words, s.ms, s.sessions), (5, 4000, 1));
         assert_eq!(s.languages[0].name, "en");
     }

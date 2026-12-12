@@ -51,7 +51,9 @@ const ROMANISED: &[(&str, &str)] = &[
          karta karti karte raha rahi rahe hua hui gaya gayi gaye abhi aur lekin phir bhi yeh woh isko usko iska uska \
          uske iske matlab kuch kuchh sab bolo bolna bola dekho dekh chalo chal mujhe tujhe tumhe hum humko apna apni \
          apne wala wali wale baat kaam ghar paisa paise kitna kitne kab kal aaj sirf bahut bohot jab tab agar magar \
-         liye saath pata chahiye hoga hogi honge diya liya kiya jaana jao aao batao suno arre achcha zyada thoda",
+         liye saath pata chahiye hoga hogi honge diya liya kiya jaana jao aao batao suno arre achcha zyada thoda khana \
+         khaana mujhko tumko unko inko raho rahunga karunga karenge jaunga aaya aayi dena lena bana banao wahan \
+         yahan yahaan wahaan kisko kiska kaun aise waise itna utna",
     ),
     (
         "bn",
@@ -69,6 +71,166 @@ const ROMANISED: &[(&str, &str)] = &[
     ("ta", "naan neenga enna epdi eppadi irukku irukken illa vanakkam romba nalla seri unga enga"),
     ("te", "nenu meeru enti ela unnaru unnara undi ledu bagunnara cheppu namaskaram naaku"),
 ];
+
+/// Words of the lists above that are English words or names too, so they prove nothing in an English sentence.
+const ENGLISH_TOO: &str =
+    "mere hum tab jab agar nai sab illa ache nei mora mala seri ela mu kal tha kana sat sri kay ani \
+                           chal diya matlab dena lena bana main baat";
+
+/// English words as recognisers write them in Devanagari by accident, in the middle of an English sentence.
+const ENGLISH_IN_DEVANAGARI: &[(&str, &str)] = &[
+    ("द", "the"),
+    ("दी", "the"),
+    ("दि", "the"),
+    ("ए", "a"),
+    ("अ", "a"),
+    ("एन", "an"),
+    ("एंड", "and"),
+    ("ऐंड", "and"),
+    ("एण्ड", "and"),
+    ("ऑफ", "of"),
+    ("ऑफ़", "of"),
+    ("इज", "is"),
+    ("इज़", "is"),
+    ("इट", "it"),
+    ("इन", "in"),
+    ("ऑन", "on"),
+    ("ऐट", "at"),
+    ("एट", "at"),
+    ("टू", "to"),
+    ("फॉर", "for"),
+    ("फ़ॉर", "for"),
+    ("विद", "with"),
+    ("फ्रॉम", "from"),
+    ("नॉट", "not"),
+    ("नो", "no"),
+    ("यस", "yes"),
+    ("येस", "yes"),
+    ("दैट", "that"),
+    ("दिस", "this"),
+    ("देयर", "there"),
+    ("यू", "you"),
+    ("आई", "I"),
+    ("माय", "my"),
+    ("माई", "my"),
+    ("वी", "we"),
+    ("ही", "he"),
+    ("शी", "she"),
+    ("बट", "but"),
+    ("सो", "so"),
+    ("वॉट", "what"),
+    ("व्हाट", "what"),
+    ("वॉज", "was"),
+    ("वाज", "was"),
+    ("हैव", "have"),
+    ("कैन", "can"),
+    ("विल", "will"),
+    ("डू", "do"),
+    ("नाउ", "now"),
+    ("नाऊ", "now"),
+    ("ओके", "okay"),
+    ("ऑर", "or"),
+    ("हाउ", "how"),
+    ("व्हेन", "when"),
+    ("वेन", "when"),
+    ("व्हेयर", "where"),
+    ("प्लीज", "please"),
+    ("प्लीज़", "please"),
+];
+
+/// Words in the wrong letters, in a text where every language should be in its own script.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Slip {
+    /// Hindi or another Indian language written in English letters.
+    Romanised,
+    /// One or two words in an Indian script inside an English sentence: mostly misheard English.
+    Stray,
+}
+
+const SENTENCE_ENDS: [char; 6] = ['.', '?', '!', '।', '॥', '\n'];
+
+struct Clause {
+    latin: usize,
+    indic: usize,
+    /// Words of one Indian language in English letters.
+    romanised: usize,
+}
+
+fn bare(word: &str) -> &str {
+    word.trim_matches(|c: char| c.is_ascii_punctuation() || "।॥“”‘’…—–".contains(c))
+}
+
+fn clause(sentence: &str) -> Clause {
+    let mut latin: Vec<String> = Vec::new();
+    let mut indic = 0;
+    for word in sentence.split_whitespace().map(bare) {
+        match word.chars().find_map(script) {
+            Some(Script::Latin) => latin.push(word.to_lowercase()),
+            Some(_) if crate::romanise::is_indic(word) => indic += 1,
+            _ => {}
+        }
+    }
+    let of = |list: &str| {
+        let hit = |w: &&String| {
+            list.split_whitespace().any(|x| x == w.as_str()) && !ENGLISH_TOO.split_whitespace().any(|x| x == w.as_str())
+        };
+        latin.iter().filter(hit).count()
+    };
+    Clause { latin: latin.len(), indic, romanised: ROMANISED.iter().map(|(_, list)| of(list)).max().unwrap_or(0) }
+}
+
+/// The first sentence with words in the wrong letters decides.
+pub fn slip(text: &str) -> Option<Slip> {
+    let mut stray = None;
+    for sentence in text.split(SENTENCE_ENDS) {
+        let c = clause(sentence);
+        if c.romanised >= 2 || (c.romanised == 1 && c.latin <= 2 && c.indic == 0) {
+            return Some(Slip::Romanised);
+        }
+        if (1..=2).contains(&c.indic) && c.latin >= 4 && c.romanised == 0 {
+            stray = Some(Slip::Stray);
+        }
+    }
+    stray
+}
+
+/// Puts the commonest English words back that a recogniser wrote in Devanagari inside an English sentence: "I went to द
+/// market". Sentences in Hindi and real Hindi words stay as they are.
+pub fn english_again(text: &str) -> String {
+    if !crate::romanise::is_indic(text) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for sentence in text.split_inclusive(SENTENCE_ENDS) {
+        let c = clause(sentence);
+        if c.indic == 0 || c.latin < 3 || c.indic * 3 > c.latin || c.romanised > 0 {
+            out.push_str(sentence);
+            continue;
+        }
+        let mut first = true;
+        for piece in sentence.split_inclusive(char::is_whitespace) {
+            let word = bare(piece.trim_end());
+            match ENGLISH_IN_DEVANAGARI.iter().find(|(wrong, _)| *wrong == word) {
+                Some((_, right)) => {
+                    let mut right = right.to_string();
+                    if first {
+                        right[..1].make_ascii_uppercase();
+                    }
+                    out.push_str(&piece.replacen(word, &right, 1));
+                }
+                None => out.push_str(piece),
+            }
+            first &= word.is_empty();
+        }
+    }
+    out
+}
+
+/// Everyday words, which are no names although they were written with a capital.
+pub fn is_everyday(word: &str) -> bool {
+    let w = word.to_lowercase();
+    COMMON.iter().chain(ROMANISED).any(|(_, list)| list.split_whitespace().any(|x| x == w))
+}
 
 /// Letters and signs that give a language away.
 fn telltale(words: &[&str]) -> Option<&'static str> {
@@ -405,6 +567,43 @@ pub fn of_transcript(saved: Option<&str>, text: &str, estimated: bool) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_in_the_wrong_letters_are_found() {
+        for text in [
+            "Mujhe chicken biryani khana hai, but I do not want to eat chicken biryani.",
+            "I wanted mutton I want to eat plain dosa par mujhe plain dosa nahi khana.",
+            "मैं कॉल बाद में करूँगा। Haan bhai.",
+            "Ami bhalo achhi, tumi kemon acho?",
+        ] {
+            assert_eq!(slip(text), Some(Slip::Romanised), "{text}");
+        }
+        for text in ["I was looking at the दैट building", "We should go there बट not today"] {
+            assert_eq!(slip(text), Some(Slip::Stray), "{text}");
+        }
+        for text in [
+            "मुझे chicken biryani खाना है, but I do not want to eat chicken biryani.",
+            "मैं कॉल बाद में करूँगा, रुक थोड़ा सा।",
+            "Open a new tab when the main file is here. Mere words hum along.",
+            "Yo quiero una mala noticia, para mi hermano.",
+            "Saya akan pergi ke kantor besok, tapi kamu tidak.",
+            "The meeting is on Monday.",
+            "",
+        ] {
+            assert_eq!(slip(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn single_english_words_come_back_from_devanagari() {
+        assert_eq!(english_again("I went to द market, एंड bought bread."), "I went to the market, and bought bread.");
+        assert_eq!(english_again("यस, I think so too."), "Yes, I think so too.");
+        for same in ["मैं office जा रहा हूँ", "Tell my friend नमस्ते from me", "वी are", "plain English", "सो जाओ, I said so"]
+        {
+            assert_eq!(english_again(same), same);
+        }
+        assert!(is_everyday("And") && is_everyday("Mera") && !is_everyday("Voiscrption"));
+    }
 
     fn d(t: &str) -> Vec<String> {
         detect(t, &[])

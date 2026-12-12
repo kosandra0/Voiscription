@@ -19,6 +19,7 @@ use crate::storage::usage;
 use crate::transcription::enhancement::{self, Enhanced, Preset};
 use crate::transcription::local::SpeechDir;
 use crate::transcription::registry;
+use crate::transcription::smart::{self, Style, TextModel};
 
 pub const AUDIO_EXTS: &[&str] = &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
 pub const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "avi", "webm", "m4v"];
@@ -245,7 +246,8 @@ pub async fn cancel_job(app: AppHandle, state: State<'_, AppState>, id: String) 
 
 #[tauri::command]
 pub async fn retry_job(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
-    state.jobs.retry(&app, &id)
+    let (provider, model) = file_provider(&state)?;
+    state.jobs.retry(&app, &id, provider, model)
 }
 
 #[tauri::command]
@@ -273,6 +275,10 @@ pub async fn update_transcript_text(
     version: String,
     text: String,
 ) -> AppResult<usize> {
+    if let Some(language) = version.strip_prefix("translation:") {
+        transcripts::update_translation(&state.db, &id, language, &text)?;
+        return Ok(0);
+    }
     let old = transcripts::get(&state.db, &id)?;
     transcripts::update_text(&state.db, &id, &version, &text)?;
     if state.settings().voice.learn {
@@ -377,10 +383,83 @@ pub async fn clear_history(app: AppHandle, state: State<'_, AppState>) -> AppRes
     Ok(n)
 }
 
-/// Statistics of the last `days` days; 0 = everything.
+/// Statistics of the last "hour", of "today", or of the last days ("7"; "0" = everything).
 #[tauri::command]
-pub async fn usage_summary(state: State<'_, AppState>, days: u32) -> AppResult<usage::Summary> {
-    usage::summary(&state.db, days.min(3660))
+pub async fn usage_summary(state: State<'_, AppState>, period: String) -> AppResult<usage::Summary> {
+    usage::summary(&state.db, usage::Period::parse(&period))
+}
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TranslationProgress {
+    id: String,
+    done: usize,
+    total: usize,
+}
+
+/// Translates a saved transcript, in the version that is selected, and keeps the result next to it. Speaker names stay.
+/// Returns how many parts could not be translated.
+#[tauri::command]
+pub async fn translate_transcript(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    language: String,
+) -> AppResult<usize> {
+    let s = state.settings();
+    if !s.ai.enhancement_enabled {
+        return Err(AppError::Validation("AI enhancement is turned off in Settings. Turn it on to translate.".into()));
+    }
+    if crate::language::target(&language).is_none() {
+        return Err(AppError::Validation("Choose a language to translate into.".into()));
+    }
+    let provider = s.ai.enhance_provider.clone();
+    if !registry::supports(&provider, "text") {
+        return Err(AppError::Validation("Choose a provider for AI enhancement under AI Providers first.".into()));
+    }
+    let t = transcripts::get(&state.db, &id)?;
+    let source = t.selected_text().to_string();
+    if source.trim().is_empty() {
+        return Err(AppError::Validation("This transcript is empty.".into()));
+    }
+    let key = security::require_key(SecretProvider::parse(&provider)?)?;
+    let model = s.ai.model_for(&provider, "text");
+    let model = TextModel::new(&provider, &key, model, &s.ai.qwen_region).ok_or_else(|| {
+        AppError::Validation("Choose a text model for this provider under AI Providers first.".into())
+    })?;
+    let words = learned::load(&state.db)?;
+    let style = Style::new(Some("full"), &language, "native", words, &t.languages, &s.voice.vocabulary);
+    let progress = |done: usize, total: usize| {
+        emit(&app, events::TRANSLATION_PROGRESS, TranslationProgress { id: id.clone(), done, total });
+    };
+    let (text, kept) = smart::rewrite(&model, &style, &source, progress).await?;
+    if text.trim() == source.trim() {
+        return Err(AppError::Validation(
+            "The AI returned no translation. The transcript may already be in that language; otherwise try again."
+                .into(),
+        ));
+    }
+    transcripts::save_translation(&state.db, &id, &language, &source, &text)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(kept)
+}
+
+#[tauri::command]
+pub async fn delete_translation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    language: String,
+) -> AppResult<()> {
+    transcripts::delete_translation(&state.db, &id, &language)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(())
+}
+
+/// The newest transcript made from each recording: recording id and transcript id.
+#[tauri::command]
+pub async fn recording_transcripts(state: State<'_, AppState>) -> AppResult<std::collections::HashMap<String, String>> {
+    transcripts::of_recordings(&state.db)
 }
 
 #[tauri::command]
@@ -446,8 +525,17 @@ pub async fn enhance_text(
 }
 
 #[tauri::command]
-pub async fn export_transcript(state: State<'_, AppState>, id: String, format: String, path: String) -> AppResult<()> {
-    let t = transcripts::get(&state.db, &id)?;
+pub async fn export_transcript(
+    state: State<'_, AppState>,
+    id: String,
+    format: String,
+    path: String,
+    language: Option<String>,
+) -> AppResult<()> {
+    let mut t = transcripts::get(&state.db, &id)?;
+    if let Some(language) = language {
+        t = crate::media::export::translated(t, &language)?;
+    }
     let body = crate::media::export::render(&t, &format)?;
     let target = PathBuf::from(&path);
     if !target.is_absolute() {
