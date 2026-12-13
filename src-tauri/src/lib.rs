@@ -185,6 +185,7 @@ pub fn run() {
             commands::core::list_input_devices,
             commands::core::start_mic_test,
             commands::core::stop_mic_test,
+            commands::core::preview_noise,
             commands::core::start_dictation,
             commands::core::stop_dictation,
             commands::core::cancel_dictation,

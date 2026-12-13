@@ -33,6 +33,7 @@ use super::session::{self, Incoming, LiveDiagnostics, LiveStage, Timeouts};
 use super::smart::{continues, Formatter, Style, TextModel, Work};
 use super::types::{split_languages, ProviderError, ProviderErrorKind, TranscriptionOptions};
 use crate::audio::capture::{self, AudioMsg, CaptureConfig, CaptureHandle, StreamTarget};
+use crate::audio::denoise::Noise;
 use crate::audio::vad::Vad;
 use crate::error::{AppError, AppResult};
 use crate::events::{self, emit, notice};
@@ -527,7 +528,7 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
         auto_fallback: settings.audio.auto_fallback,
         side: settings.audio.side(),
         wav_path: None,
-        stream: Some(StreamTarget { rate, frame_ms, tx: audio_tx, vad }),
+        stream: Some(StreamTarget { rate, frame_ms, tx: audio_tx, vad, noise: Noise::parse(&settings.audio.noise) }),
         level_interval_ms: interval,
         on_level: Some(Box::new(move |rms, peak| {
             events::emit_visible(

@@ -11,6 +11,10 @@
 - **How accurate voice typing is** was measured in 1.6.0 with computer voices in artificial room noise (English, Spanish and both mixed), not with
   people. Clear phrases came back without a mistake; very fast, quiet speech in strong noise still had wrong words. No engine is always right.
 
+- **Noise cancellation** (1.7.0) removes noise; it cannot pull one voice out of another that is as loud at the microphone. *Focus on my voice*
+  turns down sound at least about 13 dB quieter than you, once you have spoken. Measured with computer voices and the offline English model:
+  recognition while you speak was about the same with and without it. With others talking in your pauses, *Focus on my voice*
+  gave fewer errors than no cancellation, but *Remove noise* gave far more, because it makes their speech clearer too. It was not measured with a cloud provider or with people.
 - **Tried with a real Gemini account in 1.3.0:** changes while you speak, sentences that go on after a pause, Hindi, your own
   instruction, and speakers in a 3-minute call with two people. Long meetings with many people are untested.
 - **Used with a real account since 1.5.0:** a 17-minute call with `gemini-transcribe-1` after another Gemini model had reached its limit, its

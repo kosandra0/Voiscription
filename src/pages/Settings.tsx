@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Mic, RefreshCw, Square } from "lucide-react";
-import { api, errorMessage, type AppSettings, type FfmpegStatus, type Theme, type TitleBar } from "../lib/tauri";
+import { AudioLines, Mic, Play, RefreshCw, Square } from "lucide-react";
+import { api, errorMessage, type AppSettings, type FfmpegStatus, type NoisePreview, type Theme, type TitleBar } from "../lib/tauri";
 import { useInputDevices } from "../lib/devices";
 import { ACCENTS, THEMES } from "../lib/themes";
 import { useLevel, useStore } from "../store";
@@ -36,12 +36,81 @@ function MonitorMeter({ active }: { active: boolean }) {
   return <LevelMeter rms={rms} peak={peak} active={active && source === "monitor"} />;
 }
 
+const PREVIEW_SECONDS = 8;
+
+/** Records a few seconds once and plays them without and with noise cancellation. */
+function NoisePreviewRow({ deviceId, mode, onStart, onEnd }: { deviceId: string | null; mode: "off" | "noise" | "voice"; onStart: () => void; onEnd: () => void }) {
+  const toast = useStore((s) => s.toast);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [take, setTake] = useState<NoisePreview | null>(null);
+  const [playing, setPlaying] = useState<"without" | "with" | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const stop = () => {
+    audio.current?.pause();
+    if (audio.current) URL.revokeObjectURL(audio.current.src);
+    audio.current = null;
+    setPlaying(null);
+  };
+  useEffect(() => stop, []);
+  useEffect(() => {
+    if (secondsLeft <= 0) return;
+    const t = window.setTimeout(() => setSecondsLeft(secondsLeft - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [secondsLeft]);
+
+  const record = async () => {
+    stop();
+    setTake(null);
+    onStart();
+    setSecondsLeft(PREVIEW_SECONDS);
+    try {
+      setTake(await api.previewNoise(deviceId));
+    } catch (e) {
+      toast("error", errorMessage(e));
+    }
+    setSecondsLeft(0);
+    onEnd();
+  };
+  const play = (which: "without" | "with") => {
+    const same = playing === which;
+    stop();
+    if (same || !take) return;
+    // With "Off" chosen, "With" still shows what removing noise would do.
+    const wav = which === "without" ? take.off : take[mode === "off" ? "noise" : mode];
+    const bytes = Uint8Array.from(atob(wav), (c) => c.charCodeAt(0));
+    const player = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/wav" })));
+    player.onended = stop;
+    audio.current = player;
+    setPlaying(which);
+    player.play().catch((e) => toast("error", errorMessage(e)));
+  };
+
+  return (
+    <div className="row">
+      <Button icon={<AudioLines size={15} />} busy={secondsLeft > 0} onClick={record}>
+        {secondsLeft > 0 ? `Speak now, ${secondsLeft}` : "Record a preview"}
+      </Button>
+      {take && (
+        <>
+          <Button icon={playing === "without" ? <Square size={15} /> : <Play size={15} />} onClick={() => play("without")}>
+            Without noise cancellation
+          </Button>
+          <Button icon={playing === "with" ? <Square size={15} /> : <Play size={15} />} onClick={() => play("with")}>
+            With noise cancellation
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function AudioCard() {
   const settings = useStore((s) => s.settings)!;
   const update = useStore((s) => s.updateSettings);
   const toast = useStore((s) => s.toast);
   const { devices, loading, reload } = useInputDevices((e) => toast("error", errorMessage(e)));
   const [testing, setTesting] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   useEffect(
     () => () => {
       api.stopMicTest().catch(() => {});
@@ -92,6 +161,36 @@ function AudioCard() {
         checked={settings.audio.autoFallback}
         onChange={(v) => update((s) => void (s.audio.autoFallback = v))}
       />
+      <Field
+        label="Noise cancellation"
+        hint={
+          settings.audio.noise === "voice"
+            ? "Removes noise and turns down voices much quieter than yours at the microphone, so speak close to it. Somebody as loud as you is still heard."
+            : settings.audio.noise === "noise"
+              ? "For fans, hiss and other steady noise. If people are talking around you, choose Focus on my voice instead: this would make their words clearer too."
+              : "Cleans what is sent for voice typing, on this PC. Recordings keep the sound of the microphone."
+        }
+      >
+        <Segmented
+          ariaLabel="Noise cancellation"
+          value={settings.audio.noise}
+          onChange={(v) => update((s) => void (s.audio.noise = v))}
+          options={[
+            { value: "off", label: "Off" },
+            { value: "noise", label: "Remove noise" },
+            { value: "voice", label: "Focus on my voice" },
+          ]}
+        />
+      </Field>
+      <NoisePreviewRow
+        deviceId={settings.audio.inputDeviceId}
+        mode={settings.audio.noise}
+        onStart={() => {
+          setTesting(null);
+          setPreviewing(true);
+        }}
+        onEnd={() => setPreviewing(false)}
+      />
       <div className="stack" style={{ gap: 8 }}>
         <div className="row">
           {testing ? (
@@ -107,6 +206,7 @@ function AudioCard() {
           ) : (
             <Button
               icon={<Mic size={15} />}
+              disabled={previewing}
               onClick={async () => {
                 try {
                   setTesting(await api.startMicTest(settings.audio.inputDeviceId));
@@ -120,7 +220,7 @@ function AudioCard() {
           )}
           {testing && <span className="muted">Speak now · {testing}</span>}
         </div>
-        <MonitorMeter active={!!testing} />
+        <MonitorMeter active={!!testing || previewing} />
       </div>
     </Card>
   );

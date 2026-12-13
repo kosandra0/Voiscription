@@ -110,6 +110,7 @@ export const GUIDE: Section[] = [
           "Pause for a moment at the end of a thought. That is when a phrase is sent, corrected and typed.",
           "Keep the microphone a hand's width from your mouth. The level bar should move clearly while you speak, and stay low when you are silent.",
           "Turn off music and the sound of videos, or use a headset.",
+          "In a noisy place, turn on Noise cancellation under Settings, Microphone: Focus on my voice if people are talking, Remove noise for a fan or hiss. Record a preview there to hear what it does.",
           "Add names and special terms under Custom words, one per line.",
           "If you speak one language only and it is misheard, name it under Languages you speak. If you mix languages with Gemini, leave it on Automatic.",
         ],
@@ -427,7 +428,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "It writes wrong words",
-        points: ["Say whole sentences, closer to the microphone, with less noise.", "Turn on Listen again before writing.", "Add names under Custom words, and correct misheard words in the Library once.", "If the page suggests a newer Gemini model, use it."],
+        points: ["Say whole sentences, closer to the microphone, with less noise, or turn on Noise cancellation in Settings.", "Turn on Listen again before writing.", "Add names under Custom words, and correct misheard words in the Library once.", "If the page suggests a newer Gemini model, use it."],
       },
       {
         title: "Hindi comes out in English letters, or the other way round",

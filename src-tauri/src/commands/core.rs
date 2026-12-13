@@ -1,11 +1,15 @@
 //! Settings, system, providers, audio devices and dictation commands.
 //! Every argument is validated here, not only in the UI.
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::audio::capture::{self, CaptureConfig};
+use crate::audio::denoise::{Cleaner, Noise, CLEAN_RATE};
 use crate::audio::devices::{self, InputDevice};
+use crate::audio::resample::{f32_to_pcm16_le, Resampler};
+use crate::audio::wav::wav_bytes;
 use crate::error::{AppError, AppResult};
 use crate::events::{self, emit};
 use crate::hotkeys::{self, ShortcutResult};
@@ -447,6 +451,103 @@ pub async fn start_mic_test(
 pub async fn stop_mic_test(state: State<'_, AppState>) -> AppResult<()> {
     state.stop_monitor();
     Ok(())
+}
+
+/// One take of the microphone as it is and with both kinds of noise cancellation: base64 WAV files.
+#[derive(Serialize)]
+pub struct NoisePreview {
+    off: String,
+    noise: String,
+    voice: String,
+}
+
+const PREVIEW_SECS: u64 = 8;
+
+/// Records a few seconds for the noise cancellation preview. Nothing stays on disk.
+#[tauri::command]
+pub async fn preview_noise(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    device_id: Option<String>,
+) -> AppResult<NoisePreview> {
+    state.ensure_mic_free("monitor")?;
+    state.stop_monitor();
+    let s = state.settings();
+    let path = std::env::temp_dir().join(format!("voiscrption-preview-{}.wav", uuid::Uuid::new_v4()));
+    let (file, level_app) = (path.clone(), app.clone());
+    let handle = tauri::async_runtime::spawn_blocking(move || {
+        capture::start(CaptureConfig {
+            device_id: device_id.or(s.audio.input_device_id.clone()),
+            auto_fallback: s.audio.auto_fallback,
+            side: s.audio.side(),
+            wav_path: Some(file),
+            stream: None,
+            level_interval_ms: 60,
+            on_level: Some(Box::new(move |rms, peak| {
+                events::emit_visible(
+                    &level_app,
+                    events::AUDIO_LEVEL,
+                    events::LevelPayload { source: "monitor", rms, peak },
+                );
+            })),
+            on_error: None,
+        })
+    })
+    .await
+    .map_err(|_| AppError::Internal("audio start crashed".into()))??;
+    *state.monitor.lock().map_err(|_| AppError::Internal("state lock".into()))? = Some(handle);
+    tokio::time::sleep(std::time::Duration::from_secs(PREVIEW_SECS)).await;
+    // Gone if the page was left in the meantime.
+    let handle = state.monitor.lock().ok().and_then(|mut m| m.take());
+    tauri::async_runtime::spawn_blocking(move || {
+        let made = match handle {
+            Some(h) => {
+                let outcome = h.stop();
+                match outcome.error {
+                    Some(e) => Err(AppError::Audio(e)),
+                    None => versions(&path),
+                }
+            }
+            None => Err(AppError::Audio("The preview was stopped.".into())),
+        };
+        let _ = std::fs::remove_file(&path);
+        made
+    })
+    .await
+    .map_err(|_| AppError::Internal("preview crashed".into()))?
+}
+
+fn versions(path: &std::path::Path) -> AppResult<NoisePreview> {
+    let unreadable = |e: hound::Error| AppError::Audio(format!("could not read the preview: {e}"));
+    let mut reader = hound::WavReader::open(path).map_err(unreadable)?;
+    let rate = reader.spec().sample_rate;
+    let samples = reader
+        .samples::<i16>()
+        .map(|s| s.map(|v| f32::from(v) / 32_767.0))
+        .collect::<Result<Vec<f32>, _>>()
+        .map_err(unreadable)?;
+    let version = |mode| STANDARD.encode(wav_16k(&samples, rate, mode));
+    Ok(NoisePreview { off: version(Noise::Off), noise: version(Noise::Noise), voice: version(Noise::Voice) })
+}
+
+/// The sound as the AI provider gets it (16 kHz), in a WAV file.
+fn wav_16k(samples: &[f32], rate: u32, mode: Noise) -> Vec<u8> {
+    let (sound, rate) = match Cleaner::new(rate, mode) {
+        Some(mut cleaner) => {
+            let mut out = Vec::new();
+            cleaner.process(samples, &mut out);
+            cleaner.flush(&mut out);
+            (out, CLEAN_RATE)
+        }
+        None => (samples.to_vec(), rate),
+    };
+    let mut resampler = Resampler::new(rate, 16_000);
+    let mut small = Vec::new();
+    resampler.process(&sound, &mut small);
+    resampler.flush(&mut small);
+    let mut pcm = Vec::with_capacity(small.len() * 2);
+    f32_to_pcm16_le(&small, &mut pcm);
+    wav_bytes(&pcm, 16_000)
 }
 
 // ---------- dictation ----------

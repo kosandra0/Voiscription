@@ -1,6 +1,6 @@
 [package]
 name = "voiscrption"
-version = "1.6.0"
+version = "1.7.0"
 description = "Voiscrption - voice typing and AI transcription for Windows"
 authors = ["Voiscrption"]
 edition = "2021"
@@ -44,6 +44,7 @@ libloading = "0.9"
 sha2 = "0.11"
 zip = { version = "9.4", default-features = false, features = ["deflate"] }
 whatlang = "0.18.0"
+nnnoiseless = { version = "0.5.2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # The same versions Tauri uses: lets hidden windows give their memory back.

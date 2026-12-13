@@ -16,6 +16,7 @@ use std::thread::JoinHandle;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat};
 
+use super::denoise::{Cleaner, Noise, CLEAN_RATE};
 use super::devices::resolve_device;
 use super::resample::{f32_to_pcm16_le, Resampler};
 use super::vad::{Vad, VadEvent};
@@ -38,6 +39,8 @@ pub struct StreamTarget {
     pub tx: tokio::sync::mpsc::Sender<AudioMsg>,
     /// Finds the pauses between phrases; `AudioMsg::Commit` is sent at each.
     pub vad: Option<Vad>,
+    /// Noise cancellation, for what is sent only: a WAV file keeps the sound of the microphone.
+    pub noise: Noise,
 }
 
 pub type LevelFn = Box<dyn Fn(f32, f32) + Send + 'static>;
@@ -381,6 +384,8 @@ where
 
 struct StreamFeeder {
     target: StreamTarget,
+    cleaner: Option<Cleaner>,
+    cleaned: Vec<f32>,
     resampler: Resampler,
     pending: Vec<f32>,
     frame_samples: usize,
@@ -392,8 +397,11 @@ struct StreamFeeder {
 impl StreamFeeder {
     fn new(mut target: StreamTarget, in_rate: u32) -> Self {
         let frame_samples = (target.rate as usize * target.frame_ms as usize) / 1000;
+        let cleaner = Cleaner::new(in_rate, target.noise);
         StreamFeeder {
-            resampler: Resampler::new(in_rate, target.rate),
+            resampler: Resampler::new(if cleaner.is_some() { CLEAN_RATE } else { in_rate }, target.rate),
+            cleaner,
+            cleaned: Vec::new(),
             pending: Vec::with_capacity(frame_samples * 2),
             frame_samples: frame_samples.max(1),
             vad: target.vad.take(),
@@ -416,7 +424,14 @@ impl StreamFeeder {
 
     fn push(&mut self, samples: &[f32]) {
         self.scratch.clear();
-        self.resampler.process(samples, &mut self.scratch);
+        match self.cleaner.as_mut() {
+            Some(c) => {
+                self.cleaned.clear();
+                c.process(samples, &mut self.cleaned);
+                self.resampler.process(&self.cleaned, &mut self.scratch);
+            }
+            None => self.resampler.process(samples, &mut self.scratch),
+        }
         let out = std::mem::take(&mut self.scratch);
         self.emit(&out, false);
         self.scratch = out;
@@ -451,6 +466,11 @@ impl StreamFeeder {
 
     fn finish(mut self) {
         let mut tail = Vec::new();
+        if let Some(c) = self.cleaner.as_mut() {
+            self.cleaned.clear();
+            c.flush(&mut self.cleaned);
+            self.resampler.process(&self.cleaned, &mut tail);
+        }
         self.resampler.flush(&mut tail);
         if !tail.is_empty() {
             self.emit(&tail, true);
@@ -609,7 +629,13 @@ mod tests {
             auto_fallback: true,
             side: None,
             wav_path: None,
-            stream: Some(StreamTarget { rate: 16_000, frame_ms: 100, tx, vad: Some(Vad::pauses(16_000)) }),
+            stream: Some(StreamTarget {
+                rate: 16_000,
+                frame_ms: 100,
+                tx,
+                vad: Some(Vad::pauses(16_000)),
+                noise: Noise::Off,
+            }),
             level_interval_ms: 60,
             on_level: None,
             on_error: None,

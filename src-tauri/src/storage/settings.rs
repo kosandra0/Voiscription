@@ -85,6 +85,8 @@ pub struct AudioSettings {
     pub auto_fallback: bool,
     /// "mix" | "left" | "right": which side of a stereo microphone is used.
     pub channel: String,
+    /// "off" | "noise" | "voice": noise cancellation for voice typing.
+    pub noise: String,
 }
 
 impl AudioSettings {
@@ -100,7 +102,7 @@ impl AudioSettings {
 
 impl Default for AudioSettings {
     fn default() -> Self {
-        AudioSettings { input_device_id: None, auto_fallback: true, channel: "mix".into() }
+        AudioSettings { input_device_id: None, auto_fallback: true, channel: "mix".into(), noise: "off".into() }
     }
 }
 
@@ -468,6 +470,7 @@ impl AppSettings {
         a.font_scale = a.font_scale.clamp(0.85, 1.3);
 
         one_of(&mut self.audio.channel, &["mix", "left", "right"], "mix");
+        one_of(&mut self.audio.noise, &["off", "noise", "voice"], "off");
         let v = &mut self.voice;
         one_of(&mut v.insertion_mode, &["live", "onStop", "preview"], "live");
         one_of(&mut v.target_policy, &["current", "original"], "current");
@@ -616,8 +619,10 @@ mod tests {
         s.voice.script = "runes".into();
         s.voice.idle_stop_minutes = 200;
         s.audio.channel = "middle".into();
+        s.audio.noise = "loud".into();
         let s = s.sanitized();
         assert_eq!((s.audio.channel.as_str(), s.audio.side()), ("mix", None));
+        assert_eq!(s.audio.noise, "off");
         assert_eq!(s.appearance.corner_radius, 24);
         assert_eq!(s.appearance.theme, "dark");
         assert_eq!(s.appearance.font_scale, 1.3);

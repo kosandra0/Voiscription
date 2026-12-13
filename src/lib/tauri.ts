@@ -31,7 +31,7 @@ export interface AppSettings {
     fontScale: number;
     translucent: boolean;
   };
-  audio: { inputDeviceId: string | null; autoFallback: boolean; channel: "mix" | "left" | "right" };
+  audio: { inputDeviceId: string | null; autoFallback: boolean; channel: "mix" | "left" | "right"; noise: "off" | "noise" | "voice" };
   voice: {
     /** `cancel` works only while voice typing runs and may be a single key such as Escape. */
     shortcuts: { toggle: string; pushToTalk: string; widget: string; cancel: string };
@@ -204,6 +204,8 @@ export interface LocalStatus {
   installing: InstallProgress | null;
 }
 export interface ProviderTest { provider: string; ok: boolean; models: ModelInfo[] }
+/** One take of the microphone, as base64 WAV files: as it is, and with each kind of noise cancellation. */
+export interface NoisePreview { off: string; noise: string; voice: string }
 export interface InputDevice { id: string; name: string; isDefault: boolean; sampleRate: number | null; channels: number | null }
 
 export interface RecordingStatus {
@@ -415,6 +417,7 @@ export const api = {
   listInputDevices: () => invoke<InputDevice[]>("list_input_devices"),
   startMicTest: (deviceId: string | null) => invoke<string>("start_mic_test", { deviceId }),
   stopMicTest: () => invoke<void>("stop_mic_test"),
+  previewNoise: (deviceId: string | null) => invoke<NoisePreview>("preview_noise", { deviceId }),
   startDictation: () => invoke<string>("start_dictation"),
   stopDictation: () => invoke<void>("stop_dictation"),
   cancelDictation: () => invoke<void>("cancel_dictation"),

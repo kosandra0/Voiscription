@@ -20,6 +20,8 @@ G3240 with 8 GB RAM).
   `Esc`, or a key you choose, ends dictation at once and types the words recognised so far. A small floating widget
   (`Ctrl+Shift+V`, adjustable size, with or without the words) shows the live text without taking focus. *Pause* stops listening
   without ending the session.
+- **Noise cancellation** (Settings > Microphone): removes background noise on your PC, and can turn down voices much quieter than
+  yours. A preview plays the same few seconds without and with it.
 - **Translator:** speak in one language and get the text in another, for voice typing and for files. 58 languages. Needs a
   cloud provider with a text model.
 - **Smart formatting** (cloud): punctuation, full grammar correction and misheard words corrected from the context, phrase by
@@ -97,7 +99,7 @@ G3240 with 8 GB RAM).
 The installer is not code-signed, so Windows SmartScreen may show a warning the first time. Choose **More info**, then **Run
 anyway**. The SHA-256 checksums are on the release page.
 
-1. Download `Voiscrption_1.6.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
+1. Download `Voiscrption_1.7.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
 2. Open **AI Providers**. Either download a speech model under **Speech models on this PC**, or choose **Connect** on a
    provider, paste your API key and save it. **Test live session** checks voice typing without sending audio.
 3. Under **Models in use**, choose what **Voice typing** and **Files and recordings** use.

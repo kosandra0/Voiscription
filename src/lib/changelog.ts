@@ -15,6 +15,22 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.7.0",
+    build: 16,
+    date: "2026-12-13",
+    title: "Noise cancellation for voice typing, and a new logo",
+    added: [
+      "Noise cancellation, in Settings under Microphone. Remove noise takes out fans, hiss and other steady noise. With people talking around you, choose Focus on my voice: it also turns down those who are much quieter at the microphone than you. It works on this PC.",
+      "Preview: record a few seconds once and listen to them without and with noise cancellation.",
+      "A new logo, in the app, the taskbar, the system tray and the installer.",
+    ],
+    known: [
+      "Noise cancellation is for voice typing. Recordings keep the sound of the microphone.",
+      "Focus on my voice tells voices apart by how loud they are at the microphone. Somebody as loud as you, or speaking before you have said anything, is still heard, and your own whisper can be turned down with the others. A microphone close to your mouth makes the difference clear.",
+      "Noise cancellation is off until you choose it. In a quiet room you do not need it.",
+    ],
+  },
+  {
     version: "1.6.0",
     build: 15,
     date: "2026-12-13",
