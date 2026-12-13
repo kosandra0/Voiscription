@@ -1,0 +1,82 @@
+//! Whether a newer version has been published. Asks GitHub for the latest release of the app's repository; nothing
+//! about the user or this PC is sent.
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::error::{AppError, AppResult};
+use crate::transcription::http::client;
+
+pub const OFFICIAL: &str = "https://api.github.com";
+const REPOSITORY: &str = "kosandra0/Voiscription";
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Release {
+    pub version: String,
+    /// The release page, on the app's own repository.
+    pub url: String,
+}
+
+/// "v1.10.0" and "1.10.0" as numbers. Anything else is not a version this app publishes.
+fn numbers(version: &str) -> Option<[u32; 3]> {
+    let mut parts = version.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
+    let v = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(v)
+}
+
+pub fn newer(candidate: &str, current: &str) -> bool {
+    matches!((numbers(candidate), numbers(current)), (Some(a), Some(b)) if a > b)
+}
+
+/// The latest release, if it is newer than `current`.
+pub async fn latest(base: &str, current: &str) -> AppResult<Option<Release>> {
+    let failed = || AppError::Cloud("Could not check for a new version.".into());
+    let response = client()
+        .get(format!("{base}/repos/{REPOSITORY}/releases/latest"))
+        .header("Accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|_| failed())?;
+    if !response.status().is_success() {
+        return Err(failed());
+    }
+    let v: Value = serde_json::from_str(&response.text().await.map_err(|_| failed())?).map_err(|_| failed())?;
+    let tag = v["tag_name"].as_str().unwrap_or("");
+    if v["draft"] == true || v["prerelease"] == true || !newer(tag, current) {
+        return Ok(None);
+    }
+    let page = format!("https://github.com/{REPOSITORY}/releases/");
+    let url = v["html_url"].as_str().filter(|u| u.starts_with(&page)).map(str::to_string);
+    Ok(Some(Release { version: tag.trim_start_matches('v').to_string(), url: url.unwrap_or(format!("{page}latest")) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fake;
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert!(newer("v1.10.0", "1.9.9"));
+        assert!(newer("2.0.0", "1.8.0"));
+        for not in ["1.8.0", "v1.7.9", "1.8", "latest", "1.8.0.1", "v1.9.0-beta"] {
+            assert!(!newer(not, "1.8.0"), "{not}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_newer_published_release_counts() {
+        let (api, log) = fake::serve(|_| {
+            let body =
+                r#"{"tag_name":"v9.0.0","html_url":"https://elsewhere.example/x","draft":false,"prerelease":false}"#;
+            (200, body.into())
+        });
+        let found = latest(&api.base, "1.8.0").await.unwrap().unwrap();
+        assert_eq!(found.version, "9.0.0");
+        assert_eq!(found.url, "https://github.com/kosandra0/Voiscription/releases/latest", "no other site is opened");
+        assert_eq!(log.lock().unwrap()[0].path, "/repos/kosandra0/Voiscription/releases/latest");
+        assert_eq!(latest(&api.base, "9.0.0").await.unwrap(), None);
+    }
+}

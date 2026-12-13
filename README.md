@@ -1,6 +1,6 @@
-# Voiscrption
+# Voiscription
 
-<p align="center"><img src="app-icon.png" width="160" alt="Voiscrption logo"></p>
+<p align="center"><img src="app-icon.png" width="160" alt="Voiscription logo"></p>
 
 Voice typing and AI transcription for Windows. Speak in any app and your words are typed where your cursor is.
 Record audio, transcribe audio and video files, and clean up transcripts with AI. Transcribe offline on your PC without
@@ -37,7 +37,7 @@ G3240 with 8 GB RAM).
 - **Learns from you, on your PC:** words you correct in the Library, and the names and languages you use often. You can see and
   delete everything it learned.
 - **Stops by itself** after 2 minutes without speech (adjustable).
-- **Types into administrator apps** as well, if you allow Voiscrption to start as administrator.
+- **Types into administrator apps** as well, if you allow Voiscription to start as administrator.
 - **Recording Studio:** lossless WAV recording with pause/resume, live level meter, playback, rename, favourites and
   one-click transcription. Save a copy as MP3, M4A or FLAC. FFmpeg is not included; WAV works without it. A recording interrupted by a crash or power
   loss is repaired at the next start and listed as *(recovered)*.
@@ -85,6 +85,18 @@ G3240 with 8 GB RAM).
 - **Low-resource mode:** turns on automatically on low-memory PCs. It uses one FFmpeg thread, one file at a time, slower
   meter updates and no decorative animation.
 
+## Account and sync (optional)
+
+Sign in with email, Google, GitHub, Discord or Spotify under **Cloud** to keep transcripts, statistics and settings the same on your
+PCs. Two-step login with an authenticator app is available. API keys and audio are never uploaded, and the app works fully without an
+account. See the [privacy policy](https://kosandra0.github.io/Voiscription/privacy).
+
+## Windows may warn about the installer
+
+The installer is not signed with a paid code signing certificate yet, so Windows SmartScreen can say that the publisher is unknown. Download it
+only from this page's [Releases](https://github.com/kosandra0/Voiscription/releases); the source code is public and each release lists the
+checksum of its installer.
+
 ## Requirements
 
 - Windows 10 or 11 (64-bit) with the Microsoft Edge WebView2 Runtime (included with current Windows; the installer
@@ -99,14 +111,14 @@ G3240 with 8 GB RAM).
 The installer is not code-signed, so Windows SmartScreen may show a warning the first time. Choose **More info**, then **Run
 anyway**. The SHA-256 checksums are on the release page.
 
-1. Download `Voiscrption_1.7.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
+1. Download the newest `Voiscription_<version>_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
 2. Open **AI Providers**. Either download a speech model under **Speech models on this PC**, or choose **Connect** on a
    provider, paste your API key and save it. **Test live session** checks voice typing without sending audio.
 3. Under **Models in use**, choose what **Voice typing** and **Files and recordings** use.
 4. Click into any text box (Notepad, a browser, Word) and press `Ctrl+Shift+Space`. Speak, then press it again to
    stop.
 
-Closing the window keeps Voiscrption in the system tray so shortcuts keep working. Use the tray icon's **Quit** to
+Closing the window keeps Voiscription in the system tray so shortcuts keep working. Use the tray icon's **Quit** to
 exit. An active recording is saved before the app exits.
 
 ## Privacy in short
@@ -116,7 +128,7 @@ exit. An active recording is saved before the app exits.
 - With an offline model, audio never leaves your PC. With a cloud provider, audio is sent only to the provider you
   chose, and only while you dictate or transcribe.
 - Claude only ever receives text.
-- Recordings, transcripts and settings stay on your PC.
+- Recordings, transcripts and settings stay on your PC, unless you sign in and turn sync on. Audio is never uploaded.
 
 See [docs/PRIVACY_AND_PROVIDER_NOTES.md](docs/PRIVACY_AND_PROVIDER_NOTES.md) for details.
 
@@ -144,7 +156,7 @@ npm run tauri build              # release build + NSIS installer in src-tauri/t
 | Logs (no transcript text, no keys) | `%APPDATA%\com.voiscrption.desktop\logs\` |
 | Speech engine and models (if downloaded) | `%APPDATA%\com.voiscrption.desktop\speech\` |
 | Temporary job audio | app cache folder; removed after each job and at startup |
-| API keys | Windows Credential Manager, generic credentials `Voiscrption/api-key/<provider>`; ChatGPT sign-in: `Voiscrption/sign-in/chatgpt/…` |
+| API keys | Windows Credential Manager, generic credentials `Voiscrption/api-key/<provider>`; ChatGPT sign-in: `Voiscrption/sign-in/chatgpt/…` (the old spelling of the name is kept in these stored names, so that saved keys keep working) |
 
 ## More documentation
 

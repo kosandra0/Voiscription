@@ -1,9 +1,9 @@
 {
   "name": "voiscrption",
   "private": true,
-  "version": "1.7.0",
+  "version": "1.8.1",
   "type": "module",
-  "description": "Voiscrption - voice typing and AI transcription for Windows (bring your own API key)",
+  "description": "Voiscription - voice typing and AI transcription for Windows (bring your own API key)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

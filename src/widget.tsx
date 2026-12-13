@@ -228,7 +228,7 @@ function Widget() {
             {held ? <Play size={15} /> : <Pause size={15} />}
           </button>
         )}
-        <button className="icon-btn" aria-label="Open Voiscrption" title="Open Voiscrption" onClick={() => api.showMainWindow().catch((e) => setError(errorMessage(e)))}>
+        <button className="icon-btn" aria-label="Open Voiscription" title="Open Voiscription" onClick={() => api.showMainWindow().catch((e) => setError(errorMessage(e)))}>
           <Maximize2 size={15} />
         </button>
         {active ? (

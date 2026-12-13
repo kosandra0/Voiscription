@@ -27,7 +27,7 @@ export const GUIDE: Section[] = [
     intro: "Five minutes from a fresh installation to your first dictated sentence.",
     topics: [
       {
-        title: "What Voiscrption does",
+        title: "What Voiscription does",
         text: [
           "It turns speech into text in three ways. Voice Typing writes what you say into any program: a chat, a document, a browser. Recording Studio records you and can write the recording down. Transcribe Files does the same for audio and video files you already have.",
           "Everything that was recognised is kept in the Library on your PC, where you can read, correct, translate and export it.",
@@ -35,7 +35,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "Choose who recognises your speech",
-        text: ["Voiscrption needs a speech engine. You can have both kinds and switch at any time."],
+        text: ["Voiscription needs a speech engine. You can have both kinds and switch at any time."],
         points: [
           "Google Gemini (recommended). Most accurate, understands many languages in one sentence, has a free tier. Needs internet and a free API key.",
           "Offline, on this PC. Free, private, no account. Less accurate, one language per model, and no punctuation.",
@@ -49,10 +49,10 @@ export const GUIDE: Section[] = [
           "Open AI Providers and find Google Gemini. Press Connect.",
           "Press Get a key. Your browser opens Google AI Studio. Sign in with a Google account.",
           "Press Create API key there, and copy the key.",
-          "Paste it into Voiscrption and press Save. The connection is tested at once, without sending any audio.",
+          "Paste it into Voiscription and press Save. The connection is tested at once, without sending any audio.",
           "At the top of the page, under Models in use, choose Google Gemini for Voice typing and for Files and recordings.",
         ],
-        text: ["The key is like a password: do not send it to anybody. Voiscrption keeps it in Windows Credential Manager and never shows it again."],
+        text: ["The key is like a password: do not send it to anybody. Voiscription keeps it in Windows Credential Manager and never shows it again."],
         go: { page: "providers", label: "Open AI Providers" },
       },
       {
@@ -96,7 +96,7 @@ export const GUIDE: Section[] = [
       {
         title: "Where and when the words are typed",
         points: [
-          "Put the text in: the app you are using, or only in Voiscrption, where you can copy it.",
+          "Put the text in: the app you are using, or only in Voiscription, where you can copy it.",
           "When: each phrase as you speak, or everything once at the end.",
           "If I switch to another app: decide whether the text follows you or stays with the first window.",
           "Copy to clipboard if typing fails: some programs do not accept typed text. Then press Ctrl+V to insert it.",
@@ -152,7 +152,7 @@ export const GUIDE: Section[] = [
       {
         title: "Type into programs that run as administrator",
         text: [
-          "Windows does not let a normal program type into one that runs as administrator. Turn on Type into administrator apps, and Voiscrption starts as administrator too. Windows asks you to allow it each time. While it does, files cannot be dragged in from Explorer: use Choose files.",
+          "Windows does not let a normal program type into one that runs as administrator. Turn on Type into administrator apps, and Voiscription starts as administrator too. Windows asks you to allow it each time. While it does, files cannot be dragged in from Explorer: use Choose files.",
         ],
       },
     ],
@@ -160,7 +160,7 @@ export const GUIDE: Section[] = [
   {
     id: "shortcuts",
     title: "Keyboard shortcuts",
-    intro: "They work in every program, also when the Voiscrption window is closed.",
+    intro: "They work in every program, also when the Voiscription window is closed.",
     topics: [
       {
         title: "Your shortcuts now",
@@ -189,7 +189,7 @@ export const GUIDE: Section[] = [
         steps: [
           "Open Transcribe Files. Check Transcribe with: Gemini is the most accurate.",
           "Drop the file on the page, or press Choose files. You can add several.",
-          "Follow the progress in the queue. You can go on working, but do not quit Voiscrption: the queue is not kept.",
+          "Follow the progress in the queue. You can go on working, but do not quit Voiscription: the queue is not kept.",
           "Press Open transcript when it is done.",
         ],
         points: [
@@ -201,7 +201,7 @@ export const GUIDE: Section[] = [
       {
         title: "A file stops with a limit or quota message",
         text: [
-          "The free tier of Gemini allows a certain number of requests per minute and per day, counted for each model. Voiscrption changes to the next Gemini model by itself when one is used up, and waits when the limit is only per minute.",
+          "The free tier of Gemini allows a certain number of requests per minute and per day, counted for each model. Voiscription changes to the next Gemini model by itself when one is used up, and waits when the limit is only per minute.",
         ],
         steps: [
           "Nothing is lost: finished parts are kept.",
@@ -231,7 +231,7 @@ export const GUIDE: Section[] = [
         title: "Find, read and correct",
         points: [
           "Search looks through titles and texts. Filter by date, provider and source; use favourites and folders to keep order.",
-          "Click into the text to correct it. Changes are saved by themselves. If you correct a misheard word, Voiscrption remembers it and writes it correctly next time.",
+          "Click into the text to correct it. Changes are saved by themselves. If you correct a misheard word, Voiscription remembers it and writes it correctly next time.",
           "Original shows the words as they were recognised; the other version is the corrected one.",
           "Play opens the recording or file behind the text. Under Timed segments, click a time to hear that place.",
           "Transcribe again makes a new transcript with the provider chosen now. The old one stays.",
@@ -256,7 +256,7 @@ export const GUIDE: Section[] = [
         ],
       },
       {
-        title: "What Voiscrption learns from you",
+        title: "What Voiscription learns from you",
         text: [
           "It notes the words you correct, and the names and languages you use often. The list is at the bottom of the Voice Typing page. You can add a correction yourself, forget single entries, forget everything, or turn learning off. The list stays on your PC; a short part of it goes along as a hint to the provider you chose.",
         ],
@@ -320,7 +320,7 @@ export const GUIDE: Section[] = [
           "Under AI Providers, find Cloudflare Workers AI, press Connect and then Get a key. Sign in or make a free account.",
           "In the Cloudflare dashboard choose Use REST API. Create a Workers AI API token and copy it.",
           "Copy the account ID from the same page.",
-          "Paste both into Voiscrption and press Save. The connection is tested without sending audio.",
+          "Paste both into Voiscription and press Save. The connection is tested without sending audio.",
           "Choose Cloudflare for Files and recordings, or for Text enhancement.",
         ],
         go: { page: "providers", label: "Open AI Providers" },
@@ -330,7 +330,7 @@ export const GUIDE: Section[] = [
         text: ["One token for many open models. A free account has no credit included, so you need a PRO account or credit."],
         steps: [
           "Under AI Providers, find Hugging Face, press Connect and then Get a key. The right permission is already chosen on that page.",
-          "Create the token, copy it, paste it into Voiscrption and press Save.",
+          "Create the token, copy it, paste it into Voiscription and press Save.",
           "Choose Hugging Face for Files and recordings, or for Text enhancement.",
         ],
         go: { page: "providers", label: "Open AI Providers" },
@@ -350,7 +350,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "About costs",
-        text: ["Voiscrption is free and takes no money. The providers have free limits or charge your own account. Each card under AI Providers links to the official prices. The app does not know how much of your limit is left."],
+        text: ["Voiscription is free and takes no money. The providers have free limits or charge your own account. Each card under AI Providers links to the official prices. The app does not know how much of your limit is left."],
       },
     ],
   },
@@ -366,7 +366,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "The tray icon",
-        points: ["Closing the window keeps Voiscrption beside the clock, so that the shortcuts go on working. Change this in Settings under General.", "Click the icon to open the window.", "Right-click it for the menu: start voice typing, show the widget, open this guide or the settings, and quit."],
+        points: ["Closing the window keeps Voiscription beside the clock, so that the shortcuts go on working. Change this in Settings under General.", "Click the icon to open the window.", "Right-click it for the menu: start voice typing, show the widget, open this guide or the settings, and quit."],
       },
       {
         title: "On a slow PC",
@@ -377,6 +377,31 @@ export const GUIDE: Section[] = [
         title: "Statistics",
         text: ["See how many words you spoke, how fast, in which languages and in which programs, from the last hour to all time. Only numbers are kept, on your PC. You can delete them or turn counting off."],
         go: { page: "statistics", label: "Open Statistics" },
+      },
+    ],
+  },
+  {
+    id: "cloud",
+    title: "Account and cloud",
+    intro: "Optional: keep your data in an account and use it on your other PCs.",
+    topics: [
+      {
+        title: "Sign in and turn on sync",
+        steps: ["Open Cloud in the menu.", "Choose Google, GitHub, Discord or Spotify, or use your email.", "Turn on Sync with my account. Nothing is sent before that."],
+        go: { page: "cloud", label: "Open Cloud" },
+      },
+      {
+        title: "Connect another sign-in",
+        text: ["Under Sign-in methods, choose the other one. If it already has data of its own, you are asked which data to keep. The other is deleted from the cloud, after a copy was saved on your PC."],
+      },
+      {
+        title: "Sign in with an email and a password too",
+        steps: ["Open Cloud and find the Password box.", "Type a password of at least 8 characters twice and press Save password.", "You can now sign in with the email address of the account and this password. The same box changes it later."],
+      },
+      {
+        title: "Two-step login",
+        steps: ["Open Cloud and choose Turn on under Two-step login.", "Scan the code with Google Authenticator or a similar app.", "Enter the 6 digits it shows."],
+        text: ["Without that app you cannot sign in to the account any more, so keep the phone safe."],
       },
     ],
   },
@@ -392,6 +417,7 @@ export const GUIDE: Section[] = [
           "Cloud providers: your voice goes to the one you chose, only while you dictate or transcribe.",
           "The provider under Correct and translate with gets the text, never your voice.",
           "On Gemini's free tier, Google states that it may use the content to improve its products. Do not dictate secrets with it.",
+          "With sync turned on: transcripts, translations, statistics, the list of recordings and some settings go to your account. Never audio, API keys or file locations.",
         ],
       },
       {
@@ -400,7 +426,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "Be careful with passwords",
-        text: ["Do not dictate while a password box is selected. Voiscrption recognises only the classic Windows kind, not those in browsers."],
+        text: ["Do not dictate while a password box is selected. Voiscription recognises only the classic Windows kind, not those in browsers."],
       },
     ],
   },
@@ -424,7 +450,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "Words are recognised but not typed",
-        points: ["Click into the text box before you start. Voiscrption types only into the window that has the cursor.", "The program may run as administrator: see Type into administrator apps.", "Some games and remote desktops refuse typed text. Use the clipboard: Ctrl+V."],
+        points: ["Click into the text box before you start. Voiscription types only into the window that has the cursor.", "The program may run as administrator: see Type into administrator apps.", "Some games and remote desktops refuse typed text. Use the clipboard: Ctrl+V."],
       },
       {
         title: "It writes wrong words",

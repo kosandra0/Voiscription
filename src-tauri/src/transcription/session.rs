@@ -141,7 +141,7 @@ impl LiveDiagnostics {
     /// Plain-text report for "Copy diagnostics".
     pub fn report(&self, app_version: &str, windows: &str) -> String {
         let mut out = format!(
-            "Voiscrption live session diagnostics (no keys, audio or transcript text)\n\
+            "Voiscription live session diagnostics (no keys, audio or transcript text)\n\
              App: {app_version}\nWindows: {windows}\nStarted: {}\nPurpose: {}\nProvider: {}\nModel: {}\n\
              Credential type: {}\nEndpoint: {}{}\nAudio: PCM 16-bit little-endian, mono, {} Hz\n\
              Setup confirmed by server: {}\nFrames received: {} text, {} binary, {} unreadable\n\

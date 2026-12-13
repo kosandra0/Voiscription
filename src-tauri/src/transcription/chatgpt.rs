@@ -101,7 +101,7 @@ fn authorize_url(a: &Attempt, s: &Session) -> String {
             .append_pair("code_challenge_method", "S256")
             .append_pair("ext_agent_host_id", &s.host);
         if first {
-            q.append_pair("agent_name_hint", "Voiscrption");
+            q.append_pair("agent_name_hint", "Voiscription");
         }
     }
     url.into()
@@ -172,11 +172,11 @@ async fn serve(mut stream: TcpStream, door: Door, found: mpsc::Sender<Reply>) {
     let reply = read_reply(line, &door.state);
     let (status, title, message) = match reply {
         Reply::Other => ("404 Not Found", "Nothing here", ""),
-        Reply::Refused => ("200 OK", "Not signed in", "You can close this tab and return to Voiscrption."),
-        Reply::Code { .. } => ("200 OK", "Almost done", "You can close this tab. Voiscrption finishes the sign-in."),
+        Reply::Refused => ("200 OK", "Not signed in", "You can close this tab and return to Voiscription."),
+        Reply::Code { .. } => ("200 OK", "Almost done", "You can close this tab. Voiscription finishes the sign-in."),
     };
     let page = format!(
-        "<!doctype html><meta charset=utf-8><title>Voiscrption</title><style>body{{font:16px system-ui;display:grid;\
+        "<!doctype html><meta charset=utf-8><title>Voiscription</title><style>body{{font:16px system-ui;display:grid;\
          place-content:center;height:90vh;text-align:center;color-scheme:light dark}}</style><h1>{title}</h1><p>{message}</p>"
     );
     let head = format!(
@@ -583,7 +583,7 @@ mod tests {
             v
         };
         assert_eq!(get(&s, "client_id").as_deref(), Some("dynamic_agent_client"));
-        assert_eq!(get(&s, "agent_name_hint").as_deref(), Some("Voiscrption"));
+        assert_eq!(get(&s, "agent_name_hint").as_deref(), Some("Voiscription"));
         assert_eq!(get(&s, "state").as_deref(), Some("st&ate"));
         // The example of RFC 7636, appendix B.
         assert_eq!(get(&s, "code_challenge").as_deref(), Some("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));

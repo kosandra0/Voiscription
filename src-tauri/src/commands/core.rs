@@ -246,7 +246,7 @@ pub async fn test_provider(state: State<'_, AppState>, provider: String) -> AppR
     Ok(ProviderTest { provider, ok: true, models: result? })
 }
 
-fn open_in_browser(app: &AppHandle, url: &str) -> AppResult<()> {
+pub(crate) fn open_in_browser(app: &AppHandle, url: &str) -> AppResult<()> {
     use tauri_plugin_opener::OpenerExt;
     if system::open_unelevated(url) {
         return Ok(());
@@ -298,6 +298,7 @@ pub async fn open_about_link(app: AppHandle, link: String) -> AppResult<()> {
     let url = match link.as_str() {
         "github" => "https://github.com/kosandra0",
         "source" => "https://github.com/kosandra0/Voiscription",
+        "privacy" => "https://kosandra0.github.io/Voiscription/privacy",
         "instagram" => "https://www.instagram.com/i.have.lost.it.all/",
         "telegram" => "https://t.me/i_am_the_last_passenger",
         _ => return Err(AppError::NotFound("There is no such page.".into())),

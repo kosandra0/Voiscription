@@ -27,7 +27,7 @@ export default function About() {
         <div className="about-app">
           <img src={logo} alt="" width={72} height={72} />
           <div>
-            <h2>Voiscrption</h2>
+            <h2>Voiscription</h2>
             <p className="muted">
               Version {version ?? "…"}
               {build != null && `, build ${build}`}
@@ -47,7 +47,7 @@ export default function About() {
 
       <Card title="The developer">
         <p>
-          I am <strong>kosandra0</strong>. I am 20 years old and in college, and Voiscrption is my own project. If something does not work, or you have an idea, write to me.
+          I am <strong>kosandra0</strong>. I am 20 years old and in college, and Voiscription is my own project. If something does not work, or you have an idea, write to me.
         </p>
         <ul className="accounts">
           {ACCOUNTS.map((a) => (

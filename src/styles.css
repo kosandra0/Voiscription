@@ -1,4 +1,4 @@
-/* Voiscrption design system.
+/* Voiscription design system.
    Glass themes in dark and light tones; lib/themes.ts lists them.
    Tokens are driven from Settings via data-attributes and CSS variables set in applyAppearance():
    data-theme, data-tone, data-accent, data-density, data-motion, data-lowres, --radius and --win-radius (0–24px), --dur. */
@@ -638,6 +638,15 @@ mark { background: rgb(220 174 90 / 0.35); color: inherit; border-radius: var(--
 }
 .offline-notice > svg { flex: none; margin-top: 2px; color: var(--warn); }
 .offline-notice p { margin: 3px 0 10px; color: var(--text-2); }
+/* account, sync and the reminder about a new version */
+.update-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px auto 0; width: min(1008px, calc(100% - 72px)); padding: 10px 14px; border-radius: var(--radius-lg); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.update-banner p { flex: 1; min-width: 220px; margin: 0; }
+.sign-ins { margin: 0; padding: 0; list-style: none; }
+.sign-ins .list-item { padding-inline: 0; }
+.code-input { width: 140px; letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
+.qr { background: #fff; padding: 8px; border-radius: var(--radius-sm); align-self: flex-start; }
+.account-counts { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); min-width: 0; }
+.account-counts h3 { overflow-wrap: anywhere; }
 .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 50; max-width: 420px; }
 .toast {
   display: flex; gap: 10px; align-items: flex-start; padding: 11px 10px 11px 14px; border-radius: var(--radius);

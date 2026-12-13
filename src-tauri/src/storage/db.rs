@@ -93,6 +93,76 @@ const MIGRATIONS: &[&str] = &[
       PRIMARY KEY (transcript_id, language)
     );
     "#,
+    // v4: cloud sync (see cloud/local.rs). Every change is noted in `sync_queue` by triggers, so that nothing that
+    // saves or deletes has to remember it. Nothing existing changes.
+    r#"
+    CREATE TABLE sync_queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL);
+    CREATE INDEX idx_sync_queue ON sync_queue(kind, id);
+    -- Set while changes that came from the cloud are written, so that they are not sent back.
+    CREATE TABLE sync_flags (applying INTEGER NOT NULL);
+    INSERT INTO sync_flags (applying) VALUES (0);
+    -- Statistics of another PC: its device id and its row id there. NULL for rows of this PC.
+    ALTER TABLE usage ADD COLUMN origin TEXT;
+    ALTER TABLE usage ADD COLUMN origin_id INTEGER;
+    CREATE UNIQUE INDEX idx_usage_origin ON usage(origin, origin_id) WHERE origin IS NOT NULL;
+
+    CREATE TRIGGER sync_transcript_ins AFTER INSERT ON transcripts WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = NEW.id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_transcript_upd AFTER UPDATE ON transcripts WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = NEW.id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_transcript_del AFTER DELETE ON transcripts WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = OLD.id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', OLD.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_segment_ins AFTER INSERT ON transcript_segments WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = NEW.transcript_id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', NEW.transcript_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_segment_upd AFTER UPDATE ON transcript_segments WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = NEW.transcript_id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', NEW.transcript_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_translation_ins AFTER INSERT ON transcript_translations WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = NEW.transcript_id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', NEW.transcript_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_translation_upd AFTER UPDATE ON transcript_translations WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = NEW.transcript_id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', NEW.transcript_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_translation_del AFTER DELETE ON transcript_translations WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'transcript' AND id = OLD.transcript_id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('transcript', OLD.transcript_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_recording_ins AFTER INSERT ON recordings WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'recording' AND id = NEW.id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('recording', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_recording_upd AFTER UPDATE ON recordings WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'recording' AND id = NEW.id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('recording', NEW.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_recording_del AFTER DELETE ON recordings WHEN (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'recording' AND id = OLD.id;
+      INSERT INTO sync_queue (kind, id, at) VALUES ('recording', OLD.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_usage_ins AFTER INSERT ON usage WHEN NEW.origin IS NULL AND (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'usage' AND id = CAST(NEW.id AS TEXT);
+      INSERT INTO sync_queue (kind, id, at) VALUES ('usage', CAST(NEW.id AS TEXT), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_usage_upd AFTER UPDATE ON usage WHEN NEW.origin IS NULL AND (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'usage' AND id = CAST(NEW.id AS TEXT);
+      INSERT INTO sync_queue (kind, id, at) VALUES ('usage', CAST(NEW.id AS TEXT), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    CREATE TRIGGER sync_usage_del AFTER DELETE ON usage WHEN OLD.origin IS NULL AND (SELECT applying FROM sync_flags) = 0 BEGIN
+      DELETE FROM sync_queue WHERE kind = 'usage' AND id = CAST(OLD.id AS TEXT);
+      INSERT INTO sync_queue (kind, id, at) VALUES ('usage', CAST(OLD.id AS TEXT), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    END;
+    "#,
 ];
 
 pub struct Db {

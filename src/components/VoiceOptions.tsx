@@ -17,7 +17,7 @@ export const ShortcutsCard = memo(function ShortcutsCard() {
   const sc = settings.voice.shortcuts;
   const setShortcut = (k: keyof typeof sc) => (v: string) => {
     const others = Object.entries(sc).filter(([key]) => key !== k).map(([, val]) => val.toLowerCase());
-    if (v && others.includes(v.toLowerCase())) return toast("error", `${v} is already used by another Voiscrption shortcut.`);
+    if (v && others.includes(v.toLowerCase())) return toast("error", `${v} is already used by another Voiscription shortcut.`);
     update((s) => void (s.voice.shortcuts[k] = v));
   };
   const problemFor = (action: string) => problems.find((p) => p.action === action)?.error;
@@ -59,7 +59,7 @@ export const ShortcutsCard = memo(function ShortcutsCard() {
   );
 });
 
-/** Windows blocks typing into administrator windows unless Voiscrption runs as administrator itself. */
+/** Windows blocks typing into administrator windows unless Voiscription runs as administrator itself. */
 function AdminToggle() {
   const wanted = useStore((s) => s.settings!.general.runAsAdmin);
   const elevated = useStore((s) => s.appInfo?.system.elevated ?? false);
@@ -80,7 +80,7 @@ function AdminToggle() {
     <>
       <Toggle
         label="Type into administrator apps"
-        hint="For windows such as an administrator PowerShell. Voiscrption then starts as administrator, and Windows asks you to allow it each time. Files cannot be dragged in from Explorer while it does; use the Choose files button."
+        hint="For windows such as an administrator PowerShell. Voiscription then starts as administrator, and Windows asks you to allow it each time. Files cannot be dragged in from Explorer while it does; use the Choose files button."
         checked={wanted}
         onChange={(x) => update((s) => void (s.general.runAsAdmin = x))}
       />
@@ -92,7 +92,7 @@ function AdminToggle() {
           <span className="hint">Not active yet.</span>
         </div>
       )}
-      {elevated && <p className="hint">{wanted ? "Active: Voiscrption is running as administrator." : "Voiscrption runs as administrator until you quit it."}</p>}
+      {elevated && <p className="hint">{wanted ? "Active: Voiscription is running as administrator." : "Voiscription runs as administrator until you quit it."}</p>}
     </>
   );
 }
@@ -154,7 +154,7 @@ export const TypingCard = memo(function TypingCard() {
           onChange={(x) => update((s) => void (s.voice.insertionMode = x === "app" ? "preview" : "live"))}
           options={[
             { value: "box", label: "The selected text box" },
-            { value: "app", label: "Voiscrption only" },
+            { value: "app", label: "Voiscription only" },
           ]}
         />
       </Field>
@@ -175,7 +175,7 @@ export const TypingCard = memo(function TypingCard() {
             label="If I switch to another app"
             hint={
               v.targetPolicy === "original"
-                ? "Text is typed only into the app where you started. Phrases confirmed elsewhere stay in Voiscrption."
+                ? "Text is typed only into the app where you started. Phrases confirmed elsewhere stay in Voiscription."
                 : "Text goes to whichever app you are using when a phrase is confirmed, also when you start from this window."
             }
           >

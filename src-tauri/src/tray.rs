@@ -26,7 +26,7 @@ static CLICKED: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::with_id(ICON)
-        .tooltip("Voiscrption")
+        .tooltip("Voiscription")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| act(app, event.id.as_ref()))
         .on_tray_icon_event(|tray, event| {
@@ -60,7 +60,7 @@ fn open(app: &AppHandle, at: (i32, i32)) {
         return;
     }
     let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("tray.html".into()))
-        .title("Voiscrption menu")
+        .title("Voiscription menu")
         .inner_size(280.0, 320.0)
         .resizable(false)
         .decorations(false)
@@ -88,7 +88,7 @@ fn windows_menu(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &item("show", "Open Voiscrption")?,
+            &item("show", "Open Voiscription")?,
             &item("toggle", "Start / stop voice typing")?,
             &item("widget", "Show / hide the widget")?,
             &PredefinedMenuItem::separator(app)?,

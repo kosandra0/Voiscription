@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AudioLines,
   ChartColumn,
+  Cloud as CloudIcon,
   PanelLeftClose,
   PanelLeftOpen,
   BookOpenText,
@@ -22,6 +23,9 @@ import {
   WifiOff,
 } from "lucide-react";
 import logo from "./assets/logo.png";
+import type { UpdateStatus } from "./lib/cloud";
+import { UpdateBanner } from "./components/UpdateBanner";
+import CloudPage from "./pages/Cloud";
 import { api, errorMessage, EVENTS, on, onVisible, type DictationStatePayload, type InstallProgress, type JobInfo, type LevelPayload, type NoticePayload, type RecordingStatus, type TextPayload, type TranslationProgress, type AppSettings } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
 import { offlineMessage } from "./lib/connection";
@@ -52,6 +56,7 @@ const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "enhance", label: "AI Enhancement", icon: Sparkles },
   { id: "statistics", label: "Statistics", icon: ChartColumn },
   "sep",
+  { id: "cloud", label: "Cloud", icon: CloudIcon },
   { id: "providers", label: "AI Providers", icon: KeyRound },
   { id: "settings", label: "Settings", icon: SettingsIcon },
   { id: "guide", label: "Guide", icon: BookOpenText },
@@ -109,6 +114,7 @@ function useBackendEvents() {
         s.setState({ online, offlineSeen: false });
       }),
       on<Page>(EVENTS.openPage, (page) => s.getState().go(page)),
+      on<UpdateStatus>(EVENTS.update, (update) => s.setState({ update })),
       on<AppSettings>(EVENTS.settings, (settings) => s.setState({ settings })),
     ];
     return () => {
@@ -126,7 +132,7 @@ function CloseDialog() {
   const isRec = recording && recording.state !== "idle";
   return (
     <Modal
-      title="Quit Voiscrption?"
+      title="Quit Voiscription?"
       onClose={close}
       footer={
         <>
@@ -312,7 +318,7 @@ export default function App() {
     return (
       <WindowFrame titleBar="windows">
         <div className="page" role="alert">
-          <h1>Voiscrption could not start</h1>
+          <h1>Voiscription could not start</h1>
           <p className="muted">{loadError}</p>
           <div className="row">
             <Button variant="primary" onClick={() => location.reload()}>
@@ -345,7 +351,7 @@ export default function App() {
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
           <img className="brand-mark" src={logo} alt="" width={34} height={34} />
-          <span>Voiscrption</span>
+          <span>Voiscription</span>
           <button type="button" className="icon-btn sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} onClick={() => {
               sideBefore.current = appRef.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? -1;
               updateSettings((s) => void (s.appearance.sidebarCollapsed = !collapsed));
@@ -379,6 +385,7 @@ export default function App() {
         </div>
       </nav>
       <main className="main" ref={mainRef}>
+        <UpdateBanner />
         <ErrorBoundary resetKey={page}>
         {page === "dashboard" && <Dashboard />}
         {page === "voice" && <VoiceTyping />}
@@ -392,6 +399,7 @@ export default function App() {
         {page === "guide" && <Guide />}
         {page === "updates" && <Updates />}
         {page === "about" && <About />}
+        {page === "cloud" && <CloudPage />}
         </ErrorBoundary>
       </main>
       <OfflineNotice />

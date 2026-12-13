@@ -15,7 +15,7 @@ pub fn client() -> &'static reqwest::Client {
         reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .pool_idle_timeout(Duration::from_secs(60))
-            .user_agent(concat!("Voiscrption/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Voiscription/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("HTTP client")
     })

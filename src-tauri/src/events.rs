@@ -23,6 +23,10 @@ pub const CLOSE_REQUESTED: &str = "close-requested";
 pub const CONNECTION: &str = "connection-changed";
 /// The tray menu asks the main window for a page.
 pub const OPEN_PAGE: &str = "open-page";
+/// The account, syncing or a connection of accounts changed.
+pub const CLOUD_CHANGED: &str = "cloud-changed";
+/// A newer version was found, or its reminder was put off.
+pub const UPDATE_CHANGED: &str = "update-changed";
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]

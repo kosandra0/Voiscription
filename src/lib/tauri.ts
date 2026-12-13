@@ -102,7 +102,7 @@ export interface AppSettings {
   };
   performance: { lowResource: "auto" | "on" | "off"; maxConcurrentJobs: number; ffmpegThreads: number; pauseWhenHidden: boolean };
   media: { ffmpegDir: string | null; translateTo: string; script: "native" | "latin"; writer: string; correct: boolean; speakers: boolean };
-  general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean; statistics: boolean };
+  general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean; statistics: boolean; autoUpdate: boolean };
 }
 
 export interface AppError {
@@ -512,6 +512,8 @@ export const EVENTS = {
   settings: "settings-changed",
   openPage: "open-page",
   connection: "connection-changed",
+  cloud: "cloud-changed",
+  update: "update-changed",
 } as const;
 
 /** Audio levels and unconfirmed words are sent to this window only while it is on screen. */

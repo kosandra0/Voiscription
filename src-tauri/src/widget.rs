@@ -93,7 +93,7 @@ pub fn resize(app: &AppHandle, voice: &crate::storage::settings::VoiceSettings) 
 fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let first = size(&app.state::<crate::state::AppState>().settings().voice);
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("widget.html".into()))
-        .title("Voiscrption dictation")
+        .title("Voiscription dictation")
         .inner_size(first.width, first.height)
         .resizable(false)
         .decorations(false)

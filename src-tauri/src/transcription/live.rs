@@ -2175,7 +2175,7 @@ async fn insert_with_policy(
     let tail = if ctx.clipboard_fallback {
         "Your words will be copied when you stop, so you can paste them."
     } else {
-        "The text is kept in Voiscrption."
+        "The text is kept in Voiscription."
     };
     match res {
         Ok(Ok(InsertOutcome::Inserted(stamp))) => {
@@ -2187,7 +2187,7 @@ async fn insert_with_policy(
             t.untyped_goes_on = goes_on.is_some();
         }
         Ok(Ok(InsertOutcome::SkippedPassword)) => {
-            notice(app, "warning", "Text was not typed because a password field has focus. It is kept in Voiscrption.")
+            notice(app, "warning", "Text was not typed because a password field has focus. It is kept in Voiscription.")
         }
         Ok(Ok(InsertOutcome::Elevated)) => {
             if !t.insertion_failed {
@@ -2262,7 +2262,7 @@ fn copy_to_clipboard(app: &AppHandle, text: &str) {
             "info",
             "The dictated text could not be typed, so it was copied to the clipboard. Paste it with Ctrl+V.",
         ),
-        Err(_) => notice(app, "error", "Typing and clipboard copy both failed; the text is kept in Voiscrption."),
+        Err(_) => notice(app, "error", "Typing and clipboard copy both failed; the text is kept in Voiscription."),
     }
 }
 

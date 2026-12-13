@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { Question } from "./lib/ask";
+import { cloud, type UpdateStatus } from "./lib/cloud";
 import { LATIN } from "./lib/formatting";
 import {
   api,
@@ -15,7 +16,7 @@ import {
   type ShortcutResult,
 } from "./lib/tauri";
 
-export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates" | "guide" | "statistics" | "about";
+export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates" | "guide" | "statistics" | "about" | "cloud";
 
 export interface Toast {
   id: number;
@@ -49,6 +50,8 @@ interface Store {
   offlineSeen: boolean;
   /** A yes/no question on screen (see lib/ask.ts). */
   question: Question | null;
+  /** The reminder about a newer version. */
+  update: UpdateStatus | null;
   /** Lives here so a translation keeps its progress after the page is left. */
   translating: { id: string; language: string; done: number; total: number } | null;
   translate: (id: string, language: string) => Promise<boolean>;
@@ -88,6 +91,7 @@ export const useStore = create<Store>((set, get) => ({
   online: true,
   offlineSeen: false,
   question: null,
+  update: null,
   translating: null,
   translate: async (id, language) => {
     if (get().translating) {
@@ -127,6 +131,8 @@ export const useStore = create<Store>((set, get) => ({
       api.registerShortcuts().catch(() => [] as ShortcutResult[]),
     ]);
     set({ settings, appInfo, online: appInfo.online, providers, recording, jobs, registry, local, shortcutProblems: shortcuts.filter((r) => !r.ok) });
+    // A newer version may have been found before the page was ready.
+    cloud.updateStatus().then((update) => set({ update })).catch(() => {});
   },
   refreshProviders: async () => {
     try {

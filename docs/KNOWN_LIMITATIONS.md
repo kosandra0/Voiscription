@@ -1,5 +1,24 @@
 # Known limitations (v1.6.0)
 
+## Account, sync and updates (1.8.0)
+
+- Signing in, syncing, connecting accounts and two-step login are tested against a stand-in service and, for the database rules, with
+  made-up users. They have **not** been tried end to end with real accounts.
+- Recordings' audio is not synced, and recordings made on another PC are not shown here: only their names are kept in the account.
+- Statistics removed on one PC stay on the other PCs that already have them.
+- Confirmation and password emails: the free email sender of the account service reaches only a few addresses. A mail service has to be
+  set up before email sign-up works for everybody. Google, GitHub, Discord and Spotify do not need it.
+- Signing in with Spotify works only for the accounts listed in the Spotify developer app (at most 5). Google shows a warning until its
+  app is published.
+- The free plan of the account service pauses after 7 days without use and holds 500 MB.
+- Data in the account is not end-to-end encrypted.
+- Signing in with Spotify can fail with "Error getting user email from external provider" while the Spotify app is in development mode: the
+  Spotify account must be listed under User Management in the Spotify developer dashboard and needs an email address. Each way of signing in
+  writes what happened to `sign-in.log` in the log folder.
+- **Windows warning:** Windows SmartScreen may say that the publisher of the installer is unknown. The installer is not signed with a paid code
+  signing certificate, and a new program has no reputation yet. Download it only from the official Releases page. The source code is public.
+- Updating from 1.7.0 to 1.8.0 is done by hand; automatic updates work from 1.8.0 on.
+
 ## Not yet verified against the real provider services
 
 - **Verified in real use:** with Gemini: voice typing, translation while dictating, file transcription, and AI Enhancement of a
@@ -102,18 +121,18 @@ The app reports provider errors in plain language and never saves a fake result.
 ## Text insertion (voice typing)
 
 - Windows does not let a normal app type into an app running **as administrator** (UIPI). Turn on *Type into administrator
-  apps* to start Voiscrption as administrator; Windows asks you each time. Without it nothing is typed there, and the text
+  apps* to start Voiscription as administrator; Windows asks you each time. Without it nothing is typed there, and the text
   is copied to the clipboard if *Copy to clipboard if typing fails* is on.
-- Hold to talk does not work while an administrator app is in front, unless Voiscrption runs as administrator too. Windows
+- Hold to talk does not work while an administrator app is in front, unless Voiscription runs as administrator too. Windows
   hides the keys. The app says so; the start/stop shortcut still works.
-- While Voiscrption runs as administrator, files cannot be dragged into it from Explorer (use *Choose files*). Opening it
+- While Voiscription runs as administrator, files cannot be dragged into it from Explorer (use *Choose files*). Opening it
   a second time shows a message that points to its tray icon.
 - Password detection only recognises classic Windows password boxes (`ES_PASSWORD`). Password fields inside
   browsers and many modern apps cannot be detected. Don't dictate while a password field has focus.
 - Some programs (games, remote-desktop windows, some terminals) may ignore or reorder simulated Unicode keystrokes.
-- Text is typed only while the target window has focus. Voiscrption checks this immediately before typing. If you
-  click into Voiscrption's main window, it gives focus back to your app. Windows can refuse that request; in that
-  case nothing is typed and the text stays in Voiscrption (copy it from the Voice Typing page or the Library).
+- Text is typed only while the target window has focus. Voiscription checks this immediately before typing. If you
+  click into Voiscription's main window, it gives focus back to your app. Windows can refuse that request; in that
+  case nothing is typed and the text stays in Voiscription (copy it from the Voice Typing page or the Library).
 - While voice typing is active, the cancel key (`Esc`, or the one you chose) does not reach other apps.
 - **Words typed before the provider confirmed them:** after a pause of about 2 to 3 seconds without an answer, and when you cancel, the
   words recognised so far are typed. If the provider corrects them later, only new words are added; typed ones stay.
@@ -121,7 +140,7 @@ The app reports provider errors in plain language and never saves a fake result.
 - If a voice typing session ends with an error, nothing more is typed. Words already transcribed are kept in the
   library (if saving dictations is on) and, with *Copy to clipboard if typing fails* on, copied to the clipboard when
   some of them were not typed. A cancelled session is saved to the library.
-- When a provider drops the connection or is overloaded, Voiscrption reconnects several times and sends the audio that had
+- When a provider drops the connection or is overloaded, Voiscription reconnects several times and sends the audio that had
   no answer again (up to 60 seconds). If the provider stays unavailable, the session ends with the reason.
 
 ## Transcription
@@ -172,7 +191,7 @@ The app reports provider errors in plain language and never saves a fake result.
 - Windows only. Tested on Windows 10 Enterprise 22H2 (build 19045).
 - The installer is not code-signed, so Windows SmartScreen may warn on first run.
 - The app interface is English only. Transcription languages depend on the provider.
-- While you record a new shortcut in Settings, Voiscrption's own global shortcuts are paused, until the field loses
+- While you record a new shortcut in Settings, Voiscription's own global shortcuts are paused, until the field loses
   focus.
 - The floating widget is created the first time it is shown, so its very first appearance takes a moment longer.
 - **Translations in the Library** are made by the AI enhancement provider in parts. A part that fails stays in the original language,

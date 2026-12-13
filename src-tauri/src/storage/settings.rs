@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::db::{now_iso, Db};
 use crate::error::{AppError, AppResult};
 
-const SETTINGS_KEY: &str = "settings.v1";
+pub const SETTINGS_KEY: &str = "settings.v1";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -428,11 +428,19 @@ pub struct GeneralSettings {
     pub run_as_admin: bool,
     /// Count words, time, languages and apps for the Statistics page (numbers only, on this PC).
     pub statistics: bool,
+    /// Install a new version by itself when the app starts; off = only remind.
+    pub auto_update: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        GeneralSettings { close_to_tray: true, onboarding_done: false, run_as_admin: false, statistics: true }
+        GeneralSettings {
+            close_to_tray: true,
+            onboarding_done: false,
+            run_as_admin: false,
+            statistics: true,
+            auto_update: false,
+        }
     }
 }
 

@@ -27,6 +27,9 @@ pub enum AppError {
     Insertion(String),
     #[error("{0}")]
     Busy(String),
+    /// The account or the cloud storage.
+    #[error("{0}")]
+    Cloud(String),
     #[error("Operation cancelled")]
     Cancelled,
     #[error("{0}")]
@@ -48,6 +51,7 @@ impl AppError {
             AppError::Io(_) => "io",
             AppError::Insertion(_) => "insertion",
             AppError::Busy(_) => "busy",
+            AppError::Cloud(_) => "cloud",
             AppError::Cancelled => "cancelled",
             AppError::Internal(_) => "internal",
         }

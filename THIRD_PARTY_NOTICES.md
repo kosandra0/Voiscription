@@ -1,16 +1,16 @@
 # Third-party notices
 
-Voiscrption is built from the open-source components listed below. Each is used under its own license; the full license texts are in each project's repository (linked) and in the published source packages.
+Voiscription is built from the open-source components listed below. Each is used under its own license; the full license texts are in each project's repository (linked) and in the published source packages.
 
 This list was generated on 2026-12-12 and extended on 2026-12-13 from the project's lockfiles (`cargo metadata` for the Windows target, runtime dependencies only, and `node_modules` package manifests). Regenerate it whenever dependencies change.
 
 ## Not included: FFmpeg
 
-Voiscrption does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscrption runs it as a separate program (`ffmpeg.exe` / `ffprobe.exe`) to convert media files. FFmpeg's license (LGPL or GPL, depending on how your build was configured) applies to that FFmpeg build, not to Voiscrption.
+Voiscription does **not** ship FFmpeg. If you install FFmpeg yourself, Voiscription runs it as a separate program (`ffmpeg.exe` / `ffprobe.exe`) to convert media files. FFmpeg's license (LGPL or GPL, depending on how your build was configured) applies to that FFmpeg build, not to Voiscription.
 
 ## Downloaded on request: Vosk speech engine and models
 
-These files are **not** part of the installer. Voiscrption downloads them from the Vosk project only after you confirm.
+These files are **not** part of the installer. Voiscription downloads them from the Vosk project only after you confirm.
 
 - **Vosk 0.3.45** (Windows 64-bit library and the MinGW runtime libraries shipped with it), Alpha Cephei Inc., Apache License 2.0: https://github.com/alphacep/vosk-api. The GCC runtime libraries are under the GPL with the GCC Runtime Library Exception.
 - **Models** (28), Apache License 2.0 unless noted, as stated on https://alphacephei.com/vosk/models: `vosk-model-small-ar-tn-0.1-linto`, `vosk-model-small-ca-0.4`, `vosk-model-small-cn-0.22`, `vosk-model-small-cs-0.4-rhasspy` (MIT), `vosk-model-small-de-0.15`, `vosk-model-small-en-in-0.4`, `vosk-model-small-en-us-0.15`, `vosk-model-small-eo-0.42`, `vosk-model-small-es-0.42`, `vosk-model-small-fa-0.42`, `vosk-model-small-fr-0.22`, `vosk-model-small-gu-0.42`, `vosk-model-small-hi-0.22`, `vosk-model-small-it-0.22`, `vosk-model-small-ja-0.22`, `vosk-model-small-ka-0.42`, `vosk-model-small-ko-0.22`, `vosk-model-small-ky-0.42`, `vosk-model-small-kz-0.42`, `vosk-model-small-nl-0.22`, `vosk-model-small-pl-0.22`, `vosk-model-small-pt-0.3`, `vosk-model-small-ru-0.22`, `vosk-model-small-te-0.42`, `vosk-model-small-tg-0.22`, `vosk-model-small-tr-0.3`, `vosk-model-small-uz-0.22`, `vosk-model-small-vn-0.4`

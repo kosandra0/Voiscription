@@ -221,10 +221,10 @@ export function LearnedCard() {
       id="learning"
       title={
         <>
-          <GraduationCap size={17} aria-hidden /> What Voiscrption has learned from you
+          <GraduationCap size={17} aria-hidden /> What Voiscription has learned from you
         </>
       }
-      description="Correct a misheard word in the Library: Voiscrption remembers it. It also notes the names and languages you use often. This stays on this PC; a short list goes along with your speech or text to the provider you chose, so that it understands you better."
+      description="Correct a misheard word in the Library: Voiscription remembers it. It also notes the names and languages you use often. This stays on this PC; a short list goes along with your speech or text to the provider you chose, so that it understands you better."
       actions={
         empty ? null : (
           <Button

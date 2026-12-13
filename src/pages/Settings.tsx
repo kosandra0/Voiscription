@@ -4,6 +4,7 @@ import { AudioLines, Mic, Play, RefreshCw, Square } from "lucide-react";
 import { api, errorMessage, type AppSettings, type FfmpegStatus, type NoisePreview, type Theme, type TitleBar } from "../lib/tauri";
 import { useInputDevices } from "../lib/devices";
 import { ACCENTS, THEMES } from "../lib/themes";
+import { cloud } from "../lib/cloud";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Field, LevelMeter, PageHeader, Segmented, Select, Toggle } from "../components/ui";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
@@ -365,6 +366,32 @@ function AppearanceCard() {
   );
 }
 
+function CheckForUpdate() {
+  const toast = useStore((s) => s.toast);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="row">
+      <Button
+        size="sm"
+        busy={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            const r = await cloud.checkUpdate();
+            useStore.setState({ update: r });
+            if (!r.available) toast("success", "You have the latest version.");
+          } catch (e) {
+            toast("error", errorMessage(e));
+          }
+          setBusy(false);
+        }}
+      >
+        Check for updates
+      </Button>
+    </div>
+  );
+}
+
 export default function Settings() {
   const settings = useStore((s) => s.settings)!;
   const appInfo = useStore((s) => s.appInfo);
@@ -426,7 +453,7 @@ export default function Settings() {
 
       <Card title="Media (FFmpeg)" id="media" actions={ffmpeg ? ffmpeg.found ? <Badge tone="good">Found</Badge> : <Badge tone="warn">Not found</Badge> : null}>
         <p className="muted">
-          FFmpeg converts MP3, M4A, MP4 and other formats. It is not included with Voiscrption. WAV files and your own recordings work without it.
+          FFmpeg converts MP3, M4A, MP4 and other formats. It is not included with Voiscription. WAV files and your own recordings work without it.
         </p>
         {ffmpeg?.found && (
           <p className="hint mono">
@@ -497,12 +524,19 @@ export default function Settings() {
           checked={settings.general.closeToTray}
           onChange={(v) => update((s) => void (s.general.closeToTray = v))}
         />
+        <Toggle
+          label="Update automatically"
+          hint="Installs a new version when the app starts. Off: the app only reminds you."
+          checked={settings.general.autoUpdate}
+          onChange={(v) => update((s) => void (s.general.autoUpdate = v))}
+        />
+        <CheckForUpdate />
         <p className="hint">
           Data folder: <span className="mono">{appInfo?.dataDir}</span>
           <br />
           Logs (no transcript text, no keys): <span className="mono">{appInfo?.logDir}</span>
         </p>
-        <p className="hint">Voiscrption {appInfo?.version}</p>
+        <p className="hint">Voiscription {appInfo?.version}</p>
       </Card>
     </div>
   );

@@ -1,6 +1,7 @@
-//! Voiscrption: voice typing and AI transcription for Windows.
+//! Voiscription: voice typing and AI transcription for Windows.
 
 pub mod audio;
+pub mod cloud;
 pub mod commands;
 pub mod error;
 pub mod events;
@@ -52,12 +53,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(hotkeys::HotkeyRegistry::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let paths = AppPaths::resolve(&handle)?;
             logging::init(paths.log_dir.clone());
-            tracing::info!("Voiscrption {} starting", env!("CARGO_PKG_VERSION"));
+            tracing::info!("Voiscription {} starting", env!("CARGO_PKG_VERSION"));
             paths::clean_stale_job_dirs(&paths.temp_jobs_dir);
             transcription::local::SpeechDir(paths.speech_dir.clone()).clean_tmp();
             let db = Db::open(&paths.db_file)?;
@@ -98,10 +101,12 @@ pub fn run() {
                 low_resource: AtomicBool::new(low),
                 main_hidden: AtomicBool::new(false),
             });
+            app.manage(cloud::service::CloudState::new(&app.config().identifier));
             // Before the UI lists recordings: finish any left as .partial.wav by a crash (header rewrite only).
             recording::recover_interrupted(&handle.state::<AppState>());
             handle.state::<AppState>().jobs.start_worker(handle.clone());
             network::watch(handle.clone());
+            cloud::service::start(handle.clone());
             let results = hotkeys::apply(&handle, &shortcuts, ptt);
             for r in results.iter().filter(|r| !r.ok) {
                 tracing::warn!("shortcut {} not registered: {:?}", r.action, r.error);
@@ -246,16 +251,45 @@ pub fn run() {
             commands::library::accept_enhanced,
             commands::library::enhance_text,
             commands::library::export_transcript,
+            commands::cloud::cloud_status,
+            commands::cloud::cloud_sign_in,
+            commands::cloud::cloud_sign_up,
+            commands::cloud::cloud_provider_sign_in,
+            commands::cloud::cloud_cancel,
+            commands::cloud::cloud_forgot_password,
+            commands::cloud::cloud_set_password,
+            commands::cloud::cloud_sign_out,
+            commands::cloud::cloud_enter_code,
+            commands::cloud::cloud_start_two_step,
+            commands::cloud::cloud_confirm_two_step,
+            commands::cloud::cloud_stop_two_step,
+            commands::cloud::cloud_enable_sync,
+            commands::cloud::cloud_disable_sync,
+            commands::cloud::cloud_sync_now,
+            commands::cloud::cloud_connect_provider,
+            commands::cloud::cloud_connect_email,
+            commands::cloud::cloud_connect_code,
+            commands::cloud::cloud_connect_choose,
+            commands::cloud::cloud_connect_cancel,
+            commands::cloud::cloud_disconnect,
+            commands::cloud::cloud_download,
+            commands::cloud::cloud_delete_data,
+            commands::cloud::cloud_delete_account,
+            commands::cloud::update_status,
+            commands::cloud::check_update,
+            commands::cloud::install_update,
+            commands::cloud::remind_update_later,
+            commands::cloud::open_update_page,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Voiscrption");
+        .expect("error while running Voiscription");
 }
 
 /// The main window. With its own frame it is transparent, so that the page can round its corners; the page also draws
 /// the title bar then.
 fn build_main(app: &AppHandle, own_frame: bool) -> tauri::Result<()> {
     let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("Voiscrption")
+        .title("Voiscription")
         .inner_size(1180.0, 760.0)
         .min_inner_size(860.0, 560.0)
         .center()
@@ -417,6 +451,6 @@ pub async fn shutdown(app: &AppHandle) {
     while busy() && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    tracing::info!("Voiscrption exiting");
+    tracing::info!("Voiscription exiting");
     app.exit(0);
 }

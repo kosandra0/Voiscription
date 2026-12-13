@@ -76,7 +76,7 @@ fn markdown(t: &TranscriptDetail) -> String {
         s.push_str(&format!("- **Language:** {l}\n"));
     }
     if t.selected_text_version == "enhanced" {
-        s.push_str("- **Version:** AI-enhanced (original kept in Voiscrption)\n");
+        s.push_str("- **Version:** AI-enhanced (original kept in Voiscription)\n");
     }
     s.push_str("\n---\n\n");
     s.push_str(t.selected_text().trim());

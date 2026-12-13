@@ -13,8 +13,8 @@
   They never contain transcript text, audio or API keys. Provider error messages are scrubbed of anything that
   looks like a key before they are shown or logged.
 - **Language labels:** worked out on your PC from the text when the provider does not name the language.
-- **What Voiscrption learned:** pairs of misheard and meant words, names and languages you use often, in the same database. You
-  can see, delete and switch this off under *What Voiscrption has learned from you*.
+- **What Voiscription learned:** pairs of misheard and meant words, names and languages you use often, in the same database. You
+  can see, delete and switch this off under *What Voiscription has learned from you*.
 - **Transcription speed** per model, for the time estimate. Numbers only.
 - **Statistics:** for each dictation and transcript the date, number of words, duration, languages, provider and the name of the
   app the text was typed into (for example "Google Chrome"). Never the words, the window title or the address of a page. You can
@@ -32,10 +32,29 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 - The Cloudflare **account ID** is part of the address of every request. It is not a secret and is kept in the settings.
 - Never written to the database, settings, logs or exports. The interface only learns whether a key exists.
 - Sent only to the provider it belongs to, over HTTPS/WSS, using Windows' TLS stack (SChannel).
-- **ChatGPT sign-in:** you sign in on OpenAI's page in your browser; the app never sees the password. Voiscrption keeps a renewable
+- **ChatGPT sign-in:** you sign in on OpenAI's page in your browser; the app never sees the password. Voiscription keeps a renewable
   sign-in token and a random number for this PC in Windows Credential Manager (`Voiscrption/sign-in/chatgpt/…`). Short-lived access
   tokens stay in memory. **Sign out** deletes the token and tells OpenAI to end it.
 - **Remove key** deletes the credential. Choices that depended on it are cleared.
+
+## Account and cloud sync (optional, 1.8.0)
+
+Nothing about an account happens unless you sign in, and nothing of your data is sent until you turn **Sync with my account** on.
+The account service is Supabase (database in Mumbai, India).
+
+- **Sent when sync is on:** transcripts with their timed parts and translations; statistics; the list of recordings (names, lengths,
+  sizes, dates); settings such as theme, languages, custom words and how text is corrected.
+- **Never sent:** API keys and the ChatGPT sign-in, audio, file and folder paths, logs, microphone and shortcut settings, the choice of
+  AI services.
+- **Sign-in:** with email and password, Google, GitHub, Discord or Spotify, in your browser. The session is kept in Windows Credential
+  Manager; the interface never sees it. Passwords are not stored by the app.
+- **Who can read it:** each account reaches only its own rows (row level security). With two-step login on, a sign-in without the code
+  reaches nothing. The owner of the service can see the database, as with any online service; data is not end-to-end encrypted.
+- **Connecting accounts:** when two accounts both hold data you choose which stays; a copy of the other is first written to the
+  `backups` folder next to the database.
+- **Removing it:** *Cloud > Your data* downloads a copy, deletes the stored data, or deletes the account.
+- **New versions:** the app asks GitHub once a day for the latest release. Nothing about you or your PC is sent. It installs by itself
+  only if you turn *Update automatically* on; the download is checked against a signature.
 
 ## What is sent to providers, and when
 
@@ -52,7 +71,7 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 | Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Languages, custom words and learned words. With translation, correction or English letters on, the finished text is sent once more, to the same provider or to the one under *Correct and translate with*. With *Tell speakers apart* and Gemini, a few seconds of each voice from earlier parts go along with every further part. The voice samples are kept in memory for the job only. | The file provider you chose (Gemini, OpenAI, Qwen, Groq, Cloudflare or Hugging Face). Nobody, with an offline model |
 | Continue with ChatGPT | The name of the app, a random number for this PC and the permissions it asks for. | OpenAI |
 | Translate in the Library | The text of the transcript version you chose. Never audio. | The AI enhancement provider you chose |
-| Check of the internet connection | Nothing. Voiscrption asks Windows. | – |
+| Check of the internet connection | Nothing. Voiscription asks Windows. | – |
 | AI enhancement | Only the text shown in the "Original" box the chosen instruction, and a short list of learned words. Never audio. | The enhancement provider you chose (Claude, OpenAI, ChatGPT plan, Gemini, Qwen, Groq, OpenRouter, Cloudflare or Hugging Face) |
 
 Nothing is uploaded in the background. Audio is not sent while the app is idle, while you record in the Studio, or
@@ -65,9 +84,9 @@ Each provider's own data-use and retention policy applies to what you send them.
 with the provider. Google states that content sent on the Gemini API's free tier is used to improve its products, and that
 content on the paid tier is not (read 2026-12-12). OpenRouter passes text, and Hugging Face text and audio, to the model's host, which has its own policy.
 
-Voiscrption does not use chat subscriptions of Claude or Gemini: Anthropic does not permit other apps to offer a sign-in with a Claude plan
+Voiscription does not use chat subscriptions of Claude or Gemini: Anthropic does not permit other apps to offer a sign-in with a Claude plan
 (https://code.claude.com/docs/en/legal-and-compliance, read 2026-12-12), and a Gemini app plan does not include API access. A ChatGPT plan can be used for
-text through OpenAI's official sign-in, which does not allow audio. Voiscrption never automates the websites of these services and cannot see your chats.
+text through OpenAI's official sign-in, which does not allow audio. Voiscription never automates the websites of these services and cannot see your chats.
 
 ## Provider details used by v1.6.0
 
@@ -81,7 +100,7 @@ has been exercised with real accounts.
   - Parts are at most 10 minutes of 16 kHz mono 16-bit audio, about 19 MB, under OpenAI's 25 MB file limit.
 - Live transcription: `wss://api.openai.com/v1/realtime?intent=transcription`.
   - Transcription session with `audio/pcm` at 24 kHz, model `gpt-live-transcribe`, server turn detection off.
-  - Voiscrption detects pauses locally and commits each phrase itself.
+  - Voiscription detects pauses locally and commits each phrase itself.
 - Enhancement: `POST /v1/responses`.
 - ChatGPT plan: OAuth sign-in at `auth.openai.com` (PKCE, answer to `127.0.0.1` on this PC), then `GET /v1/models` and
   `POST /v1/responses` with `store: false`.
@@ -91,7 +110,7 @@ has been exercised with real accounts.
   (`…GenerativeService.BidiGenerateContent`).
   - The key is passed as the `key` query parameter.
   - Model `gemini-transcribe-live-1`, input transcription in verbatim mode, 16 kHz PCM.
-  - Voiscrption detects pauses itself (`automaticActivityDetection.disabled`) and sends `activityStart` and `activityEnd` around each
+  - Voiscription detects pauses itself (`automaticActivityDetection.disabled`) and sends `activityStart` and `activityEnd` around each
     phrase. Sound that comes while a phrase is being finished is kept and sent with the next one.
   - Supports session resumption when the server sends `goAway`. After an error it reconnects and resends unanswered audio.
 - Second hearing of a phrase, when another provider writes: `gemini-transcribe-1` (up to 200 phrases a day), then `gemini-3.5-flash-lite`.

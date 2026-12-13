@@ -12,7 +12,7 @@ pub struct SystemInfo {
     pub logical_cpus: usize,
     /// True when automatic low-resource mode should switch on (RAM at/below ~4 GB or little free memory).
     pub low_resource_recommended: bool,
-    /// Voiscrption itself runs as administrator.
+    /// Voiscription itself runs as administrator.
     pub elevated: bool,
 }
 
@@ -69,7 +69,7 @@ pub fn relaunch_elevated() -> AppResult<()> {
         Err(if GetLastError() == ERROR_CANCELLED {
             AppError::Validation("Administrator access was not allowed, so nothing changed.".into())
         } else {
-            AppError::Io("Windows could not start Voiscrption as administrator.".into())
+            AppError::Io("Windows could not start Voiscription as administrator.".into())
         })
     }
 }
@@ -79,7 +79,7 @@ pub fn relaunch_elevated() -> AppResult<()> {
     Err(AppError::Validation("Only available on Windows.".into()))
 }
 
-/// Before anything starts: waits for the copy this one replaces, and returns false when Voiscrption already runs as
+/// Before anything starts: waits for the copy this one replaces, and returns false when Voiscription already runs as
 /// administrator and this normal copy could not reach it (two copies must never share the database).
 #[cfg(windows)]
 pub fn may_start(identifier: &str) -> bool {
@@ -103,8 +103,8 @@ pub fn may_start(identifier: &str) -> bool {
         if hwnd.is_null() || !crate::insertion::blocked_by_elevation(crate::insertion::WindowTarget(hwnd as isize)) {
             return true;
         }
-        let text = wide("Voiscrption is already running as administrator. Open it from its icon next to the clock.");
-        let title = wide("Voiscrption");
+        let text = wide("Voiscription is already running as administrator. Open it from its icon next to the clock.");
+        let title = wide("Voiscription");
         MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
         false
     }

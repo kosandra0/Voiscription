@@ -42,7 +42,7 @@ function TrayMenu() {
   const { active, widget } = view.state;
   const { shortcuts } = view.settings.voice;
   const items = [
-    { id: "show", label: "Open Voiscrption", icon: AppWindow, keys: "" },
+    { id: "show", label: "Open Voiscription", icon: AppWindow, keys: "" },
     { id: "toggle", label: active ? "Stop voice typing" : "Start voice typing", icon: active ? Square : Mic, keys: shortcuts.toggle },
     { id: "widget", label: widget ? "Hide the widget" : "Show the widget", icon: widget ? EyeOff : Eye, keys: shortcuts.widget },
     null,
@@ -57,7 +57,7 @@ function TrayMenu() {
     <div
       className="tray-menu"
       role="menu"
-      aria-label="Voiscrption"
+      aria-label="Voiscription"
       tabIndex={-1}
       ref={ref}
       onKeyDown={(e) => {

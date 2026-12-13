@@ -364,7 +364,7 @@ pub static PROVIDERS: &[Provider] = &[
         auth: AuthMethod::Account,
         capabilities: &[TextEnhancement],
         pricing: PricingClass::Plan,
-        pricing_note: "Uses the limits of your own ChatGPT plan, which you share with ChatGPT itself. Voiscrption charges nothing. OpenAI names the Go, Plus, Pro and Business plans.",
+        pricing_note: "Uses the limits of your own ChatGPT plan, which you share with ChatGPT itself. Voiscription charges nothing. OpenAI names the Go, Plus, Pro and Business plans.",
         checked: CHECKED,
         data_note: "Text (never audio) is sent to OpenAI where you chose it for correcting or translating. The app cannot see your ChatGPT conversations.",
         setup: "Your browser opens OpenAI's sign-in page. The app never sees your password, and the sign-in is kept in Windows Credential Manager. This is a preview by OpenAI, and OpenAI does not allow audio with it: turning speech into text needs Gemini, an offline model or an OpenAI API key. Your plan can then correct and translate that text, under \"Correct and translate with\" on the Voice Typing and Transcribe Files pages.",

@@ -15,6 +15,44 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.8.1",
+    build: 18,
+    date: "2026-12-13",
+    title: "The name Voiscription, a password for your account, and a sign-in log",
+    added: [
+      "Password, under Cloud: save a password for your account, so that its email address also signs in, without Google, GitHub, Discord or Spotify. The same box changes it later.",
+      "A sign-in log: the file sign-in.log in the log folder says what happened with each way of signing in, and why it failed. It holds no passwords, codes or email addresses.",
+    ],
+    improved: [
+      "The app is called Voiscription everywhere now: the window, the menu next to the clock, the installer and the authenticator app. Your data, settings and saved keys are unchanged.",
+      "Connecting an email account says plainly that its email and password stop working afterwards, and points to the new Password box.",
+      "When Spotify or another service does not hand over an email address, the message now says what to check.",
+    ],
+    known: [
+      "Signing in with Spotify can fail while the Spotify app is in development mode, unless your Spotify account is added under User Management in the Spotify developer dashboard.",
+      "Windows may say that the publisher of the installer is unknown, because it is not signed with a paid certificate. Download it only from the official Releases page.",
+    ],
+  },
+  {
+    version: "1.8.0",
+    build: 17,
+    date: "2026-12-13",
+    title: "Accounts, cloud sync, two-step login and a reminder about new versions",
+    added: [
+      "Cloud, in the menu: sign in with email, Google, GitHub, Discord or Spotify. An account is optional; the app works fully without one.",
+      "Sync: turn it on to keep transcripts, translations, statistics and settings such as the theme and languages the same on every PC where you sign in.",
+      "Connect several sign-ins to one account. If another account already has data of its own, you choose which data to keep; a copy of the other is saved on your PC first.",
+      "Two-step login with Google Authenticator or a similar app.",
+      "Download a copy of your cloud data, delete it, or delete your account.",
+      "A reminder when a newer version is available. In Settings you can choose to update automatically instead.",
+    ],
+    known: [
+      "Recordings stay on this PC. Only their names and lengths are kept in the account.",
+      "Confirmation and password emails may not reach every address yet. Signing in with Google, GitHub, Discord or Spotify does not need them.",
+      "Signing in, syncing and connecting accounts have been tested with a stand-in service; try them with your own account and report what does not work.",
+    ],
+  },
+  {
     version: "1.7.0",
     build: 16,
     date: "2026-12-13",
@@ -119,7 +157,7 @@ export const RELEASES: Release[] = [
       "Pages and the sidebar glide into place, also on slower PCs. Only the graphics card works for it.",
     ],
     fixed: [
-      "The yellow message \"Smart formatting pauses for a minute\" came again and again when a model reached its limit. Voiscrption now remembers which model is at its limit, uses another one, and tells you at most once an hour.",
+      "The yellow message \"Smart formatting pauses for a minute\" came again and again when a model reached its limit. Voiscription now remembers which model is at its limit, uses another one, and tells you at most once an hour.",
       "The widget could stay at \"Connecting\" and show no time when it opened for the first time.",
       "While finishing, words shown in the widget were sometimes not typed.",
       "The right-click menu of the built-in browser (Back, Refresh, Save as, Print) is gone.",
@@ -137,13 +175,13 @@ export const RELEASES: Release[] = [
     title: "Glass design, speakers in recordings, statistics and changes while you speak",
     added: [
       "Change your mind while you speak: original script or English letters, translation and correction now switch at once, also for the sentence you are speaking. No need to stop and start again.",
-      "Speakers: recordings of meetings, interviews and calls are written as \"Speaker 1: …\", \"Speaker 2: …\", with Gemini. Voiscrption carries voice samples through a long file, so the same person keeps the same number. You can put in the real names in the Library.",
+      "Speakers: recordings of meetings, interviews and calls are written as \"Speaker 1: …\", \"Speaker 2: …\", with Gemini. Voiscription carries voice samples through a long file, so the same person keeps the same number. You can put in the real names in the Library.",
       "Listen again before writing: with Gemini, the text model hears each phrase as well as reading it. It finds misheard words, keeps Hindi and other languages as you said them, and follows your tone and accent. This uses more of your Gemini limits and can be turned off.",
       "Statistics: a page of its own with words, time, speed, languages and the apps you dictate into, by name. Only numbers are kept, on this PC, and you can delete them.",
       "Nine glass themes: Midnight, Lagoon, Dusk, Forest, Rosewood, Ember, Daylight, Mist and Blossom. Each has its own accent colour, or choose another one.",
       "Window buttons in five styles: Windows, traffic lights, glass pill, minimal, or the original Windows bar.",
       "Rounded corners for the window itself, from 0 to 24 px.",
-      "A button next to the logo collapses the sidebar to its icons, for more room. Voiscrption remembers it.",
+      "A button next to the logo collapses the sidebar to its icons, for more room. Voiscription remembers it.",
     ],
     improved: [
       "If you pause in the middle of a sentence and go on, the sentence goes on too: the full stop that was typed too early is taken back, if you have not touched the keyboard or mouse since.",
@@ -154,7 +192,7 @@ export const RELEASES: Release[] = [
     fixed: [
       "Recordings could lose moments of sound on a busy PC, with the message \"The computer could not keep up for a moment\". The microphone now has much more room, so short delays no longer cost sound.",
       "Lists and the player for recordings have the colours of the theme.",
-      "The page \"Voiscrption could not start\" could appear while Windows was still asking for administrator rights.",
+      "The page \"Voiscription could not start\" could appear while Windows was still asking for administrator rights.",
     ],
     known: [
       "Speakers, listening again and your own instructions were tested with simulated answers only, not yet with a real account.",
@@ -170,9 +208,9 @@ export const RELEASES: Release[] = [
     added: [
       "Translator: speak in your own language and have the text written in another one. Choose from 58 languages under \"Translate into\" on the Voice Typing page, or for files on the Transcribe Files page. The Library keeps the original too.",
       "Write in English letters: choose \"English letters\" to get \"Main abhi so raha hun\" instead of Devanagari. It works for Hindi, Bengali, Odia, Marathi and every other language.",
-      "Full grammar correction: Voiscrption writes what you meant in correct sentences, in any language. Choose \"Small fixes\" to keep your own wording.",
+      "Full grammar correction: Voiscription writes what you meant in correct sentences, in any language. Choose \"Small fixes\" to keep your own wording.",
       "Misheard words are corrected from the sentence around them.",
-      "Voiscrption learns from you. Correct a misheard word in the Library and it remembers it. It also learns the names and languages you use often. You can see, change and forget everything it learned.",
+      "Voiscription learns from you. Correct a misheard word in the Library and it remembers it. It also learns the names and languages you use often. You can see, change and forget everything it learned.",
       "Voice typing stops by itself after 2 minutes without speech. You can change the time or turn this off.",
       "Files show about how much time is left, once a model has finished its first part. Files in the queue are now at the top of the page.",
       "AI Enhancement: correct grammar and misheard words, translate, write in English letters or in the original script.",
@@ -199,7 +237,7 @@ export const RELEASES: Release[] = [
     build: 9,
     date: "2026-12-12",
     title: "New app icon",
-    improved: ["Voiscrption has a new logo: in the app, the taskbar, the system tray and the installer."],
+    improved: ["Voiscription has a new logo: in the app, the taskbar, the system tray and the installer."],
   },
   {
     version: "1.1.0",
@@ -209,9 +247,9 @@ export const RELEASES: Release[] = [
     added: [
       "Offline voice typing and file transcription on this PC. No account and no API key: download a speech model for your language once (most are 30 to 60 MB, plus a 14 MB engine the first time). 28 models: English (India), English (US), Hindi and 25 more languages.",
       "Smart formatting for cloud voice typing: each phrase gets punctuation, quotation marks around what somebody says, and small grammar fixes before it is typed. If the result is slow or is not the same phrase, your words are typed as recognised. You can turn it off.",
-      "Type into administrator apps, such as an administrator PowerShell: an option that starts Voiscrption as administrator. Windows asks you each time.",
+      "Type into administrator apps, such as an administrator PowerShell: an option that starts Voiscription as administrator. Windows asks you each time.",
       "The Library shows which languages each transcript is in.",
-      "Choose where your words go: the selected text box in any app, or Voiscrption only. It is on the Voice Typing page and in Settings.",
+      "Choose where your words go: the selected text box in any app, or Voiscription only. It is on the Voice Typing page and in Settings.",
       "Your own shortcuts can be set on the Voice Typing page too, not only in Settings.",
       "Three more cloud providers: Groq for files and text, Qwen Cloud for voice typing, files and text, and OpenRouter for text, including its free models.",
       "AI Providers & Models page with search, filters, cost labels, a model picker and links to each provider's official pages.",
@@ -227,8 +265,8 @@ export const RELEASES: Release[] = [
       "You can name several expected languages, for example Hindi and English, so that switching while you speak is followed better.",
       "Lighter in the background: windows hidden in the tray stop drawing and give memory back to Windows, and live text no longer redraws the whole page.",
       "Everything you dictate is saved to the library, also when you cancel or a session stops because of a problem. You can turn this off.",
-      "Voice typing that starts from the Voiscrption window follows you: click into a text box and your words are typed there.",
-      "If Windows blocks typing into an administrator app, Voiscrption says so and copies the text for you when you stop.",
+      "Voice typing that starts from the Voiscription window follows you: click into a text box and your words are typed there.",
+      "If Windows blocks typing into an administrator app, Voiscription says so and copies the text for you when you stop.",
       "Voice typing reconnects when the provider ends a connection that has reached its time limit.",
       "Corner radius has a live preview, its value beside the slider and its own Reset button.",
       "Violet is the accent colour for new installations. Your saved colour does not change.",

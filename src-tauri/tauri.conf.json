@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Voiscrption",
-  "version": "1.7.0",
+  "productName": "Voiscription",
+  "mainBinaryName": "voiscription",
+  "version": "1.8.1",
   "identifier": "com.voiscrption.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -20,8 +21,16 @@
       }
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkzQ0YzODkyODcxMzFDOEIKUldTTEhCT0hrampQa3lOMVREVFJ2eGU1ZjN4bENaVXhSSHRUWTdJR0J0Z09zekZFUHZDZDNqMDAK",
+      "endpoints": ["https://github.com/kosandra0/Voiscription/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
@@ -30,7 +39,7 @@
       "icons/icon.ico"
     ],
     "shortDescription": "Voice typing and AI transcription",
-    "longDescription": "Voiscrption: system-wide voice typing, recording studio and media transcription using your own OpenAI / Gemini keys, with optional Claude, Gemini or OpenAI text enhancement.",
+    "longDescription": "Voiscription: system-wide voice typing, recording studio and media transcription using your own OpenAI / Gemini keys, with optional Claude, Gemini or OpenAI text enhancement.",
     "category": "Productivity",
     "windows": {
       "nsis": {

@@ -52,7 +52,7 @@ export default function Guide() {
   const jump = (id: string) => document.getElementById(`guide-${id}`)?.scrollIntoView({ block: "start" });
   return (
     <div className="page">
-      <PageHeader title="Guide" subtitle="How to use Voiscrption, from the first sentence to every setting." />
+      <PageHeader title="Guide" subtitle="How to use Voiscription, from the first sentence to every setting." />
       <div className="guide">
         <nav className="guide-nav" aria-label="Guide contents">
           <label className="input-icon">
