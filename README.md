@@ -1,6 +1,6 @@
-<p align="center"><img src="app-icon.png" width="160" alt="Voiscrption logo"></p>
-
 # Voiscrption
+
+<p align="center"><img src="app-icon.png" width="160" alt="Voiscrption logo"></p>
 
 Voice typing and AI transcription for Windows. Speak in any app and your words are typed where your cursor is.
 Record audio, transcribe audio and video files, and clean up transcripts with AI. Transcribe offline on your PC without
