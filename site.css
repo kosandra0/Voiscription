@@ -1,0 +1,86 @@
+:root {
+  --paper: #fbf5ee;
+  --ink: #2b1620;
+  --wine: #6a1134;
+  --line: #e6d5c5;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1d1016;
+    --ink: #f3e6da;
+    --wine: #e7a3b9;
+    --line: #47303b;
+  }
+}
+
+body {
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 3rem 1.25rem 2rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.65 "Segoe UI", system-ui, sans-serif;
+}
+
+h1,
+h2 {
+  color: var(--wine);
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: 2.5rem;
+  margin: 1rem 0 0.5rem;
+}
+
+h2 {
+  font-size: 1.35rem;
+  margin: 2.25rem 0 0.5rem;
+}
+
+.lead {
+  font-size: 1.2rem;
+}
+
+a {
+  color: var(--wine);
+}
+
+a:focus-visible {
+  outline: 3px solid var(--wine);
+  outline-offset: 2px;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.6rem 1.25rem;
+  border: 2px solid var(--wine);
+  border-radius: 0.6rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
