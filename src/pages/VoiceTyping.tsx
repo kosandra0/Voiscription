@@ -1,6 +1,7 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Activity, Copy, Keyboard, Mic, RotateCcw, ShieldCheck, Square, X } from "lucide-react";
-import { api, errorMessage, type InputDevice, type LatencyMetrics } from "../lib/tauri";
+import { Activity, Copy, Keyboard, Mic, Pause, Play, RotateCcw, ShieldCheck, Square, X } from "lucide-react";
+import { api, errorMessage, type LatencyMetrics } from "../lib/tauri";
+import { useInputDevices } from "../lib/devices";
 import { providerName } from "../lib/formatting";
 import { modelFor, taskState, usable } from "../lib/providerState";
 import { supports } from "../lib/catalogue";
@@ -63,12 +64,13 @@ export default function VoiceTyping() {
   const local = useStore((s) => s.local);
   const refreshProviders = useStore((s) => s.refreshProviders);
   const dictation = useStore((s) => s.dictation);
+  const paused = useStore((s) => s.dictationPaused);
   const update = useStore((s) => s.updateSettings);
   const toast = useStore((s) => s.toast);
   const go = useStore((s) => s.go);
   const [busy, setBusy] = useState(false);
   const [metrics, setMetrics] = useState<LatencyMetrics[]>([]);
-  const [devices, setDevices] = useState<InputDevice[] | null>(null);
+  const { devices } = useInputDevices();
 
   const state = dictation?.state ?? "idle";
   const active = ["connecting", "listening", "finishing"].includes(state);
@@ -91,9 +93,6 @@ export default function VoiceTyping() {
     // A finished session may have proved something about the provider.
     refreshProviders();
   }, [active, refreshProviders]);
-  useEffect(() => {
-    api.listInputDevices().then(setDevices).catch(() => setDevices([]));
-  }, []);
 
   const selectedId = settings.audio.inputDeviceId;
   const micName = active && dictation?.device
@@ -158,13 +157,13 @@ export default function VoiceTyping() {
             {active ? <Square size={30} fill="currentColor" /> : <Mic size={38} />}
           </button>
           <div className="mic-status">
-            <strong aria-live="polite">{!ready && state === "idle" ? "Not set up yet" : stateTitle(dictation)}</strong>
+            <strong aria-live="polite">{!ready && state === "idle" ? "Not set up yet" : paused && active ? "Paused" : stateTitle(dictation)}</strong>
             {state === "error" && dictation?.error ? (
               <span className="field-error" role="alert">
                 {dictation.error}
               </span>
             ) : (
-              <span className="muted">{!ready && state === "idle" ? "Choose a voice typing provider to start." : stateHint(dictation)}</span>
+              <span className="muted">{!ready && state === "idle" ? "Choose a voice typing provider to start." : paused && active ? "The microphone is not listened to. Press Go on to continue." : stateHint(dictation)}</span>
             )}
           </div>
           {failed && (
@@ -216,9 +215,16 @@ export default function VoiceTyping() {
             )}
           </div>
           {active && (
-            <Button variant="ghost" icon={<X size={16} />} onClick={() => api.cancelDictation().catch((e) => toast("error", errorMessage(e)))}>
-              {settings.voice.cancelTypes ? "End now and type what was recognised" : "Cancel without typing"}
-            </Button>
+            <div className="row" style={{ justifyContent: "center" }}>
+              {state !== "finishing" && (
+                <Button icon={paused ? <Play size={15} /> : <Pause size={15} />} title={paused ? undefined : "The microphone is not listened to until you go on"} onClick={() => api.pauseDictation(!paused).catch((e) => toast("error", errorMessage(e)))}>
+                  {paused ? "Go on" : "Pause"}
+                </Button>
+              )}
+              <Button variant="ghost" icon={<X size={16} />} onClick={() => api.cancelDictation().catch((e) => toast("error", errorMessage(e)))}>
+                {settings.voice.cancelTypes ? "End now and type what was recognised" : "Cancel without typing"}
+              </Button>
+            </div>
           )}
         </div>
 

@@ -39,7 +39,7 @@ export const GUIDE: Section[] = [
         points: [
           "Google Gemini (recommended). Most accurate, understands many languages in one sentence, has a free tier. Needs internet and a free API key.",
           "Offline, on this PC. Free, private, no account. Less accurate, one language per model, and no punctuation.",
-          "OpenAI, Qwen and Groq also work with an API key. OpenAI costs money for every minute.",
+          "OpenAI and Qwen also work for voice typing with an API key. For files there are Groq, Cloudflare and Hugging Face as well. OpenAI and Hugging Face cost money.",
         ],
         go: { page: "providers", label: "Open AI Providers" },
       },
@@ -87,8 +87,9 @@ export const GUIDE: Section[] = [
           "{toggle} starts and stops. When you stop, the last words are still finished and typed.",
           "{cancel} ends at once and types what has been recognised so far. Press it again to stop all waiting. It works only while voice typing runs, so other programs keep the key the rest of the time.",
           "Hold {talk} while you speak, and let go to finish. Turn this on with Enable hold-to-talk.",
+          "Pause stops listening without ending voice typing, for a telephone call perhaps. Go on continues. The button is in the widget and on the Voice Typing page.",
           "The microphone button on this page, the widget and the menu of the tray icon do the same.",
-          "Voice typing stops by itself after two minutes of silence. You can change that time.",
+          "Voice typing stops by itself after two minutes of silence, or after 15 minutes of pause. You can change the first time.",
         ],
         go: { page: "voice", label: "Open Voice Typing" },
       },
@@ -120,7 +121,7 @@ export const GUIDE: Section[] = [
           "After a phrase is recognised, a text model reads it and repairs it before it is typed. Full grammar writes correct sentences: \"yesterday I go to market\" becomes \"Yesterday I went to the market.\" Small fixes keeps your wording.",
         ],
         points: [
-          "Listen again before writing lets Gemini hear the phrase a second time. It finds more misheard words and uses more of your limit.",
+          "Listen again before writing lets Gemini hear the phrase a second time. It finds most misheard words and uses more of your limit. With a ChatGPT plan or Claude as the writer, only Gemini gets the sound; the writer compares both versions.",
           "Best quality first asks your chosen, stronger model before the quick one. Leave it off if the text arrives late.",
           "The words as they were recognised are always kept in the Library as Original.",
         ],
@@ -144,7 +145,7 @@ export const GUIDE: Section[] = [
         points: [
           "A small bar that stays on top and never takes the cursor away from your program. Show or hide it with {widget}.",
           "It shows the time, your words and the sound level. Drag it wherever you like.",
-          "Change its size, from 60 to 130 percent, on the Voice Typing page.",
+          "Change its size, from 60 to 130 percent, on the Voice Typing page. Small widget leaves out the words, so that it covers less.",
         ],
       },
       {
@@ -214,7 +215,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "Record yourself or a meeting",
-        steps: ["Open Recording Studio and press the record button.", "Pause and go on as you need. Stop when you are done.", "Press Transcribe beside the recording. When it is ready, the same place has a button that opens the text."],
+        steps: ["Open Recording Studio and press the record button.", "Pause and go on as you need. Stop when you are done.", "Press Transcribe beside the recording. When it is ready, the same place has a button that opens the text.", "To send a recording to somebody, save a copy as MP3 with the download button beside it."],
         text: ["It records the microphone, not the sound of the PC. Recordings are WAV files on your PC. If the PC stops during a recording, it is repaired at the next start. Ask people before you record them."],
         go: { page: "studio", label: "Open Recording Studio" },
       },
@@ -228,9 +229,11 @@ export const GUIDE: Section[] = [
       {
         title: "Find, read and correct",
         points: [
-          "Search looks through titles and texts. Use favourites and folders to keep order.",
-          "Click into the text to correct it, then save. If you correct a misheard word, Voiscrption remembers it and writes it correctly next time.",
+          "Search looks through titles and texts. Filter by date, provider and source; use favourites and folders to keep order.",
+          "Click into the text to correct it. Changes are saved by themselves. If you correct a misheard word, Voiscrption remembers it and writes it correctly next time.",
           "Original shows the words as they were recognised; the other version is the corrected one.",
+          "Play opens the recording or file behind the text. Under Timed segments, click a time to hear that place.",
+          "Transcribe again makes a new transcript with the provider chosen now. The old one stays.",
         ],
         go: { page: "library", label: "Open Library" },
       },
@@ -240,10 +243,15 @@ export const GUIDE: Section[] = [
         text: ["The provider chosen for AI Enhancement translates it. 58 languages are offered."],
       },
       {
+        title: "Read Hindi and other languages in English letters",
+        steps: ["Open the transcript.", "Press English letters above the text. The same words appear in English letters, not translated.", "For nicer spelling, press Improve with AI."],
+        text: ["Hindi, Bengali, Odia, Tamil and other Indian scripts are written on your PC at once. Arabic, Russian, Korean and others need the provider chosen for AI Enhancement."],
+      },
+      {
         title: "Export",
         points: [
-          "TXT and Markdown for every transcript and translation.",
-          "SRT and VTT subtitles when the provider gave the times: offline models, Groq, OpenAI Whisper and gemini-transcribe-1.",
+          "TXT and Markdown for every transcript, its English letters and every translation.",
+          "SRT and VTT subtitles when the provider gave the times: offline models, Groq, Cloudflare, OpenAI Whisper and gemini-transcribe-1. Choose Original or English letters first.",
         ],
       },
       {
@@ -303,6 +311,37 @@ export const GUIDE: Section[] = [
         ],
         steps: ["Create a key in the Claude Console and connect it under AI Providers.", "The models your key can use are then listed under Models.", "Choose Claude for Text enhancement, or under Correct and translate with."],
         go: { page: "providers", label: "Open AI Providers" },
+      },
+      {
+        title: "Use Cloudflare Workers AI",
+        text: ["Whisper for files and open text models, with a free amount every day: about 3.5 hours of audio. No live voice typing."],
+        steps: [
+          "Under AI Providers, find Cloudflare Workers AI, press Connect and then Get a key. Sign in or make a free account.",
+          "In the Cloudflare dashboard choose Use REST API. Create a Workers AI API token and copy it.",
+          "Copy the account ID from the same page.",
+          "Paste both into Voiscrption and press Save. The connection is tested without sending audio.",
+          "Choose Cloudflare for Files and recordings, or for Text enhancement.",
+        ],
+        go: { page: "providers", label: "Open AI Providers" },
+      },
+      {
+        title: "Use Hugging Face",
+        text: ["One token for many open models. A free account has no credit included, so you need a PRO account or credit."],
+        steps: [
+          "Under AI Providers, find Hugging Face, press Connect and then Get a key. The right permission is already chosen on that page.",
+          "Create the token, copy it, paste it into Voiscrption and press Save.",
+          "Choose Hugging Face for Files and recordings, or for Text enhancement.",
+        ],
+        go: { page: "providers", label: "Open AI Providers" },
+      },
+      {
+        title: "How much you can do for free with Gemini",
+        points: [
+          "Each model has its own limit, and the limit belongs to your key, not to the app. Every user has their own.",
+          "gemini-transcribe-1, for files: 300 requests a day. One request is up to 5 minutes of sound, so many hours of files a day fit. Voice typing uses up to 200 of them for the second hearing.",
+          "Google does not publish the free limits of the other models. Pro models have the smallest ones and can be used up after a few requests.",
+          "At a limit, a file goes on with the next model and voice typing with another one. The limits start again at midnight in California.",
+        ],
       },
       {
         title: "Change the model",
@@ -371,7 +410,7 @@ export const GUIDE: Section[] = [
     topics: [
       {
         title: "Nothing is recognised",
-        steps: ["Open Settings and test the microphone. The bar must move when you speak.", "Check Windows Settings > Privacy > Microphone: desktop apps need permission.", "Choose the right input device. A headset is often a second one.", "Open AI Providers and press Test connection."],
+        steps: ["Open Settings and test the microphone. The bar must move when you speak. If a stereo microphone stays quiet, try only its left or right side.", "Check Windows Settings > Privacy > Microphone: desktop apps need permission.", "Choose the right input device. A headset is often a second one.", "Open AI Providers and press Test connection."],
         go: { page: "settings", label: "Open Settings" },
       },
       {

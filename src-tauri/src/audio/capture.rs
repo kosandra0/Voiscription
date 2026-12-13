@@ -46,6 +46,8 @@ pub type ErrorFn = Arc<dyn Fn(String) + Send + Sync + 'static>;
 pub struct CaptureConfig {
     pub device_id: Option<String>,
     pub auto_fallback: bool,
+    /// Use only this channel of the microphone; none = all of them mixed.
+    pub side: Option<usize>,
     pub wav_path: Option<PathBuf>,
     pub stream: Option<StreamTarget>,
     pub level_interval_ms: u32,
@@ -90,18 +92,26 @@ pub fn start(cfg: CaptureConfig) -> AppResult<CaptureHandle> {
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<AppResult<CaptureInfo>>();
     let dropped = Arc::new(AtomicU64::new(0));
+    let lost = Arc::new(AtomicU64::new(0));
     let stream_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     let device_id = cfg.device_id.clone();
-    let auto_fallback = cfg.auto_fallback;
+    let (auto_fallback, side) = (cfg.auto_fallback, cfg.side);
     let dropped_cb = dropped.clone();
+    let lost_cb = lost.clone();
     let stream_error_cb = stream_error.clone();
     let on_error = cfg.on_error.clone();
     let stream_thread = std::thread::Builder::new()
         .name("audio-stream".into())
         .spawn(move || {
-            let built =
-                build_stream(device_id.as_deref(), auto_fallback, data_tx, dropped_cb, stream_error_cb, on_error);
+            let built = build_stream(
+                device_id.as_deref(),
+                (auto_fallback, side),
+                data_tx,
+                (dropped_cb, lost_cb),
+                stream_error_cb,
+                on_error,
+            );
             match built {
                 Ok((stream, info)) => {
                     if let Err(e) = stream.play() {
@@ -142,7 +152,7 @@ pub fn start(cfg: CaptureConfig) -> AppResult<CaptureHandle> {
         let rate = info.sample_rate;
         std::thread::Builder::new()
             .name("audio-worker".into())
-            .spawn(move || run_worker(cfg, rate, data_rx, paused, active_frames, dropped, stream_error))
+            .spawn(move || run_worker(cfg, rate, data_rx, paused, active_frames, (dropped, lost), stream_error))
             .map_err(|e| AppError::Audio(format!("could not start audio worker: {e}")))?
     };
 
@@ -200,9 +210,10 @@ impl Drop for CaptureHandle {
 
 fn build_stream(
     device_id: Option<&str>,
-    auto_fallback: bool,
+    (auto_fallback, side): (bool, Option<usize>),
     data_tx: SyncSender<Vec<f32>>,
-    dropped: Arc<AtomicU64>,
+    // Gaps, and microseconds of sound lost in them.
+    (dropped, lost): (Arc<AtomicU64>, Arc<AtomicU64>),
     stream_error: Arc<Mutex<Option<String>>>,
     on_error: Option<ErrorFn>,
 ) -> AppResult<(cpal::Stream, CaptureInfo)> {
@@ -249,14 +260,22 @@ fn build_stream(
             let open = |config: &cpal::StreamConfig| {
                 let tx = data_tx.clone();
                 let dropped = dropped.clone();
+                let lost = lost.clone();
+                let mut clock = Clock::default();
                 let mut first = true;
                 device.build_input_stream(
                     config.clone(),
-                    move |data: &[$t], _: &cpal::InputCallbackInfo| {
+                    move |data: &[$t], info: &cpal::InputCallbackInfo| {
                         if std::mem::take(&mut first) {
                             prefer_this_thread();
                         }
-                        push_mono::<$t>(data, channels, &tx, &dropped)
+                        let frames = (data.len() / usize::from(channels.max(1))) as u64;
+                        let at = info.timestamp().capture;
+                        let hole = clock.hole_us(at, frames, sample_rate);
+                        if hole > 0 {
+                            lost.fetch_add(hole, Ordering::Relaxed);
+                        }
+                        push_mono::<$t>(data, (channels, side), &tx, &dropped)
                     },
                     err_fn.clone(),
                     None,
@@ -284,6 +303,31 @@ fn build_stream(
     Ok((stream, CaptureInfo { device_name, sample_rate, channels, fell_back_to_default: fell_back }))
 }
 
+/// Finds holes in the sound: every block should begin where the one before it ended.
+#[derive(Default)]
+struct Clock {
+    /// Where the last block began, and its length in microseconds.
+    last: Option<(cpal::StreamInstant, u64)>,
+}
+
+impl Clock {
+    /// Microseconds missing before the block of `frames` that begins at `at`.
+    fn hole_us(&mut self, at: cpal::StreamInstant, frames: u64, rate: u32) -> u64 {
+        // Clocks of microphones and PCs differ a little; only a real hole counts.
+        const NOTHING_US: u64 = 3_000;
+        let length = frames * 1_000_000 / u64::from(rate.max(1));
+        let hole = self
+            .last
+            .replace((at, length))
+            .map_or(0, |(from, length)| (at.duration_since(from).as_micros() as u64).saturating_sub(length));
+        if hole >= NOTHING_US {
+            hole
+        } else {
+            0
+        }
+    }
+}
+
 /// Asks Windows to run the calling thread like those of audio programs, so that a busy PC does not make holes in the sound.
 fn prefer_this_thread() {
     #[cfg(windows)]
@@ -308,7 +352,7 @@ pub fn is_transient(kind: cpal::ErrorKind) -> bool {
 }
 
 /// Real-time callback body: downmix to mono and hand off. Never blocks.
-fn push_mono<T>(data: &[T], channels: u16, tx: &SyncSender<Vec<f32>>, dropped: &AtomicU64)
+fn push_mono<T>(data: &[T], (channels, side): (u16, Option<usize>), tx: &SyncSender<Vec<f32>>, dropped: &AtomicU64)
 where
     T: Sample,
     f32: FromSample<T>,
@@ -317,6 +361,8 @@ where
     let mut mono = Vec::with_capacity(data.len() / ch);
     if ch == 1 {
         mono.extend(data.iter().map(|s| f32::from_sample(*s)));
+    } else if let Some(side) = side.filter(|s| *s < ch) {
+        mono.extend(data.chunks_exact(ch).map(|frame| f32::from_sample(frame[side])));
     } else {
         let inv = 1.0 / ch as f32;
         for frame in data.chunks_exact(ch) {
@@ -421,7 +467,7 @@ fn run_worker(
     data_rx: Receiver<Vec<f32>>,
     paused: Arc<AtomicBool>,
     active_frames: Arc<AtomicU64>,
-    dropped: Arc<AtomicU64>,
+    (dropped, lost): (Arc<AtomicU64>, Arc<AtomicU64>),
     stream_error: Arc<Mutex<Option<String>>>,
 ) -> CaptureOutcome {
     let mut error: Option<String> = None;
@@ -459,6 +505,11 @@ fn run_worker(
                     f(0.0, 0.0);
                     level_count = 0;
                 }
+            }
+            // A recording leaves the pause out. Voice typing hears silence instead, as if nobody spoke: the phrase being
+            // spoken ends, and the connection stays.
+            if let Some(f) = feeder.as_mut() {
+                f.push(&vec![0.0; chunk.len()]);
             }
             continue;
         }
@@ -510,9 +561,12 @@ fn run_worker(
             error = g.clone();
         }
     }
-    let gaps = dropped.load(Ordering::Relaxed);
-    if gaps > 0 {
-        tracing::warn!("microphone: {gaps} gap(s) in {} s of sound", frames / u64::from(rate.max(1)));
+    let (gaps, lost_ms) = (dropped.load(Ordering::Relaxed), lost.load(Ordering::Relaxed) / 1000);
+    if gaps > 0 || lost_ms > 0 {
+        tracing::warn!(
+            "microphone: {gaps} gap(s), {lost_ms} ms lost in {} s of sound",
+            frames / u64::from(rate.max(1))
+        );
     }
     CaptureOutcome {
         sample_rate: rate,
@@ -526,8 +580,72 @@ fn run_worker(
 
 #[cfg(test)]
 mod tests {
-    use super::is_transient;
-    use cpal::ErrorKind;
+    use super::*;
+    use cpal::{ErrorKind, StreamInstant};
+
+    #[test]
+    fn one_side_of_a_stereo_microphone_can_be_used() {
+        let heard = |channels: u16, side: Option<usize>| {
+            let (tx, rx) = sync_channel(1);
+            push_mono(&[0.5f32, 0.0, 0.5, 0.0], (channels, side), &tx, &AtomicU64::new(0));
+            rx.recv().unwrap()
+        };
+        assert_eq!(heard(2, None), [0.25, 0.25]);
+        assert_eq!(heard(2, Some(0)), [0.5, 0.5]);
+        assert_eq!(heard(2, Some(1)), [0.0, 0.0]);
+        assert_eq!(heard(1, Some(1)), [0.5, 0.0, 0.5, 0.0], "a microphone with one side has no other");
+    }
+
+    #[test]
+    fn while_paused_voice_typing_hears_silence() {
+        let (data_tx, data_rx) = sync_channel(64);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+        for _ in 0..50 {
+            data_tx.send(vec![0.5f32; 160]).unwrap();
+        }
+        drop(data_tx);
+        let cfg = CaptureConfig {
+            device_id: None,
+            auto_fallback: true,
+            side: None,
+            wav_path: None,
+            stream: Some(StreamTarget { rate: 16_000, frame_ms: 100, tx, vad: Some(Vad::pauses(16_000)) }),
+            level_interval_ms: 60,
+            on_level: None,
+            on_error: None,
+        };
+        let zero = || Arc::new(AtomicU64::new(0));
+        let outcome = run_worker(
+            cfg,
+            16_000,
+            data_rx,
+            Arc::new(AtomicBool::new(true)),
+            zero(),
+            (zero(), zero()),
+            Arc::new(Mutex::new(None)),
+        );
+        assert_eq!(outcome.duration_ms, 0, "the pause does not count");
+        let mut bytes = Vec::new();
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                AudioMsg::Pcm(b) => bytes.extend(b),
+                AudioMsg::End { pending_speech } => assert!(!pending_speech),
+                AudioMsg::Commit => panic!("nobody spoke"),
+            }
+        }
+        // Half a second, less the few samples the resampler may hold back.
+        assert!(bytes.len() > 15_000 && bytes.iter().all(|b| *b == 0), "{} bytes", bytes.len());
+    }
+
+    #[test]
+    fn holes_between_blocks_are_measured() {
+        let at = |ms: u32| StreamInstant::new(5, ms * 1_000_000);
+        let mut c = Clock::default();
+        assert_eq!(c.hole_us(at(0), 480, 48_000), 0);
+        assert_eq!(c.hole_us(at(10), 480, 48_000), 0);
+        assert_eq!(c.hole_us(at(21), 480, 48_000), 0, "clocks are never quite equal");
+        assert_eq!(c.hole_us(at(81), 480, 48_000), 50_000);
+    }
 
     #[test]
     fn only_glitches_are_transient() {

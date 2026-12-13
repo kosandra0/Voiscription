@@ -1,0 +1,81 @@
+import { Copy, ExternalLink } from "lucide-react";
+import logo from "../assets/logo.png";
+import { BrandLogo, type Brand } from "../components/BrandLogo";
+import { Button, Card, PageHeader } from "../components/ui";
+import { RELEASES } from "../lib/changelog";
+import { api, errorMessage } from "../lib/tauri";
+import { useStore } from "../store";
+
+const ACCOUNTS: Array<{ brand: Exclude<Brand, "discord">; name: string; account: string }> = [
+  { brand: "github", name: "GitHub", account: "kosandra0" },
+  { brand: "instagram", name: "Instagram", account: "i.have.lost.it.all" },
+  { brand: "telegram", name: "Telegram", account: "@i_am_the_last_passenger" },
+];
+const DISCORD = "3.11.17";
+
+export default function About() {
+  const version = useStore((s) => s.appInfo?.version);
+  const go = useStore((s) => s.go);
+  const toast = useStore((s) => s.toast);
+  const open = (link: string) => api.openAboutLink(link).catch((e) => toast("error", errorMessage(e)));
+  const build = RELEASES.find((r) => r.version === version)?.build;
+  return (
+    <div className="page">
+      <PageHeader title="About" subtitle="The app and the person who makes it." />
+
+      <Card>
+        <div className="about-app">
+          <img src={logo} alt="" width={72} height={72} />
+          <div>
+            <h2>Voiscrption</h2>
+            <p className="muted">
+              Version {version ?? "…"}
+              {build != null && `, build ${build}`}
+            </p>
+          </div>
+        </div>
+        <p>Voice typing in any Windows program, a recording studio, and transcripts of audio and video files in many languages, also mixed ones.</p>
+        <p className="muted">Recordings, transcripts and settings stay on this PC. Sound and text go only to the AI providers you connect yourself, or to none if you use an offline model.</p>
+        <div className="row">
+          <Button onClick={() => go("updates")}>What is new</Button>
+          <Button onClick={() => go("guide")}>Open the guide</Button>
+          <Button icon={<ExternalLink size={15} />} onClick={() => open("source")}>
+            Source code and downloads
+          </Button>
+        </div>
+      </Card>
+
+      <Card title="The developer">
+        <p>
+          I am <strong>kosandra0</strong>. I am 20 years old and in college, and Voiscrption is my own project. If something does not work, or you have an idea, write to me.
+        </p>
+        <ul className="accounts">
+          {ACCOUNTS.map((a) => (
+            <li key={a.brand}>
+              <button type="button" className="account" onClick={() => open(a.brand)} aria-label={`${a.name}: ${a.account} (opens your browser)`}>
+                <BrandLogo brand={a.brand} />
+                <span>
+                  <strong>{a.name}</strong>
+                  <span className="muted">{a.account}</span>
+                </span>
+                <ExternalLink size={15} aria-hidden />
+              </button>
+            </li>
+          ))}
+          <li>
+            <button type="button" className="account" title="Discord has no address for a profile. Add this name as a friend." aria-label={`Discord: copy the username ${DISCORD}`} onClick={() => api.copyText(DISCORD).then(() => toast("success", "Discord username copied"), (e) => toast("error", errorMessage(e)))}>
+              <BrandLogo brand="discord" />
+              <span>
+                <strong>Discord</strong>
+                <span className="muted">
+                  {DISCORD} (Last Wayferer)
+                </span>
+              </span>
+              <Copy size={15} aria-hidden />
+            </button>
+          </li>
+        </ul>
+      </Card>
+    </div>
+  );
+}

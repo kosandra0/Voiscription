@@ -5,7 +5,8 @@ import { formatDuration } from "../lib/formatting";
 
 const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
 
-export function AudioPlayer({ src, title, durationMs, onError }: { src: string; title: string; durationMs: number | null; onError: () => void }) {
+/** `jump` plays from a moment in seconds; a new object jumps again. */
+export function AudioPlayer({ src, title, durationMs, jump, onError }: { src: string; title: string; durationMs: number | null; jump?: { to: number } | null; onError: () => void }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
@@ -31,6 +32,11 @@ export function AudioPlayer({ src, title, durationMs, onError }: { src: string; 
     setAt(s);
     if (audio.current) audio.current.currentTime = s;
   };
+  useEffect(() => {
+    if (!jump || !audio.current) return;
+    seek(jump.to);
+    audio.current.play().catch(() => {});
+  }, [jump]);
   const silent = muted || volume === 0;
 
   return (

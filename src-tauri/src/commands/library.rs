@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::error::{AppError, AppResult};
 use crate::events::{self, emit};
@@ -127,6 +127,47 @@ pub async fn open_recording_external(
         app.opener().open_path(&r.file_path, None::<&str>)
     };
     res.map_err(|e| AppError::Io(format!("could not open the file: {e}")))
+}
+
+/// Saves a copy of a recording as WAV, MP3, M4A or FLAC. The recording itself is not changed.
+#[tauri::command]
+pub async fn export_recording(state: State<'_, AppState>, id: String, path: String) -> AppResult<()> {
+    let r = recordings::get(&state.db, &id)?;
+    let source = PathBuf::from(&r.file_path);
+    if !source.is_file() {
+        return Err(AppError::NotFound("The recording file is missing on disk.".into()));
+    }
+    let target = PathBuf::from(&path);
+    let format = target.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !target.is_absolute() || !ffmpeg::EXPORT_FORMATS.contains(&format.as_str()) {
+        return Err(AppError::Validation("Choose a full path that ends with .mp3, .m4a, .flac or .wav.".into()));
+    }
+    if std::fs::canonicalize(&target).is_ok_and(|t| std::fs::canonicalize(&source).is_ok_and(|s| s == t)) {
+        return Err(AppError::Validation("This is the recording itself. Choose another name or folder.".into()));
+    }
+    // Written beside the target and renamed at the end, so that no half file stays behind.
+    let part = target.with_extension(format!("part.{format}"));
+    let done = if format == "wav" {
+        let (from, to) = (source.clone(), part.clone());
+        tauri::async_runtime::spawn_blocking(move || std::fs::copy(from, to).map(|_| ()).map_err(AppError::from))
+            .await
+            .map_err(|_| AppError::Internal("copying the recording crashed".into()))?
+    } else {
+        let s = state.settings();
+        match ffmpeg::locate(s.media.ffmpeg_dir.as_deref()) {
+            Some((tools, _)) => ffmpeg::convert(&tools, &source, &part, &format, s.performance.ffmpeg_threads).await,
+            None => Err(AppError::Validation(
+                "FFmpeg is needed for MP3, M4A and FLAC. Install it and choose its folder in Settings > Media, or save \
+                 the recording as WAV."
+                    .into(),
+            )),
+        }
+    };
+    let done = done.and_then(|()| std::fs::rename(&part, &target).map_err(AppError::from));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
 }
 
 fn file_provider(state: &AppState) -> AppResult<(String, String)> {
@@ -274,21 +315,69 @@ pub async fn update_transcript_text(
     id: String,
     version: String,
     text: String,
-) -> AppResult<usize> {
+) -> AppResult<()> {
     if let Some(language) = version.strip_prefix("translation:") {
-        transcripts::update_translation(&state.db, &id, language, &text)?;
+        return transcripts::update_translation(&state.db, &id, language, &text);
+    }
+    transcripts::update_text(&state.db, &id, &version, &text)
+}
+
+/// Learns from a finished edit. Separate from saving, which happens by itself while somebody is still typing: half a word
+/// is not a correction. Returns how many misheard words were learned.
+#[tauri::command]
+pub async fn learn_from_edit(state: State<'_, AppState>, before: String, after: String) -> AppResult<usize> {
+    if !state.settings().voice.learn || before == after {
         return Ok(0);
     }
-    let old = transcripts::get(&state.db, &id)?;
-    transcripts::update_text(&state.db, &id, &version, &text)?;
-    if state.settings().voice.learn {
-        let old = if version == "enhanced" { old.enhanced_text.unwrap_or_default() } else { old.original_text };
-        return Ok(learned::from_edit(&state.db, &old, &text).unwrap_or_else(|e| {
-            tracing::warn!("learning from an edit failed: {e}");
-            0
-        }));
-    }
-    Ok(0)
+    learned::from_edit(&state.db, &before, &after)
+}
+
+/// The audio file a transcript was made from, if it is still there.
+fn audio_of(state: &AppState, t: &TranscriptDetail) -> Option<PathBuf> {
+    let recording = t.source_id.as_deref().filter(|_| t.source_type == "recording");
+    let path = match recording.and_then(|id| recordings::get(&state.db, id).ok()) {
+        Some(r) => r.file_path,
+        None => t.source_path.clone()?,
+    };
+    let path = PathBuf::from(path);
+    path.is_file().then_some(path)
+}
+
+/// Lets the window play the file a transcript was made from, and only this file. None when it is gone.
+#[tauri::command]
+pub async fn transcript_audio(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<Option<String>> {
+    let Some(path) = audio_of(&state, &transcripts::get(&state.db, &id)?) else { return Ok(None) };
+    app.asset_protocol_scope()
+        .allow_file(&path)
+        .map_err(|e| AppError::Io(format!("the file cannot be played: {e}")))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Transcribes the source of a transcript again with the provider chosen now. The old transcript stays.
+#[tauri::command]
+pub async fn transcribe_again(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<JobInfo> {
+    let t = transcripts::get(&state.db, &id)?;
+    let path = audio_of(&state, &t)
+        .ok_or_else(|| AppError::NotFound("The audio file of this transcript is not there any more.".into()))?;
+    let (provider, model) = file_provider(&state)?;
+    let from_recording = t.source_type == "recording";
+    state.jobs.enqueue(
+        &app,
+        NewJob {
+            source: &path,
+            title: t.title,
+            source_type: if from_recording { "recording" } else { "file" },
+            source_id: t.source_id.filter(|_| from_recording),
+            provider,
+            model,
+        },
+    )
+}
+
+/// The providers that transcripts were made with, for the filter of the library.
+#[tauri::command]
+pub async fn transcript_providers(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    transcripts::providers(&state.db)
 }
 
 #[tauri::command]
@@ -397,8 +486,30 @@ struct TranslationProgress {
     total: usize,
 }
 
+/// Writes the original words of a transcript in English letters, without a provider: Hindi, Bengali, Odia and other
+/// Indian scripts. Returns false when another script needs the AI (`translate_transcript` with "latin").
+#[tauri::command]
+pub async fn english_letters(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<bool> {
+    let t = transcripts::get(&state.db, &id)?;
+    // "Speaker 1: main ghar …" begins a sentence after the name as well.
+    let line = |line: &str| match line.split_once(": ").filter(|(name, _)| name.chars().count() <= 40) {
+        Some((name, said)) => format!("{}: {}", crate::romanise::romanise(name), crate::romanise::romanise(said)),
+        None => crate::romanise::romanise(line),
+    };
+    let text = t.original_text.split('\n').map(line).collect::<Vec<_>>().join("\n");
+    if text.trim().is_empty() {
+        return Err(AppError::Validation("This transcript is empty.".into()));
+    }
+    if crate::language::latin_share(&text) < 0.95 {
+        return Ok(false);
+    }
+    transcripts::save_translation(&state.db, &id, transcripts::LATIN, &t.original_text, &text)?;
+    emit(&app, events::LIBRARY_CHANGED, ());
+    Ok(true)
+}
+
 /// Translates a saved transcript, in the version that is selected, and keeps the result next to it. Speaker names stay.
-/// Returns how many parts could not be translated.
+/// "latin" is no language: the original words stay, in English letters. Returns how many parts could not be translated.
 #[tauri::command]
 pub async fn translate_transcript(
     app: AppHandle,
@@ -410,7 +521,8 @@ pub async fn translate_transcript(
     if !s.ai.enhancement_enabled {
         return Err(AppError::Validation("AI enhancement is turned off in Settings. Turn it on to translate.".into()));
     }
-    if crate::language::target(&language).is_none() {
+    let letters = language == transcripts::LATIN;
+    if !letters && crate::language::target(&language).is_none() {
         return Err(AppError::Validation("Choose a language to translate into.".into()));
     }
     let provider = s.ai.enhance_provider.clone();
@@ -418,26 +530,32 @@ pub async fn translate_transcript(
         return Err(AppError::Validation("Choose a provider for AI enhancement under AI Providers first.".into()));
     }
     let t = transcripts::get(&state.db, &id)?;
-    let source = t.selected_text().to_string();
+    let source = if letters { t.original_text.clone() } else { t.selected_text().to_string() };
     if source.trim().is_empty() {
         return Err(AppError::Validation("This transcript is empty.".into()));
     }
     let key = security::require_key(SecretProvider::parse(&provider)?)?;
     let model = s.ai.model_for(&provider, "text");
-    let model = TextModel::new(&provider, &key, model, &s.ai.qwen_region).ok_or_else(|| {
+    let model = TextModel::new(&provider, &key, model, s.ai.place(&provider)).ok_or_else(|| {
         AppError::Validation("Choose a text model for this provider under AI Providers first.".into())
     })?;
     let words = learned::load(&state.db)?;
-    let style = Style::new(Some("full"), &language, "native", words, &t.languages, &s.voice.vocabulary);
+    let style = if letters {
+        Style::new(None, "", "latin", words, &t.languages, &s.voice.vocabulary)
+    } else {
+        Style::new(Some("full"), &language, "native", words, &t.languages, &s.voice.vocabulary)
+    };
     let progress = |done: usize, total: usize| {
         emit(&app, events::TRANSLATION_PROGRESS, TranslationProgress { id: id.clone(), done, total });
     };
     let (text, kept) = smart::rewrite(&model, &style, &source, progress).await?;
     if text.trim() == source.trim() {
-        return Err(AppError::Validation(
+        return Err(AppError::Validation(if letters {
+            "The AI returned no text in English letters. Try again.".into()
+        } else {
             "The AI returned no translation. The transcript may already be in that language; otherwise try again."
-                .into(),
-        ));
+                .into()
+        }));
     }
     transcripts::save_translation(&state.db, &id, &language, &source, &text)?;
     emit(&app, events::LIBRARY_CHANGED, ());
@@ -521,7 +639,7 @@ pub async fn enhance_text(
     let key = security::require_key(SecretProvider::parse(&provider)?)?;
     let mut system = enhancement::instructions(preset, custom.as_deref())?;
     system.push_str(&learned::load(&state.db)?.hints(&s.voice.vocabulary));
-    Ok(enhancement::enhance(&provider, &key, &model, &system, &text, &s.ai.qwen_region, preset).await?)
+    Ok(enhancement::enhance(&provider, &key, &model, &system, &text, s.ai.place(&provider), preset).await?)
 }
 
 #[tauri::command]

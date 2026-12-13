@@ -17,7 +17,7 @@ use crate::system::{self, SystemInfo};
 use crate::transcription::http::ModelInfo;
 use crate::transcription::live::LatencyMetrics;
 use crate::transcription::local::{self, LocalStatus, SpeechDir};
-use crate::transcription::{chatgpt, compat, enhancement, gemini, openai, qwen, registry};
+use crate::transcription::{chatgpt, compat, enhancement, gemini, hosted, openai, qwen, registry};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,8 +92,8 @@ pub async fn save_settings(
         hotkeys::set_cancel_shortcut(&app, false);
         hotkeys::set_cancel_shortcut(&app, true);
     }
-    if old.voice.widget_size != new.voice.widget_size {
-        crate::widget::resize(&app, new.voice.widget_size);
+    if (old.voice.widget_size, old.voice.widget_compact) != (new.voice.widget_size, new.voice.widget_compact) {
+        crate::widget::resize(&app, &new.voice);
     }
     let low = compute_low_resource(&new);
     state.low_resource.store(low, std::sync::atomic::Ordering::Relaxed);
@@ -217,6 +217,8 @@ pub async fn test_provider(state: State<'_, AppState>, provider: String) -> AppR
         SecretProvider::Chatgpt => chatgpt::list_models().await,
         SecretProvider::Groq => compat::list_groq_models(&key).await,
         SecretProvider::Openrouter => compat::list_openrouter_models(&key).await,
+        SecretProvider::Huggingface => hosted::list_hf_models(&key).await,
+        SecretProvider::Cloudflare => hosted::list_cf_models(&key, &state.settings().ai.cloudflare_account).await,
         // No documented model list: this proves the key and region only.
         SecretProvider::Qwen => qwen::check_key(&key, &state.settings().ai.qwen_region).await.map(|()| Vec::new()),
     };
@@ -283,6 +285,19 @@ pub async fn open_provider_link(app: AppHandle, provider: String, link: String) 
     let url = registry::provider(&provider)
         .and_then(|p| p.link(&link))
         .ok_or_else(|| AppError::NotFound("This provider has no such page.".into()))?;
+    open_in_browser(&app, url)
+}
+
+/// Opens a page of the developer in the default browser. The UI names the page; it never passes an address.
+#[tauri::command]
+pub async fn open_about_link(app: AppHandle, link: String) -> AppResult<()> {
+    let url = match link.as_str() {
+        "github" => "https://github.com/kosandra0",
+        "source" => "https://github.com/kosandra0/Voiscription",
+        "instagram" => "https://www.instagram.com/i.have.lost.it.all/",
+        "telegram" => "https://t.me/i_am_the_last_passenger",
+        _ => return Err(AppError::NotFound("There is no such page.".into())),
+    };
     open_in_browser(&app, url)
 }
 
@@ -401,11 +416,13 @@ pub async fn start_mic_test(
     state.ensure_mic_free("monitor")?;
     state.stop_monitor();
     let s = state.settings();
+    let side = s.audio.side();
     let level_app = app.clone();
     let handle = tauri::async_runtime::spawn_blocking(move || {
         capture::start(CaptureConfig {
             device_id: device_id.or(s.audio.input_device_id),
             auto_fallback: s.audio.auto_fallback,
+            side,
             wav_path: None,
             stream: None,
             level_interval_ms: 60,
@@ -447,6 +464,12 @@ pub async fn stop_dictation(app: AppHandle) -> AppResult<()> {
 #[tauri::command]
 pub async fn cancel_dictation(app: AppHandle) -> AppResult<()> {
     crate::transcription::live::cancel(&app).await
+}
+
+/// Pauses or goes on with voice typing. The session stays; nothing is heard meanwhile.
+#[tauri::command]
+pub async fn pause_dictation(app: AppHandle, paused: bool) -> AppResult<()> {
+    crate::transcription::live::pause(&app, paused)
 }
 
 #[tauri::command]

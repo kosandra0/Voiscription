@@ -40,6 +40,7 @@ import Providers from "./pages/Providers";
 import Settings from "./pages/Settings";
 import Statistics from "./pages/Statistics";
 import Updates from "./pages/Updates";
+import About from "./pages/About";
 import Guide from "./pages/Guide";
 
 const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
@@ -55,6 +56,7 @@ const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "settings", label: "Settings", icon: SettingsIcon },
   { id: "guide", label: "Guide", icon: BookOpenText },
   { id: "updates", label: "Update Log", icon: History },
+  { id: "about", label: "About", icon: Info },
 ];
 
 function useBackendEvents() {
@@ -66,6 +68,7 @@ function useBackendEvents() {
         if (document.hidden) return;
         useLevel.setState({ source: p.source, rms: p.rms, peak: p.peak, at: performance.now() });
       }),
+      on<boolean>(EVENTS.dictationPaused, (dictationPaused) => s.setState({ dictationPaused })),
       on<DictationStatePayload>(EVENTS.dictation, (p) => {
         // "connecting" is sent once per connection step, so only a new session clears the text.
         if (p.state === "connecting" && s.getState().dictation?.sessionId !== p.sessionId) {
@@ -74,6 +77,7 @@ function useBackendEvents() {
         // A finished session shows no unconfirmed words (an utterance that never got a final is not kept).
         if (p.state === "idle" || p.state === "cancelled" || p.state === "error") s.setState({ livePartial: "", livePartialId: "" });
         s.setState({ dictation: p });
+        if (p.state !== "listening" && p.state !== "connecting") s.setState({ dictationPaused: false });
         if (p.state === "error" && p.error) s.getState().toast("error", p.error);
       }),
       onVisible<TextPayload>(EVENTS.partial, (p) => s.setState({ livePartial: p.text, livePartialId: p.itemId })),
@@ -270,6 +274,7 @@ export default function App() {
   const go = useStore((s) => s.go);
   const settings = useStore((s) => s.settings);
   const dictation = useStore((s) => s.dictation);
+  const paused = useStore((s) => s.dictationPaused);
   const recording = useStore((s) => s.recording);
   const lowRes = useStore((s) => s.appInfo?.lowResourceActive ?? false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -362,7 +367,7 @@ export default function App() {
           {listening && (
             <button className="nav-item" title="Go to voice typing" onClick={() => go("voice")}>
               <span className="status-dot live" aria-hidden />
-              <span className="label">{dictation?.stage === "reconnecting" ? "Reconnecting" : dictation?.state === "listening" ? "Listening" : dictation?.state === "connecting" ? "Connecting" : "Finishing"}</span>
+              <span className="label">{dictation?.stage === "reconnecting" ? "Reconnecting" : paused && dictation?.state === "listening" ? "Paused" : dictation?.state === "listening" ? "Listening" : dictation?.state === "connecting" ? "Connecting" : "Finishing"}</span>
             </button>
           )}
           {isRec && (
@@ -386,6 +391,7 @@ export default function App() {
         {page === "statistics" && <Statistics />}
         {page === "guide" && <Guide />}
         {page === "updates" && <Updates />}
+        {page === "about" && <About />}
         </ErrorBoundary>
       </main>
       <OfflineNotice />

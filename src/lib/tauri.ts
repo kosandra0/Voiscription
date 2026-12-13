@@ -10,7 +10,7 @@ export type TitleBar = "windows" | "traffic" | "pill" | "minimal" | "system";
 export type Accent = "theme" | "slate" | "sage" | "amber" | "rose" | "violet";
 export type InsertionMode = "live" | "onStop" | "preview";
 /** Cloud providers that take an API key, and the sign-in with a ChatGPT plan. */
-export type ProviderId = "chatgpt" | "openai" | "gemini" | "anthropic" | "groq" | "openrouter" | "qwen";
+export type ProviderId = "chatgpt" | "openai" | "gemini" | "anthropic" | "groq" | "openrouter" | "qwen" | "huggingface" | "cloudflare";
 /** What a task can use: a cloud provider, the engine on this PC, or nothing yet. */
 export type TaskProvider = ProviderId | "local" | "";
 export type ModelUse = "live" | "file" | "text";
@@ -31,7 +31,7 @@ export interface AppSettings {
     fontScale: number;
     translucent: boolean;
   };
-  audio: { inputDeviceId: string | null; autoFallback: boolean };
+  audio: { inputDeviceId: string | null; autoFallback: boolean; channel: "mix" | "left" | "right" };
   voice: {
     /** `cancel` works only while voice typing runs and may be a single key such as Escape. */
     shortcuts: { toggle: string; pushToTalk: string; widget: string; cancel: string };
@@ -64,6 +64,7 @@ export interface AppSettings {
     cancelTypes: boolean;
     /** Size of the floating widget in percent, 60 to 130. */
     widgetSize: number;
+    widgetCompact: boolean;
   };
   recording: { folder: string | null; autoTitle: boolean; confirmDelete: boolean };
   ai: {
@@ -85,10 +86,16 @@ export interface AppSettings {
       groqFile: string;
       groqText: string;
       openrouterText: string;
+      huggingfaceFile: string;
+      huggingfaceText: string;
+      cloudflareFile: string;
+      cloudflareText: string;
     };
     enhancementEnabled: boolean;
     openaiLiveDelay: "minimal" | "low" | "medium" | "high" | "xhigh";
     qwenRegion: "intl" | "cn" | "eu" | "us";
+    /** 32 letters and digits from the Cloudflare dashboard; "" = not entered. Not a secret. */
+    cloudflareAccount: string;
     /** Downloaded speech model used by the "local" provider ("" = none). */
     localModel: string;
     deleteTempAudio: boolean;
@@ -292,6 +299,8 @@ export interface ListFilter {
   query?: string;
   sourceType?: string;
   provider?: string;
+  /** Made at or after this time (ISO, UTC). Empty = any. */
+  since?: string;
   favoritesOnly?: boolean;
   folder?: string | null;
   sort?: "newest" | "oldest" | "title";
@@ -375,7 +384,7 @@ export interface DictationStatePayload {
 }
 /** `goesOn`: the text continues the sentence before it, whose full stop goes. */
 export interface TextPayload { sessionId: string; itemId: string; text: string; goesOn: boolean }
-export interface DictationSnapshot { state: DictationStatePayload | null; finalText: string; partial: string; startedAtMs: number | null }
+export interface DictationSnapshot { state: DictationStatePayload | null; finalText: string; partial: string; startedAtMs: number | null; paused: boolean }
 export interface LevelPayload { source: "recording" | "dictation" | "monitor"; rms: number; peak: number }
 export interface NoticePayload { level: "info" | "warning" | "error"; message: string }
 
@@ -395,6 +404,7 @@ export const api = {
   testProvider: (provider: ProviderId) => invoke<ProviderTest>("test_provider", { provider }),
   providerRegistry: () => invoke<RegistryProvider[]>("provider_registry"),
   /** Opens one of the provider's official pages in the browser. The address comes from the registry, not the UI. */
+  openAboutLink: (link: string) => invoke<void>("open_about_link", { link }),
   openProviderLink: (provider: string, link: ProviderLink) => invoke<void>("open_provider_link", { provider, link }),
   testLiveSession: (provider: string) => invoke<void>("test_live_session", { provider }),
   liveDiagnosticsReport: () => invoke<string | null>("live_diagnostics_report"),
@@ -408,6 +418,7 @@ export const api = {
   startDictation: () => invoke<string>("start_dictation"),
   stopDictation: () => invoke<void>("stop_dictation"),
   cancelDictation: () => invoke<void>("cancel_dictation"),
+  pauseDictation: (paused: boolean) => invoke<void>("pause_dictation", { paused }),
   dictationActive: () => invoke<boolean>("dictation_active"),
   dictationMetrics: () => invoke<LatencyMetrics[]>("dictation_metrics"),
   dictationSnapshot: () => invoke<DictationSnapshot>("dictation_snapshot"),
@@ -431,6 +442,8 @@ export const api = {
   deleteRecording: (id: string) => invoke<void>("delete_recording", { id }),
   openRecordingExternal: (id: string, reveal = false) => invoke<void>("open_recording_external", { id, reveal }),
   transcribeRecording: (id: string) => invoke<JobInfo>("transcribe_recording", { id }),
+  /** Saves a copy; the ending of `path` decides the format. */
+  exportRecording: (id: string, path: string) => invoke<void>("export_recording", { id, path }),
   ffmpegStatus: () => invoke<FfmpegStatus>("ffmpeg_status"),
   importFiles: (paths: string[]) => invoke<JobInfo[]>("import_files", { paths }),
   listJobs: () => invoke<JobInfo[]>("list_jobs"),
@@ -440,9 +453,13 @@ export const api = {
   listTranscripts: (filter: ListFilter) => invoke<TranscriptSummary[]>("list_transcripts", { filter }),
   getTranscript: (id: string) => invoke<TranscriptDetail>("get_transcript", { id }),
   /** `version`: "original", "enhanced" or "translation:<language>". */
-  updateTranscriptText: (id: string, version: string, text: string) =>
-    /** Returns how many misheard words the app learned from the edit. */
-    invoke<number>("update_transcript_text", { id, version, text }),
+  updateTranscriptText: (id: string, version: string, text: string) => invoke<void>("update_transcript_text", { id, version, text }),
+  /** Returns how many misheard words the app learned from a finished edit. */
+  learnFromEdit: (before: string, after: string) => invoke<number>("learn_from_edit", { before, after }),
+  /** The file a transcript was made from, or null when it is gone. */
+  transcriptAudio: (id: string) => invoke<string | null>("transcript_audio", { id }),
+  transcribeAgain: (id: string) => invoke<JobInfo>("transcribe_again", { id }),
+  transcriptProviders: () => invoke<string[]>("transcript_providers"),
   getLearned: () => invoke<Learned>("get_learned"),
   setCorrection: (heard: string, meant: string, always: boolean) => invoke<Learned>("set_correction", { heard, meant, always }),
   forgetLearned: (kind: "correction" | "name" | "language", value: string, meant?: string) =>
@@ -458,6 +475,8 @@ export const api = {
   usageSummary: (period: string) => invoke<UsageSummary>("usage_summary", { period }),
   /** Returns how many parts could not be translated. */
   translateTranscript: (id: string, language: string) => invoke<number>("translate_transcript", { id, language }),
+  /** The original words in English letters, made on this PC. False: this alphabet needs the AI provider. */
+  englishLetters: (id: string) => invoke<boolean>("english_letters", { id }),
   deleteTranslation: (id: string, language: string) => invoke<void>("delete_translation", { id, language }),
   /** Recording id → id of the newest transcript made from it. */
   recordingTranscripts: () => invoke<Record<string, string>>("recording_transcripts"),
@@ -475,6 +494,7 @@ export const EVENTS = {
   level: "audio-level",
   recording: "recording-state",
   dictation: "dictation-state",
+  dictationPaused: "dictation-paused",
   partial: "transcription-partial",
   final: "transcription-final",
   metrics: "dictation-metrics",

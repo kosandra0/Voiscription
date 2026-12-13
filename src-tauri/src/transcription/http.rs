@@ -74,7 +74,7 @@ pub struct ModelInfo {
 /// Loopback mock-server tests of the real request path (reqwest → status/body mapping → retries).
 /// They prove error handling against canned responses only, not that a real provider behaves this way.
 #[cfg(test)]
-mod mock_server_tests {
+pub(super) mod mock_server_tests {
     use super::*;
     use crate::transcription::types::ProviderErrorKind;
     use std::io::{Read, Write};
@@ -84,7 +84,7 @@ mod mock_server_tests {
 
     /// Serves the canned (status, body) responses in order, one per connection. Returns the base URL and a
     /// counter of requests received.
-    fn serve(responses: Vec<(u16, &'static str)>) -> (String, Arc<AtomicUsize>) {
+    pub fn serve(responses: Vec<(u16, &'static str)>) -> (String, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let hits = Arc::new(AtomicUsize::new(0));
@@ -94,7 +94,17 @@ mod mock_server_tests {
                 let Ok((mut s, _)) = listener.accept() else { return };
                 let mut buf = [0u8; 4096];
                 let mut req = Vec::new();
-                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let whole = |req: &[u8]| {
+                    let end = req.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+                    let head = String::from_utf8_lossy(&req[..end]).to_lowercase();
+                    if head.contains("transfer-encoding: chunked") {
+                        return Some(req.ends_with(b"0\r\n\r\n"));
+                    }
+                    let len = head.split("content-length: ").nth(1).and_then(|l| l.lines().next()?.parse().ok());
+                    Some(req.len() >= end + len.unwrap_or(0))
+                };
+                while whole(&req) != Some(true) {
                     match s.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => req.extend_from_slice(&buf[..n]),

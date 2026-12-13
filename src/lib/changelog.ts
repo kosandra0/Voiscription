@@ -15,6 +15,45 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.6.0",
+    build: 15,
+    date: "2026-12-13",
+    title: "Voice typing hears you better, English letters for every transcript, two more providers",
+    added: [
+      "English letters: in the Library, every transcript in Hindi, Bengali, Odia or another script has a version of the same words in English letters, beside the original and the translations. Indian scripts are written on this PC at once; other scripts, and nicer spelling, use your AI provider.",
+      "Hugging Face and Cloudflare Workers AI can be connected now: Whisper for files, and open text models for correcting and translating. Cloudflare gives a free amount every day.",
+      "About: the app, the developer, and where to write to them.",
+      "SRT and VTT subtitles in English letters.",
+      "Pause: a button in the widget and on the Voice Typing page stops listening for a while, for a telephone call perhaps, without ending voice typing.",
+      "Small widget: one line without the recognised words.",
+      "Library: play the recording or file behind a transcript, also from any timed line, and transcribe it again with another provider. Filters by date and provider.",
+      "Recording Studio: save a copy of a recording as MP3, M4A, FLAC or WAV. All but WAV need FFmpeg.",
+      "Stereo microphones: use both sides, or only the left or the right one if the other is silent or noisy.",
+    ],
+    improved: [
+      "Voice typing: each phrase is heard a second time by Gemini, also when your ChatGPT plan or Claude corrects the text. The writer gets both versions and no longer has to guess. This was missing in 1.5.0 and made it less accurate.",
+      "Sentences stay whole. The app tells Gemini when you really pause, keeps listening through short breaths, and loses no sound between two phrases.",
+      "Soft speech and noisy rooms: pauses are recognised from the quietest sound of your room.",
+      "The microphone opens as soon as you press the shortcut, while the widget is still being drawn.",
+      "The text keeps your way of speaking: repeated words, questions, exclamations and the language of each word. The correction no longer shortens or joins what you said.",
+      "Corrections in the Library are saved by themselves while you type. One click brings back the text as it was when you opened it.",
+      "Copy in the Library copies the marked part, or everything if nothing is marked.",
+      "The list of microphones follows when you plug one in or take it out.",
+      "Subtitles can be read: long ones are divided, very short ones are joined, and each has at most two lines.",
+    ],
+    fixed: [
+      "A short phrase in another language could become English nonsense, for example \"Yo hablo español\" was written as \"Here's my helpless manual\".",
+      "Correcting text with Groq did not work for new users: Groq switched off the model that was chosen. The app now uses its successor.",
+      "Very quiet speech, for example far from the microphone, was not noticed as speech, so its phrases were closed late and not heard a second time.",
+      "A badly damaged audio or video file could keep the conversion waiting for ever. It now ends with a message.",
+    ],
+    known: [
+      "No speech recognition is right every time. A microphone close to your mouth helps more than any setting; a webcam across the desk hears the room as well.",
+      "Hugging Face and Cloudflare were tested with simulated answers, and their real addresses with a made-up key. They were not tested with a real account.",
+      "The second hearing uses the free limit of gemini-transcribe-1 for up to 200 phrases a day, so that files keep a part of it. After that, another Gemini model listens.",
+    ],
+  },
+  {
     version: "1.5.0",
     build: 13,
     date: "2026-12-12",

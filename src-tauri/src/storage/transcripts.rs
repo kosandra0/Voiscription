@@ -151,8 +151,10 @@ pub struct ListFilter {
     pub query: String,
     /// "" | "dictation" | "recording" | "file"
     pub source_type: String,
-    /// "" | "openai" | "gemini"
+    /// Empty = any
     pub provider: String,
+    /// Only transcripts made at or after this time (UTC, as stored). Empty = any
+    pub since: String,
     pub favorites_only: bool,
     pub folder: Option<String>,
     /// "newest" | "oldest" | "title"
@@ -221,15 +223,33 @@ pub fn list(db: &Db, f: &ListFilter) -> AppResult<Vec<TranscriptSummary>> {
            AND (?3 = '' OR provider = ?3)
            AND (?4 = 0 OR is_favorite = 1)
            AND (?5 IS NULL OR folder = ?5)
+           AND (?8 = '' OR created_at >= ?8)
          ORDER BY {order} LIMIT ?6 OFFSET ?7"
     );
     let limit = if f.limit <= 0 { 50 } else { f.limit.min(200) };
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
-        params![pattern, f.source_type, f.provider, f.favorites_only as i64, f.folder, limit, f.offset.max(0)],
+        params![
+            pattern,
+            f.source_type,
+            f.provider,
+            f.favorites_only as i64,
+            f.folder,
+            limit,
+            f.offset.max(0),
+            f.since.trim()
+        ],
         summary_from_row,
     )?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Every provider that made a transcript.
+pub fn providers(db: &Db) -> AppResult<Vec<String>> {
+    let conn = db.conn()?;
+    let mut stmt = conn.prepare("SELECT DISTINCT provider FROM transcripts ORDER BY provider")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
@@ -304,6 +324,9 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
 }
 
 const MAX_TEXT_CHARS: usize = 5_000_000;
+
+/// Stored like a translation: the original words in English letters.
+pub const LATIN: &str = "latin";
 
 /// Saves a translation of `source`; an earlier one in the same language is replaced.
 pub fn save_translation(db: &Db, id: &str, language: &str, source: &str, text: &str) -> AppResult<()> {
@@ -697,6 +720,14 @@ mod tests {
         set_favorite(&db, &a, true).unwrap();
         let f = ListFilter { favorites_only: true, ..Default::default() };
         assert_eq!(list(&db, &f).unwrap().len(), 1);
+        let used = providers(&db).unwrap();
+        assert_eq!(used.len(), 1);
+        let found = |provider: &str, since: &str| {
+            let f = ListFilter { provider: provider.into(), since: since.into(), ..Default::default() };
+            list(&db, &f).unwrap().len()
+        };
+        assert_eq!((found(&used[0], ""), found("nobody", "")), (2, 0));
+        assert_eq!((found("", "2020-01-01T00:00:00.000Z"), found("", "2999-01-01T00:00:00.000Z")), (2, 0));
         set_folder(&db, &a, Some("Work")).unwrap();
         assert_eq!(folders(&db).unwrap(), vec!["Work".to_string()]);
         delete(&db, &a).unwrap();

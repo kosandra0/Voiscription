@@ -448,8 +448,11 @@ pub(crate) mod tests {
         fn commit_message(&self) -> Option<String> {
             self.0.commit_message()
         }
-        fn pause_message(&self) -> Option<String> {
-            self.0.pause_message()
+        fn opening_messages(&self) -> Vec<String> {
+            self.0.opening_messages()
+        }
+        fn pause_messages(&self) -> Vec<String> {
+            self.0.pause_messages()
         }
         fn end_messages(&self, pending: bool) -> Vec<String> {
             self.0.end_messages(pending)

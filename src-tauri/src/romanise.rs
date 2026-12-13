@@ -105,7 +105,80 @@ struct Syllable {
     letters: usize,
 }
 
+/// Common Hindi words the way people type them; the letter rules alone write them differently.
+const USUAL: &[(&str, &str)] = &[
+    ("यह", "yeh"),
+    ("वह", "woh"),
+    ("वो", "woh"),
+    ("में", "mein"),
+    ("नहीं", "nahi"),
+    ("नही", "nahi"),
+    ("हाँ", "haan"),
+    ("हां", "haan"),
+    ("दोस्त", "dost"),
+    ("वाला", "wala"),
+    ("वाली", "wali"),
+    ("वाले", "wale"),
+    ("वही", "wahi"),
+    ("वहाँ", "wahan"),
+    ("वहां", "wahan"),
+    ("वापस", "wapas"),
+    ("वक़्त", "waqt"),
+    ("वक्त", "waqt"),
+    ("चाहिए", "chahiye"),
+    ("चाहिये", "chahiye"),
+    ("लिए", "liye"),
+    ("लिये", "liye"),
+    ("कीजिए", "kijiye"),
+    ("दीजिए", "dijiye"),
+    ("इसलिए", "isliye"),
+    ("अच्छा", "accha"),
+    ("अच्छी", "acchi"),
+    ("अच्छे", "acche"),
+    ("कुछ", "kuch"),
+    ("ज़्यादा", "zyada"),
+    ("ज्यादा", "zyada"),
+    ("थोड़ा", "thoda"),
+    ("थोड़ी", "thodi"),
+    ("बड़ा", "bada"),
+    ("बड़ी", "badi"),
+    ("बड़े", "bade"),
+    ("लड़का", "ladka"),
+    ("लड़की", "ladki"),
+    ("पड़ेगा", "padega"),
+    ("फिर", "phir"),
+    ("ओके", "okay"),
+    ("सॉरी", "sorry"),
+    ("थैंक", "thank"),
+    ("फोन", "phone"),
+    ("फ़ोन", "phone"),
+    ("प्लीज़", "please"),
+    ("प्लीज", "please"),
+];
+
 fn word(chars: &[(Indic, u32)]) -> String {
+    if chars[0].0 != Indic::Devanagari {
+        return spell(chars);
+    }
+    // "ड़" can be one sign or two.
+    let source: String = chars.iter().filter_map(|c| char::from_u32(0x0900 + c.1)).collect();
+    let source =
+        source.replace('\u{095C}', "ड\u{093C}").replace('\u{095B}', "ज\u{093C}").replace('\u{095E}', "फ\u{093C}");
+    if let Some((_, usual)) = USUAL.iter().find(|(w, _)| *w == source) {
+        return usual.to_string();
+    }
+    let text = spell(chars);
+    // "aaj", "aana"; and in words of one syllable "kaam", "baat", "saath".
+    let is_vowel = |c: char| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u');
+    let long = chars.iter().any(|c| matches!(c.1, 0x06 | 0x3E));
+    let one = text.matches(is_vowel).count() == 1 && !text.ends_with(is_vowel);
+    if chars[0].1 == 0x06 || (long && one) {
+        return text.replacen('a', "aa", 1);
+    }
+    text
+}
+
+fn spell(chars: &[(Indic, u32)]) -> String {
     let script = chars[0].0;
     let inherent = if script == Indic::Bengali { "o" } else { "a" };
     let mut out: Vec<Syllable> = Vec::new();
@@ -287,10 +360,13 @@ mod tests {
         for (hi, en) in [
             ("मैं अभी सो रहा हूँ।", "Main abhi so raha hun."),
             ("मैं घर जा रहा हूँ", "Main ghar ja raha hun"),
-            ("करना मतलब नहीं है", "Karna matlab nahin hai"),
-            ("मित्र ज्ञान ज़रूर पढ़ना", "Mitra gyan zarur parhna"),
-            ("कमरे में फ़ोन है", "Kamre men fon hai"),
+            ("करना मतलब नहीं है", "Karna matlab nahi hai"),
+            ("मित्र ज्ञान ज़रूर पढ़ना", "Mitra gyaan zarur parhna"),
+            ("कमरे में फ़ोन है", "Kamre mein phone hai"),
             ("१२ बजे", "12 baje"),
+            ("आज बहुत काम है, दोस्त", "Aaj bahut kaam hai, dost"),
+            ("वह लड़का यह बात थोड़ा जानता है", "Woh ladka yeh baat thoda janta hai"),
+            ("हाँ, अच्छा, चाहिए", "Haan, accha, chahiye"),
         ] {
             assert_eq!(romanise(hi).replace("parna", "parhna"), en);
         }
@@ -302,7 +378,7 @@ mod tests {
         assert_eq!(romanise("ମୁଁ ଓଡ଼ିଆ"), "Mun oria");
         assert_eq!(romanise("ਮੈਂ ਘਰ"), "Main ghar");
         assert_eq!(romanise("தமிழ்"), "Tamil");
-        assert_eq!(romanise("मैं PowerShell में हूँ"), "Main PowerShell men hun");
+        assert_eq!(romanise("मैं PowerShell में हूँ"), "Main PowerShell mein hun");
         assert_eq!(romanise("plain English stays. here too"), "plain English stays. here too");
         assert!(is_indic("ok है") && !is_indic("ok привет"));
     }

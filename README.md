@@ -18,7 +18,8 @@ G3240 with 8 GB RAM).
   - **Preview only:** nothing is typed into other apps.
 
   `Esc`, or a key you choose, ends dictation at once and types the words recognised so far. A small floating widget
-  (`Ctrl+Shift+V`, adjustable size) shows the live text without taking focus.
+  (`Ctrl+Shift+V`, adjustable size, with or without the words) shows the live text without taking focus. *Pause* stops listening
+  without ending the session.
 - **Translator:** speak in one language and get the text in another, for voice typing and for files. 58 languages. Needs a
   cloud provider with a text model.
 - **Smart formatting** (cloud): punctuation, full grammar correction and misheard words corrected from the context, phrase by
@@ -28,15 +29,15 @@ G3240 with 8 GB RAM).
   offline recognition. It gets only the text.
 - **Your choice of letters:** the language's own script, or English letters ("Main abhi so raha hun"). Letters, translation and
   correction can be changed while you speak.
-- **Listens again** (Gemini): the text model hears each phrase as well as reading it, to find misheard words and to follow your
-  tone and accent. It uses more of your limits and can be turned off.
+- **Listens again** (Gemini): each phrase is heard a second time, to find misheard words and to follow your tone and accent. It works
+  with any writer: a ChatGPT plan or Claude gets both versions as text, never the sound. It uses more of your limits and can be turned off.
 - **Sentences go on after a pause:** a full stop typed too early is taken back when you continue.
 - **Learns from you, on your PC:** words you correct in the Library, and the names and languages you use often. You can see and
   delete everything it learned.
 - **Stops by itself** after 2 minutes without speech (adjustable).
 - **Types into administrator apps** as well, if you allow Voiscrption to start as administrator.
 - **Recording Studio:** lossless WAV recording with pause/resume, live level meter, playback, rename, favourites and
-  one-click transcription. FFmpeg is not included; WAV works without it. A recording interrupted by a crash or power
+  one-click transcription. Save a copy as MP3, M4A or FLAC. FFmpeg is not included; WAV works without it. A recording interrupted by a crash or power
   loss is repaired at the next start and listed as *(recovered)*.
 - **Transcribe files:** MP3, M4A, WAV, FLAC, OGG, MP4, MOV, MKV and more. Long files are split at quiet points and
   processed part by part. Failed jobs resume from the failed part.
@@ -46,9 +47,10 @@ G3240 with 8 GB RAM).
   Library.
 - **Statistics:** words, time, speed, languages and the apps you dictate into, for the last hour up to all time. They count while
   you speak. Numbers only, on your PC.
-- **Library and editor:** language labels, search, filter, favourites and folders; edit transcripts; translate them into 58
-  languages and switch between the original and each translation; export TXT and Markdown. SRT and
-  VTT export is available when the provider returned real timestamps.
+- **Library and editor:** language labels, search, filters by date, provider and source, favourites and folders; edit transcripts
+  (saved by itself), play the sound from any timed line, transcribe again; read the same words in English
+  letters; translate them into 58 languages and switch between all versions; export TXT and Markdown. SRT and
+  VTT export is available when the provider returned real timestamps, in the original script or in English letters.
 - **AI enhancement:** grammar correction, translation, clean-up, filler removal, tone changes, notes, email, summary, action items or a custom
   instruction. The result appears side by side with the original. The original is always kept.
 - **Offline transcription, no API key:** voice typing and files on your own PC with the Vosk speech engine. Download one
@@ -62,17 +64,19 @@ G3240 with 8 GB RAM).
   | OpenAI | yes | yes | yes | Usage-based |
   | Qwen Cloud | yes | yes | yes | Limited trial, then usage-based |
   | Groq | no | yes | yes | Free tier with limits, then usage-based |
+  | Cloudflare Workers AI | no | yes | yes | A free amount every day, then usage-based |
+  | Hugging Face | no | yes | yes | Usage-based; a PRO account includes a small credit |
   | OpenRouter | no | no | yes | Free models with daily limits; others usage-based |
   | Anthropic Claude | no | no | yes | Usage-based |
   | ChatGPT plan (sign-in, no key; preview by OpenAI, text only) | no | no | yes | Included in your plan's limits |
 
   *Text enhancement* includes correcting and translating what you dictate and your files.
 
-  Costs were checked on 2026-12-12 and can change; the app links to each provider's pricing page. The app shows
+  Costs were checked on 2026-12-12 and 2026-12-13 and can change; the app links to each provider's pricing page. The app shows
   separately whether a key is saved, the connection works, a live session was confirmed and speech was recognised.
 - **Guide:** a page in the app that explains everything, with a search.
 - **Tells you when the internet is gone:** the AI providers cannot work then, and offline speech models go on.
-- **Update Log:** every build's changes, inside the app.
+- **Update Log** and **About:** every build's changes, and who makes the app, inside the app.
 - **Appearance:** nine glass themes, dark and light; accent colours; five styles of window buttons, including traffic lights;
   rounded corners for the window and for what is inside it, 0 to 24 px; a sidebar that collapses to icons; density; text size;
   animation on/off and speed.
@@ -93,7 +97,7 @@ G3240 with 8 GB RAM).
 The installer is not code-signed, so Windows SmartScreen may show a warning the first time. Choose **More info**, then **Run
 anyway**. The SHA-256 checksums are on the release page.
 
-1. Download `Voiscrption_1.5.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
+1. Download `Voiscrption_1.6.0_x64-setup.exe` from [Releases](https://github.com/kosandra0/Voiscription/releases) and run it (per-user install, no admin rights needed).
 2. Open **AI Providers**. Either download a speech model under **Speech models on this PC**, or choose **Connect** on a
    provider, paste your API key and save it. **Test live session** checks voice typing without sending audio.
 3. Under **Models in use**, choose what **Voice typing** and **Files and recordings** use.

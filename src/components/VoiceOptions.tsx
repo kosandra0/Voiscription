@@ -100,6 +100,7 @@ function AdminToggle() {
 /** The widget follows when the slider rests. */
 function WidgetSize() {
   const saved = useStore((s) => s.settings!.voice.widgetSize);
+  const compact = useStore((s) => s.settings!.voice.widgetCompact);
   const update = useStore((s) => s.updateSettings);
   const toast = useStore((s) => s.toast);
   const [size, setSize] = useState(saved);
@@ -122,6 +123,11 @@ function WidgetSize() {
         </output>
         <Button size="sm" disabled={size === 85} onClick={() => change(85)}>
           Reset
+        </Button>
+      </div>
+      <div className="row">
+        <Button size="sm" aria-pressed={compact} title="One line without the recognised words" onClick={() => update((s) => void (s.voice.widgetCompact = !compact))}>
+          {compact ? "Show the words" : "Small widget"}
         </Button>
         <Button size="sm" onClick={() => api.setWidgetVisible(true).catch((e) => toast("error", errorMessage(e)))}>
           Show the widget
@@ -223,10 +229,14 @@ export const TypingCard = memo(function TypingCard() {
           />
         </Field>
       )}
-      {v.smartFormat && writerOf(settings, "voice") === "gemini" && settings.ai.liveProvider === "gemini" && (
+      {v.smartFormat && settings.ai.liveProvider === "gemini" && (
         <Toggle
           label="Listen again before writing"
-          hint="The text model hears each phrase as well as reading it. That finds misheard words, keeps Hindi and other languages as you said them, and lets punctuation follow your tone. Your speech goes to Gemini a second time, which counts towards its limits."
+          hint={
+            writerOf(settings, "voice") === "gemini"
+              ? "The text model hears each phrase as well as reading it. That finds misheard words, keeps Hindi and other languages as you said them, and lets punctuation follow your tone. Your speech goes to Gemini a second time, which counts towards its limits."
+              : `Gemini hears each phrase a second time, without seeing its first text. ${providerName(writerOf(settings, "voice"))} then gets both versions and picks the right words. Recommended: it finds most misheard words. Your speech goes only to Gemini and counts towards its limits.`
+          }
           checked={v.listenAgain}
           onChange={(x) => update((s) => void (s.voice.listenAgain = x))}
         />

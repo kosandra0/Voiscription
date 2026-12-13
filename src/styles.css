@@ -610,6 +610,8 @@ kbd {
 .save-state.saved { color: var(--good); }
 .segments { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
 .segment { display: grid; grid-template-columns: 96px 1fr; gap: 12px; font-size: 0.92rem; }
+.segment button.time { border: 0; background: none; padding: 2px 0 0; text-align: left; cursor: pointer; }
+.segment button.time:hover { color: var(--accent-strong); text-decoration: underline; }
 .segment .time { color: var(--muted); font-family: var(--mono); font-size: 0.8rem; padding-top: 2px; }
 details > summary { list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
@@ -747,7 +749,7 @@ body.widget-body { background: transparent; overflow: hidden; }
 .widget-provider { overflow: hidden; text-overflow: ellipsis; }
 .widget-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
 .widget-dot.listening { background: var(--bad); animation: blink 1.6s var(--ease) infinite; }
-.widget-dot.connecting, .widget-dot.finishing { background: var(--warn); }
+.widget-dot.connecting, .widget-dot.finishing, .widget-dot.paused { background: var(--warn); }
 .widget-dot.error { background: var(--bad); }
 @keyframes blink { 50% { opacity: 0.35; } }
 .widget-level { height: 3px; border-radius: var(--radius-pill); background: rgb(127 127 127 / 0.18); overflow: hidden; }
@@ -759,7 +761,14 @@ body.widget-body { background: transparent; overflow: hidden; }
 .widget-warning { color: var(--warn); }
 .widget-placeholder { color: var(--muted); }
 .widget-actions { display: flex; flex-direction: column; gap: 2px; }
-.widget .icon-btn { padding: 5px; color: var(--muted); }
+.widget-note { color: var(--warn); overflow: hidden; text-overflow: ellipsis; }
+.widget-note.is-error { color: var(--bad); }
+/* One line: the state, the level and the buttons. */
+.widget.compact { inset: 6px; gap: 9px; padding: 5px 7px; border-radius: calc(var(--radius) + 4px); }
+.widget.compact .widget-mic { width: 34px; height: 34px; }
+.widget.compact .widget-mic svg { width: 15px; height: 15px; }
+.widget.compact .widget-actions { flex-direction: row; gap: 0; }
+.widget .icon-btn { padding: 4px; color: var(--muted); }
 .widget .icon-btn:hover { background: rgb(127 127 127 / 0.16); color: inherit; }
 
 /* ---------- provider catalogue, models and update log ---------- */
@@ -853,3 +862,18 @@ button.model-row[aria-pressed="true"] { border-color: var(--accent); background:
 .rank-share { text-align: right; min-width: 4ch; color: var(--muted); }
 .rank-track { align-self: center; height: 7px; }
 .rank-track span { display: block; height: 100%; min-width: 3px; border-radius: 0 4px 4px 0; background: var(--accent); }
+
+/* About */
+.about-app { display: flex; align-items: center; gap: 16px; }
+.about-app h2 { font-family: var(--font-display); font-size: 1.5rem; }
+.accounts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+.account {
+  width: 100%; display: flex; align-items: center; gap: 14px; padding: 12px 14px; text-align: left;
+  font: inherit; color: var(--text); cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.account:hover { background: var(--hover); border-color: var(--border-strong); }
+.account > span { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.account > svg { flex: none; }
+.account > svg:last-child { color: var(--muted); }

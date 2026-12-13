@@ -32,7 +32,7 @@ use crate::transcription::local::{self, SpeechDir};
 use crate::transcription::smart::{self, Style, TextModel};
 use crate::transcription::speakers::{self, Known};
 use crate::transcription::types::{FileTranscription, ProviderError, ProviderErrorKind, TranscriptionOptions};
-use crate::transcription::{compat, gemini, openai, qwen};
+use crate::transcription::{compat, gemini, hosted, openai, qwen};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -357,6 +357,8 @@ fn chunk_secs(provider: &str) -> u32 {
         "local" => local::FILE_CHUNK_SECS,
         "openai" => openai::FILE_CHUNK_SECS,
         "groq" => compat::GROQ_CHUNK_SECS,
+        "huggingface" => hosted::HF_CHUNK_SECS,
+        "cloudflare" => hosted::CF_CHUNK_SECS,
         "qwen" => qwen::FILE_CHUNK_SECS,
         _ => gemini::FILE_CHUNK_SECS,
     }
@@ -648,7 +650,7 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
             continue;
         }
         let bytes = tokio::fs::read(&chunk.path).await?;
-        let region = settings.ai.qwen_region.as_str();
+        let region = settings.ai.place(&provider);
         let known = (settings.media.speakers && provider == "gemini").then(|| {
             let jobs = mgr.jobs.lock().unwrap_or_else(|e| e.into_inner());
             jobs.get(id).map(|j| j.known.clone()).unwrap_or_default()
@@ -671,6 +673,8 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
                     match p.as_str() {
                         "openai" => openai::transcribe_file(&k, &m, b, &o).await,
                         "groq" => compat::groq_transcribe(&k, &m, b, &o).await,
+                        "huggingface" => hosted::hf_transcribe(&k, &m, b, &o).await,
+                        "cloudflare" => hosted::cf_transcribe(&k, region, &m, &b, &o).await,
                         _ => qwen::transcribe_file(&k, &m, b, &o, region).await,
                     }
                 }
@@ -796,8 +800,7 @@ async fn second_version(
     if !settings.ai.enhancement_enabled {
         return keep_here("It was not changed further, because AI text enhancement is turned off under AI Providers.");
     }
-    let region = &settings.ai.qwen_region;
-    let model = |p: &str, key: &str| TextModel::new(p, key, settings.ai.model_for(p, "text"), region);
+    let model = |p: &str, key: &str| TextModel::new(p, key, settings.ai.model_for(p, "text"), settings.ai.place(p));
     let own = model(provider, key);
     let chosen = if writer == provider {
         own

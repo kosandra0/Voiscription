@@ -109,6 +109,7 @@ pub fn start(app: &AppHandle, title: Option<String>) -> AppResult<RecordingStatu
     let capture = capture::start(CaptureConfig {
         device_id: settings.audio.input_device_id.clone(),
         auto_fallback: settings.audio.auto_fallback,
+        side: settings.audio.side(),
         wav_path: Some(partial_path.clone()),
         stream: None,
         level_interval_ms: interval,

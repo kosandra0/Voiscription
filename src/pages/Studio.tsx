@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { AudioPlayer } from "../components/AudioPlayer";
+import { save } from "@tauri-apps/plugin-dialog";
 import { ask } from "../lib/ask";
-import { AudioLines, BookText, Circle, FileText, FolderOpen, Mic, Pause, Pencil, Play, Search, Square, Star, Trash2, X } from "lucide-react";
-import { api, errorMessage, type InputDevice, type Recording } from "../lib/tauri";
-import { formatBytes, formatDate, formatDuration, levelToUnit } from "../lib/formatting";
+import { AudioLines, BookText, Circle, Download, FileText, FolderOpen, Mic, Pause, Pencil, Play, Search, Square, Star, Trash2, X } from "lucide-react";
+import { api, errorMessage, type Recording } from "../lib/tauri";
+import { useInputDevices } from "../lib/devices";
+import { exportFileName, formatBytes, formatDate, formatDuration, levelToUnit } from "../lib/formatting";
 import { titleSchema } from "../lib/validation";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Empty, Modal, PageHeader } from "../components/ui";
@@ -87,7 +89,8 @@ export default function Studio() {
   const [playing, setPlaying] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<Recording | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [devices, setDevices] = useState<InputDevice[] | null>(null);
+  const [exporting, setExporting] = useState<string | null>(null);
+  const { devices } = useInputDevices();
 
   const state = recording?.state ?? "idle";
   const active = state !== "idle";
@@ -106,9 +109,6 @@ export default function Studio() {
     api.recordingTranscripts().then(setTranscripts).catch(() => {});
   }, [libraryVersion]);
 
-  useEffect(() => {
-    api.listInputDevices().then(setDevices).catch(() => setDevices([]));
-  }, []);
 
   // The duration comes from Rust (sample count), polled while recording.
   useEffect(() => {
@@ -143,6 +143,24 @@ export default function Studio() {
     }
     if (playing === r.id) setPlaying(null);
     run(() => api.deleteRecording(r.id));
+  };
+
+  /** A copy in the format the user picks in the save window. */
+  const exportCopy = async (r: Recording) => {
+    const path = await save({
+      defaultPath: exportFileName(r.title, "mp3"),
+      filters: ["MP3", "M4A", "FLAC", "WAV"].map((name) => ({ name, extensions: [name.toLowerCase()] })),
+    });
+    if (!path) return;
+    setExporting(r.id);
+    try {
+      await api.exportRecording(r.id, path);
+      toast("success", "Copy saved");
+    } catch (e) {
+      toast("error", errorMessage(e));
+    } finally {
+      setExporting(null);
+    }
   };
 
   const selectedId = settings.audio.inputDeviceId;
@@ -273,6 +291,9 @@ export default function Studio() {
                   </button>
                   <button className="icon-btn" aria-label={`Show ${r.title} in folder`} title="Show in folder" disabled={!r.fileExists} onClick={() => run(() => api.openRecordingExternal(r.id, true))}>
                     <FolderOpen size={16} />
+                  </button>
+                  <button className="icon-btn" aria-label={`Save a copy of ${r.title}`} title={exporting === r.id ? "Saving the copy…" : "Save a copy as MP3, M4A, FLAC or WAV"} disabled={!r.fileExists || exporting !== null} onClick={() => exportCopy(r)}>
+                    <Download size={16} />
                   </button>
                   {transcripts[r.id] && (
                     <Button size="sm" variant="primary" icon={<BookText size={14} />} title="Read, correct or translate the transcript" onClick={() => go("library", transcripts[r.id])}>

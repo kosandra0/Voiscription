@@ -50,7 +50,8 @@ pub enum AuthMethod {
 pub enum Integration {
     /// Works in this app.
     Available,
-    /// Known, but this app has no adapter for it. Shown for information only.
+    /// Known, but this app has no adapter for it. Shown for information only. None at the moment.
+    #[allow(dead_code)]
     NotIntegrated,
 }
 
@@ -287,10 +288,9 @@ pub static PROVIDERS: &[Provider] = &[
         models: &[
             file("whisper-large-v3-turbo", "Whisper Large v3 Turbo", PricingClass::FreeTier, true, "Fast. Timestamps for SRT/VTT."),
             file("whisper-large-v3", "Whisper Large v3", PricingClass::FreeTier, true, "More accurate, slower. Timestamps for SRT/VTT."),
-            text("llama-3.3-70b-versatile", "Llama 3.3 70B", PricingClass::FreeTier, "General text model."),
-            text("llama-3.1-8b-instant", "Llama 3.1 8B", PricingClass::FreeTier, "Small and fast."),
-            text("openai/gpt-oss-120b", "GPT-OSS 120B", PricingClass::FreeTier, "Open-weight model."),
-            text("openai/gpt-oss-20b", "GPT-OSS 20B", PricingClass::FreeTier, "Open-weight model, smaller."),
+            text("openai/gpt-oss-120b", "GPT-OSS 120B", PricingClass::FreeTier, "Writes better than the smaller one."),
+            text("openai/gpt-oss-20b", "GPT-OSS 20B", PricingClass::FreeTier, "Smaller and faster."),
+            text("qwen/qwen3.8-27b", "Qwen 3.8 27B", PricingClass::FreeTier, "A preview: Groq may remove it at short notice."),
         ],
     },
     Provider {
@@ -409,48 +409,85 @@ pub static PROVIDERS: &[Provider] = &[
     Provider {
         id: "huggingface",
         name: "Hugging Face",
-        summary: "Hosts speech models behind a token. Not connected to this app.",
-        integration: Integration::NotIntegrated,
+        summary: "One token for open speech and text models on many hosts. Files and text; no live voice typing.",
+        integration: Integration::Available,
         auth: AuthMethod::ApiKey,
-        capabilities: &[FileTranscription],
-        pricing: PricingClass::Unknown,
-        pricing_note: "Check your account: credits depend on the plan.",
-        checked: CHECKED,
-        data_note: "",
-        setup: "",
+        capabilities: &[FileTranscription, TextEnhancement],
+        pricing: PricingClass::Paid,
+        pricing_note: "Usage-based, at the price of the host that answers. A free account has no credit included; a PRO account has a small monthly credit, and more can be bought.",
+        checked: "2026-12-13",
+        data_note: "Audio or text is sent to Hugging Face, which passes it to the host of the model. Each host has its own data policy.",
+        setup: "Create a fine-grained token with the permission \"Make calls to Inference Providers\". \"Get a key\" opens that page with the permission already chosen.",
         multilingual: true,
-        discovery: false,
-        test_note: "",
+        discovery: true,
+        test_note: "Checks the token, then lists speech and text models. Sends no audio or text and does not prove that your account has credit.",
         regions: &[],
-        key_url: None,
+        key_url: Some(
+            "https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained",
+        ),
         docs_url: "https://huggingface.co/docs/inference-providers/guides/speech-to-text",
         pricing_url: Some("https://huggingface.co/docs/inference-providers/en/pricing"),
-        terms_url: None,
-        privacy_url: None,
-        models: &[],
+        terms_url: Some("https://huggingface.co/terms-of-service"),
+        privacy_url: Some("https://huggingface.co/privacy"),
+        models: &[
+            file(
+                "openai/whisper-large-v3",
+                "Whisper Large v3",
+                PricingClass::Paid,
+                true,
+                "Accurate, about 100 languages. Timestamps for SRT/VTT if the host returns them.",
+            ),
+            file(
+                "openai/whisper-large-v3-turbo",
+                "Whisper Large v3 Turbo",
+                PricingClass::Paid,
+                true,
+                "Faster, a little less accurate. Timestamps if the host returns them.",
+            ),
+            text("deepseek-ai/DeepSeek-V4.1-Flash", "DeepSeek V4.1 Flash", PricingClass::Paid, "Fast general model."),
+            text("openai/gpt-oss-120b", "GPT-OSS 120B", PricingClass::Paid, "Open-weight model."),
+            text("google/gemma-4-31B-it", "Gemma 4 31B", PricingClass::Paid, "Good with many languages."),
+        ],
     },
     Provider {
         id: "cloudflare",
         name: "Cloudflare Workers AI",
-        summary: "Hosts Whisper for Cloudflare accounts. Not connected to this app.",
-        integration: Integration::NotIntegrated,
+        summary: "Whisper for files and open text models, with a free amount every day. No live voice typing.",
+        integration: Integration::Available,
         auth: AuthMethod::ApiKey,
-        capabilities: &[FileTranscription],
-        pricing: PricingClass::Paid,
-        pricing_note: "Usage-based.",
-        checked: CHECKED,
-        data_note: "",
-        setup: "",
+        capabilities: &[FileTranscription, TextEnhancement],
+        pricing: PricingClass::FreeTier,
+        pricing_note: "10,000 units (\"neurons\") a day are free, also without a paid plan. That is about 3.5 hours of audio with Whisper Large v3 Turbo, less if you also correct text. It starts again at 00:00 UTC.",
+        checked: "2026-12-13",
+        data_note: "Audio or text is sent to Cloudflare and handled under its terms.",
+        setup: "You need two things from the Cloudflare dashboard, under Workers AI > Use REST API: your account ID, and an API token made with the Workers AI template.",
         multilingual: true,
-        discovery: false,
-        test_note: "",
+        discovery: true,
+        test_note: "Checks the token and the account ID by listing models. Sends no audio or text.",
         regions: &[],
-        key_url: None,
-        docs_url: "https://developers.cloudflare.com/workers-ai/models/whisper/",
-        pricing_url: None,
-        terms_url: None,
-        privacy_url: None,
-        models: &[],
+        key_url: Some("https://dash.cloudflare.com/?to=/:account/ai/workers-ai"),
+        docs_url: "https://developers.cloudflare.com/workers-ai/get-started/rest-api/",
+        pricing_url: Some("https://developers.cloudflare.com/workers-ai/platform/pricing/"),
+        terms_url: Some("https://www.cloudflare.com/terms/"),
+        privacy_url: Some("https://www.cloudflare.com/privacypolicy/"),
+        models: &[
+            file(
+                "@cf/openai/whisper-large-v3-turbo",
+                "Whisper Large v3 Turbo",
+                PricingClass::FreeTier,
+                true,
+                "About 100 languages. Timestamps for SRT/VTT.",
+            ),
+            text("@cf/zai-org/glm-4.7-flash", "GLM 4.7 Flash", PricingClass::FreeTier, "Fast, many languages."),
+            text("@cf/google/gemma-4-26b-a4b-it", "Gemma 4 26B", PricingClass::FreeTier, "Good with many languages."),
+            text("@cf/openai/gpt-oss-20b", "GPT-OSS 20B", PricingClass::FreeTier, "Open-weight model."),
+            text(
+                "@cf/mistralai/mistral-small-3.1-24b-instruct",
+                "Mistral Small 3.1",
+                PricingClass::FreeTier,
+                "General text model.",
+            ),
+        ],
     },
 ];
 
@@ -505,7 +542,7 @@ mod tests {
             let needs_key = p.integration == Integration::Available && p.auth != AuthMethod::None;
             assert_eq!(needs_key, SecretProvider::parse(p.id).is_ok(), "{}", p.id);
         }
-        assert_eq!(SecretProvider::all().len(), 7);
+        assert_eq!(SecretProvider::all().len(), 9);
     }
 
     #[test]
@@ -522,7 +559,12 @@ mod tests {
         assert!(!supports("anthropic", "live") && !supports("anthropic", "file"));
         assert!(supports("chatgpt", "text") && !supports("chatgpt", "live") && !supports("chatgpt", "file"));
         assert!(!supports("groq", "live") && !supports("openrouter", "file"));
-        assert!(!supports("huggingface", "file"), "a provider without an adapter is never selectable");
+        for id in ["huggingface", "cloudflare"] {
+            assert!(supports(id, "file") && supports(id, "text") && !supports(id, "live"), "{id}");
+            let s = crate::storage::settings::AppSettings::default();
+            assert!(["file", "text"].iter().all(|u| is_known(id, s.ai.model_for(id, u), u)), "{id}: the usual models");
+        }
+        assert!(!supports("nobody", "file"), "an unknown provider is never selectable");
         assert!(is_known("gemini", "gemini-transcribe-live-1", "live"));
         assert!(!is_known("gemini", "gemini-transcribe-live-1", "file"));
         for model in crate::transcription::gemini::file_models("") {

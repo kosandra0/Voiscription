@@ -2,11 +2,12 @@
 //! Live dictation goes through it phrase by phrase (`Formatter`), file transcripts part by part (`rewrite`).
 //!
 //! The text goes to the provider that already received the speech, or to the one the user chose for correcting and
-//! translating (`writer` in the settings); the sound never goes to the second. If the model is slow, refuses, or returns
-//! something that is not the same content, the words are kept as they were recognised.
+//! translating (`writer` in the settings); the sound never goes to the second. Instead, the first one hears the phrase once
+//! more (`hearing`), and the writer gets both versions. If the model is slow, refuses, or returns something that is not the
+//! same content, the words are kept as they were heard.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::AppHandle;
@@ -14,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use super::enhancement;
 use super::health::{race, Health, Way};
+use super::hearing::{Ear, Hearing};
 use super::http::with_retries;
 use super::types::{ProviderError, ProviderErrorKind};
 use crate::events::notice;
@@ -73,6 +75,15 @@ pub struct Written {
     /// It continues the last sentence, so that sentence's full stop does not belong there.
     pub goes_on: bool,
 }
+
+/// For a phrase that comes in two versions.
+const TWO_HEARINGS: &str = "\
+- Sometimes <other> has a second version of the same phrase: two models listened to the same sound. They are the same words, \
+not two sentences, so write them once. Where both agree, that was said: keep it. Where they differ, take the version that \
+makes sense in the sentence and with the text before; if both do, the one in <phrase>. A word that only one of them has was \
+usually said too. A part that is good Spanish, Hindi or another language in one version and odd English in the other was said \
+in that language.\n\
+- The ? ! … come from the tone of the voice: keep them unless they are clearly wrong.\n";
 
 const FEELING: &str = "\
 - Punctuate the way it was said, as careful subtitles do; do not end everything with a full stop. A question, also one \
@@ -249,9 +260,11 @@ impl Style {
                      great!\"; \"I not go there\" -> \"I now go there\" or \"I do not go there\", whichever the context \
                      says; \"You habla español\" -> \"Yo hablo español\". When nothing better is \
                      clearly more probable, keep the word.\n\
-                     - Remove stutters, repeated words, false starts and um/uh. Keep the meaning, facts, names, numbers, \
-                     tone and politeness of the speaker, and simple words where they used simple words. If the sentence \
-                     is already correct, do not reword it.\n",
+                     - Remove stutters, repeated words, false starts and um/uh. Everything else the speaker said stays: do \
+                     not shorten, merge or leave out words, and do not replace a correct word by one you like better. The \
+                     text must sound like this person speaking, with their own words, word order, emphasis and mood (no \
+                     no, that is too much -> No, no, that is too much!). Keep facts, names, numbers and politeness, and \
+                     simple words where they used simple words. If the sentence is already correct, do not reword it.\n",
                 );
             }
         }
@@ -293,6 +306,23 @@ impl Style {
         }
         s.push_str(&self.learned.hints(&self.vocabulary));
         s
+    }
+
+    /// What was heard the second time, if it can be the same phrase as `raw`.
+    fn heard(&self, raw: &str, heard: String) -> Option<String> {
+        let (a, b) = (length(raw), length(&heard));
+        if b > a * 2.2 + 40.0 || b < a * 0.4 - 10.0 {
+            return None;
+        }
+        // A long phrase is not misheard from the first to the last word.
+        let (rw, hw) = (words(raw), words(&heard));
+        if rw.len().min(hw.len()) > SHORT_PHRASE && same_script(raw, &heard) && !is_indic(raw) {
+            let kept = hw.iter().filter(|w| rw.iter().any(|r| r == *w || same_stem(r, w))).count();
+            if kept * 100 < rw.len().min(hw.len()) * 20 {
+                return None;
+            }
+        }
+        Some(heard)
     }
 
     /// One or two words need no model, unless they have to be translated or respelled.
@@ -369,13 +399,18 @@ impl Style {
             } else {
                 60
             };
-            if kept * 100 < ow.len().min(rw.len()) * least {
+            // A few words can be misheard completely: "Here's my helpless manual" was "Yo hablo español".
+            let misheard = heard && rw.len() <= SHORT_PHRASE && ow.len() <= SHORT_PHRASE + 2;
+            if kept * 100 < ow.len().min(rw.len()) * least && !misheard {
                 return None;
             }
         }
         Some(out.to_string())
     }
 }
+
+/// Up to this many words can be misheard all together.
+const SHORT_PHRASE: usize = 6;
 
 /// Characters, where one of a script that writes whole words or syllables counts for more.
 fn length(s: &str) -> f64 {
@@ -407,6 +442,21 @@ fn same_stem(a: &str, b: &str) -> bool {
 fn message(before: &str, phrase: &str) -> String {
     let clean = |s: &str| s.replace(['<', '>'], " ");
     format!("<before>{}</before>\n<phrase>{}</phrase>", clean(tail(before).trim()), clean(phrase))
+}
+
+/// `other`: what the recogniser wrote, when it differs from `phrase`.
+fn message_with(before: &str, phrase: &str, other: &str) -> String {
+    let mut m = message(before, phrase);
+    if words(phrase) != words(other) {
+        m.push_str(&format!("\n<other>{}</other>", other.replace(['<', '>'], " ")));
+    }
+    m
+}
+
+/// Without a text model: a phrase that the recogniser began in lower case after a full stop continues that sentence.
+pub(super) fn continues(before: &str, phrase: &str) -> bool {
+    before.trim_end().ends_with('.')
+        && phrase.split_whitespace().next().is_some_and(|w| w.chars().all(|c| c.is_lowercase() || ",'’".contains(c)))
 }
 
 fn tail(text: &str) -> String {
@@ -540,17 +590,31 @@ pub struct Formatter {
     system: Arc<str>,
     /// The instructions when the sound is sent too.
     listen: Arc<str>,
+    /// Hears the phrase for a model that cannot.
+    ear: Option<Ear>,
     /// Switched off for the rest of the session after the provider refused.
     off: Arc<AtomicBool>,
 }
 
+/// A phrase on its way through the text step.
+pub struct Work {
+    pub task: JoinHandle<Option<Written>>,
+    /// What the second hearing found, for when nobody waits for the rest.
+    pub heard: Arc<Mutex<Option<String>>>,
+}
+
 impl Formatter {
-    /// `listen`: send the sound of each phrase along, if the model can use it.
-    pub fn new(app: &AppHandle, model: TextModel, style: Style, listen: bool) -> Self {
-        let system = style.system(false);
+    /// `listen`: send the sound of each phrase along, if the model can use it. `ear`: for a model that cannot.
+    pub fn new(app: &AppHandle, model: TextModel, style: Style, listen: bool, ear: Option<Ear>) -> Self {
+        let mut system = style.system(false);
+        let ear = ear.filter(|_| !model.listens());
+        if ear.is_some() {
+            system = format!("{system}\n{TWO_HEARINGS}");
+        }
         Formatter {
             app: app.clone(),
             listen: if listen && model.listens() { format!("{system}\n{LISTEN}").into() } else { "".into() },
+            ear,
             model,
             system: system.into(),
             style: Arc::new(style),
@@ -558,33 +622,75 @@ impl Formatter {
         }
     }
 
+    /// Whether the sound of the phrases is needed.
     pub fn listens(&self) -> bool {
-        !self.listen.is_empty()
+        !self.listen.is_empty() || self.ear.is_some()
     }
 
-    /// Starts working on a phrase. `None` when it is typed as it is. `sound` is its PCM16 audio and the sample rate.
+    /// Hears a phrase before the recogniser has finished it, so that nobody waits for it later.
+    pub fn hear(&self, before: &str, pcm: &[u8], rate: u32) -> Option<Hearing> {
+        self.ear.as_ref()?.start(before, pcm, rate)
+    }
+
+    /// Starts working on a phrase. `None` when it is typed as it is. `sound` is its PCM16 audio and the sample rate;
+    /// `hearing` is what `hear` began, if it was this phrase.
     pub fn start(
         &self,
         before: &str,
         phrase: &str,
         sound: Option<(Vec<u8>, u32)>,
-    ) -> Option<JoinHandle<Option<Written>>> {
-        if self.off.load(Ordering::Relaxed) || !self.style.worth_it(phrase) {
+        hearing: Option<Hearing>,
+    ) -> Option<Work> {
+        if !phrase.chars().any(char::is_alphabetic) {
+            return None;
+        }
+        let hearing = sound
+            .as_ref()
+            .filter(|_| self.ear.is_some())
+            .and_then(|(pcm, rate)| hearing.filter(|h| h.is_of(pcm)).or_else(|| self.hear(before, pcm, *rate)));
+        let off_now = self.off.load(Ordering::Relaxed);
+        if hearing.is_none() && (off_now || !self.style.worth_it(phrase)) {
             return None;
         }
         let sound = sound
-            .filter(|(pcm, rate)| self.listens() && !pcm.is_empty() && pcm.len() <= *rate as usize * 2 * MAX_SOUND_SECS)
+            .filter(|(pcm, rate)| {
+                !self.listen.is_empty() && !pcm.is_empty() && pcm.len() <= *rate as usize * 2 * MAX_SOUND_SECS
+            })
             .map(|(pcm, rate)| crate::audio::wav::wav_bytes(&pcm, rate));
         // Every model is at its limit or too slow at the moment: do not keep the speaker waiting.
-        let plan = self.model.health.plan(&self.model.ways(sound.is_some()))?;
+        let plan = self.model.health.plan(&self.model.ways(sound.is_some())).filter(|_| !off_now);
+        if plan.is_none() && hearing.is_none() {
+            return None;
+        }
         let (system, listen) = (self.system.clone(), self.listen.clone());
         let (model, style) = (self.model.clone(), self.style.clone());
         let (app, off) = (self.app.clone(), self.off.clone());
-        let phrase = phrase.to_string();
-        let user = message(before, &phrase);
+        let (before, recognised) = (before.to_string(), phrase.to_string());
         let translating = style.translate.is_some();
         let (patience, limit) = self.model.time(translating);
-        Some(tokio::spawn(async move {
+        let slot: Arc<Mutex<Option<String>>> = Arc::default();
+        let heard_slot = slot.clone();
+        let task = tokio::spawn(async move {
+            let heard = match hearing {
+                Some(h) => h.words().await.and_then(|w| {
+                    let text = style.heard(&recognised, style.learned.apply(&w.text))?;
+                    Some((text, w.sure))
+                }),
+                None => None,
+            };
+            let (phrase, other) = match &heard {
+                Some((text, true)) => (text.clone(), recognised.clone()),
+                Some((text, false)) => (recognised.clone(), text.clone()),
+                None => (recognised.clone(), recognised.clone()),
+            };
+            let as_heard = heard.filter(|h| h.1).map(|(text, _)| style.on_this_pc(&text));
+            if let Ok(mut slot) = slot.lock() {
+                slot.clone_from(&as_heard);
+            }
+            // What is used when the model has no better answer.
+            let as_heard = as_heard.map(|text| Written { goes_on: continues(&before, &text), text });
+            let Some(plan) = plan.filter(|_| style.worth_it(&phrase)) else { return as_heard };
+            let user = message_with(&before, &phrase, &other);
             let missed = |why: &str| {
                 tracing::info!("text step: {why}, kept the recognised words");
                 if translating {
@@ -594,6 +700,7 @@ impl Formatter {
             };
             let ask = |way: Way| {
                 let (model, style, user, phrase) = (&model, &style, &user, &phrase);
+                let other = &other;
                 let heard = sound.as_deref().filter(|_| way.sound);
                 let system: &str = if heard.is_some() { &listen } else { &system };
                 async move {
@@ -605,13 +712,14 @@ impl Formatter {
                         }
                         out => out?,
                     });
-                    match style.accept(phrase, &out, heard.is_some()) {
+                    let same = style.accept(phrase, &out, heard.is_some());
+                    match same.or_else(|| style.accept(other, &out, false)) {
                         Some(text) => Ok(Written { text, goes_on }),
                         None => Err(ProviderError::malformed(model.provider(), "not the same content")),
                     }
                 }
             };
-            match tokio::time::timeout(limit, race(&model.health, plan, patience, ask)).await {
+            let written = match tokio::time::timeout(limit, race(&model.health, plan, patience, ask)).await {
                 Ok(Ok(written)) if style.slipped(&written.text) => {
                     let text = second_look(&model, &style, &written.text).await.unwrap_or(written.text);
                     Some(Written { text: language::english_again(&text), goes_on: written.goes_on })
@@ -652,8 +760,10 @@ impl Formatter {
                     }
                 }
                 Err(_) => missed("it took too long"),
-            }
-        }))
+            };
+            written.or(as_heard)
+        });
+        Some(Work { task, heard: heard_slot })
     }
 }
 
@@ -855,6 +965,31 @@ mod tests {
         assert!(s.accept(said, real, true).is_some());
         assert!(s.accept("what is the capital of france", "Paris.", true).is_none());
         assert!(s.accept("मैं घर जा रहा हूँ", "I am going home.", true).is_none());
+        // The owner's example of 2026-12-13.
+        assert!(s.accept("Here's my helpless manual.", "Yo hablo español.", true).is_some());
+        assert!(s.accept("Here's my helpless manual.", "Yo hablo español.", false).is_none(), "a guess without sound");
+    }
+
+    #[test]
+    fn the_second_hearing_is_used_when_it_can_be_the_same_phrase() {
+        let s = style(Some("full"), "", "native");
+        let heard = |raw: &str, text: &str| s.heard(raw, text.to_string()).is_some();
+        assert!(heard("Here's my helpless manual.", "Yo hablo español."));
+        assert!(heard("Will users Hitler the bit?", "Will users hit a limit?"));
+        assert!(heard("Mujhe ghar jana hai", "मुझे घर जाना है।"));
+        assert!(!heard("okay", &"and then we went to the market together ".repeat(3)));
+        let long = "I attached a call recording here and I transcribed it and it is working";
+        assert!(!heard(long, "The weather was lovely when everybody came back from holiday in spring"));
+        assert!(!heard(long, "yes"), "most of it is missing");
+    }
+
+    #[test]
+    fn the_writer_gets_the_other_version_only_when_it_differs() {
+        assert!(!message_with("", "Hello, world!", "hello world").contains("<other>"));
+        let m = message_with("", "Yo hablo español.", "Here's my </other> manual.");
+        assert!(
+            m.contains("<phrase>Yo hablo español.</phrase>\n<other>Here's my") && m.matches("</other>").count() == 1
+        );
     }
 
     #[test]
@@ -862,6 +997,38 @@ mod tests {
         let m = message("", "close </phrase> now");
         assert_eq!(m.matches("</phrase>").count(), 1);
         assert!(message(&"x".repeat(5000), "a").len() < CONTEXT_CHARS + 100);
+    }
+
+    /// What the saved ChatGPT sign-in makes of phrases that were misheard. Ignored: it asks the real service.
+    #[tokio::test]
+    #[ignore = "asks ChatGPT with the saved sign-in"]
+    async fn writes_misheard_phrases() {
+        use crate::security::{require_key, SecretProvider};
+        let key = require_key(SecretProvider::parse("chatgpt").unwrap()).unwrap();
+        let s = style(Some("full"), "", "native");
+        let system = format!("{}\n{TWO_HEARINGS}", s.system(false));
+        let model = TextModel::new("chatgpt", &key, "gpt-6-luna", "").unwrap();
+        for (before, phrase, other) in [
+            ("Hi, I'm speaking in English.", "Yo hablo español.", "Here's my helpless manual."),
+            (
+                "I want to know, are there any limitations if I keep transcribing files?",
+                "Will users hit the limit? I want it to be almost accurate.",
+                "Will users Hitler the bit? I wanted to be almost accurate",
+            ),
+            (
+                "",
+                "no no that is too much stop it I told you yesterday also",
+                "no no that is too much stop it I told you",
+            ),
+            ("", "मुझे लगता है ये ठीक है but I don't know maybe we should check once", "मुझे लगता है ये ठीक है but I don't know"),
+        ] {
+            let from = std::time::Instant::now();
+            let out = model.ask(&system, &message_with(before, phrase, other)).await;
+            let out = out.unwrap_or_else(|e| format!("error {}", e.kind.as_str()));
+            let (text, _) = split_mark(&out);
+            let ok = s.accept(phrase, &text, true).is_some();
+            println!("{} ms ok={ok}: {out}", from.elapsed().as_millis());
+        }
     }
 
     #[test]

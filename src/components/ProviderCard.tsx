@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ask } from "../lib/ask";
-import { Bot, CircleUserRound, CircleAlert, CircleCheck, CircleDashed, Cloud, ExternalLink, HardDrive, Route, Sparkles, Waves, Zap, type LucideIcon } from "lucide-react";
+import { Bot, CircleUserRound, CircleAlert, CircleCheck, CircleDashed, Cloud, CloudCog, ExternalLink, HardDrive, Route, Smile, Sparkles, Waves, Zap, type LucideIcon } from "lucide-react";
 import { api, errorMessage, type AppSettings, type ModelUse, type ProviderId, type ProviderLink, type RegistryProvider } from "../lib/tauri";
 import { buildModels, CAPABILITY_LABELS, isConnected, MODEL_PRICING_LABELS, PRICING_LABELS, supports } from "../lib/catalogue";
 import { apiKeySchema } from "../lib/validation";
@@ -9,7 +9,9 @@ import { liveLevels, modelFor, providerState } from "../lib/providerState";
 import { useStore } from "../store";
 import { Badge, Button, Card, Field, Select } from "./ui";
 
-const ICONS: Record<string, LucideIcon> = { local: HardDrive, gemini: Sparkles, openai: Waves, groq: Zap, qwen: Cloud, openrouter: Route, anthropic: Bot, chatgpt: CircleUserRound };
+const ICONS: Record<string, LucideIcon> = { local: HardDrive, gemini: Sparkles, openai: Waves, groq: Zap, qwen: Cloud, openrouter: Route, huggingface: Smile, cloudflare: CloudCog, anthropic: Bot, chatgpt: CircleUserRound };
+
+const ACCOUNT_ID = /^[0-9a-f]{32}$/i;
 
 const LINKS: Array<{ link: ProviderLink; label: string; url: (p: RegistryProvider) => string | null }> = [
   { link: "key", label: "Get a key", url: (p) => p.keyUrl },
@@ -212,6 +214,7 @@ function Setup({ p }: { p: RegistryProvider }) {
   const toast = useStore((s) => s.toast);
   const status = useStore((s) => s.providers.find((x) => x.provider === id));
   const [key, setKey] = useState("");
+  const [account, setAccount] = useState(settings.ai.cloudflareAccount);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "test" | "remove" | null>(null);
   const present = !!status?.hasKey;
@@ -255,6 +258,23 @@ function Setup({ p }: { p: RegistryProvider }) {
             value={settings.ai.qwenRegion}
             onChange={(v) => update((s) => void (s.ai.qwenRegion = v as AppSettings["ai"]["qwenRegion"]))}
             options={p.regions.map((r) => ({ value: r.id, label: r.name }))}
+          />
+        </Field>
+      )}
+      {id === "cloudflare" && (
+        <Field label="Account ID" hint="32 letters and digits. It is not a secret: without the token it opens nothing." error={account && !ACCOUNT_ID.test(account.trim()) ? "That is not an account ID. It has exactly 32 characters: digits and the letters a to f." : null}>
+          <input
+            className="input"
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="Paste your account ID"
+            aria-label="Cloudflare account ID"
+            value={account}
+            onChange={(e) => {
+              const v = e.target.value;
+              setAccount(v);
+              if (!v.trim() || ACCOUNT_ID.test(v.trim())) update((s) => void (s.ai.cloudflareAccount = v.trim().toLowerCase()));
+            }}
           />
         </Field>
       )}

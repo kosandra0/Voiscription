@@ -3,7 +3,7 @@
 // after a session has started, so it reads the current state once on mount and then follows events.
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Mic, Square, X, Maximize2, EyeOff } from "lucide-react";
+import { Mic, Pause, Play, Square, X, Maximize2, EyeOff } from "lucide-react";
 import {
   api,
   errorMessage,
@@ -52,6 +52,8 @@ function Widget() {
   const [now, setNow] = useState(Date.now());
   const [target, setTarget] = useState("");
   const [cancelTypes, setCancelTypes] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const [compact, setCompact] = useState(false);
   const levelRef = useRef<HTMLSpanElement>(null);
   const partialId = useRef("");
   const sessionId = useRef("");
@@ -64,6 +66,7 @@ function Widget() {
       applyAppearance(s.appearance);
       setTarget(s.voice.translateTo);
       setCancelTypes(s.voice.cancelTypes);
+      setCompact(s.voice.widgetCompact);
       // The window has the same size: see widget.rs.
       document.documentElement.style.zoom = String(s.voice.widgetSize / 100);
     };
@@ -82,6 +85,7 @@ function Widget() {
         setText(snap.finalText);
         setPartial(snap.partial);
         setStartedAt(snap.startedAtMs);
+        setPaused(snap.paused);
         if (snap.state.state === "error") setError(snap.state.error);
       } catch {
         // The next event brings the state.
@@ -104,11 +108,16 @@ function Widget() {
           setError(null);
           setWarning(null);
           setStartedAt(null);
+          setPaused(false);
         }
         // The clock runs from the moment the provider is ready, not from the button press.
         if (p.state === "listening") setStartedAt((t) => t ?? Date.now());
         if (p.state === "error") setError(p.error);
         if (p.state === "idle" || p.state === "cancelled" || p.state === "error") setPartial("");
+      }),
+      on<boolean>(EVENTS.dictationPaused, (p) => {
+        news++;
+        setPaused(p);
       }),
       on<NoticePayload>(EVENTS.notice, (n) => {
         if (n.level !== "warning") return;
@@ -160,12 +169,13 @@ function Widget() {
   // Two lines fit: show the newest words, not the oldest.
   const partialShown = tailText(partial, WIDGET_CHARS);
   const textShown = tailText(text, Math.max(0, WIDGET_CHARS - partialShown.length));
-  const placeholder = active ? stateHintShort(state) : stateName === "idle" && state?.text === "" ? NO_WORDS : "Press the microphone or your shortcut to start.";
+  const held = active && paused;
+  const placeholder = held ? "Paused. Nothing is heard until you go on." : active ? stateHintShort(state) : stateName === "idle" && state?.text === "" ? NO_WORDS : "Press the microphone or your shortcut to start.";
 
   return (
-    <div className={`widget state-${stateName}`} role="region" aria-label="Voice typing widget">
+    <div className={`widget state-${stateName} ${compact ? "compact" : ""}`} role="region" aria-label="Voice typing widget">
       <button
-        className={`widget-mic ${active ? "listening" : ""}`}
+        className={`widget-mic ${active && !held ? "listening" : ""}`}
         aria-label={active ? "Stop voice typing" : "Start voice typing"}
         title={active ? "Stop and type the rest" : "Start voice typing"}
         onClick={async () => {
@@ -182,8 +192,14 @@ function Widget() {
       </button>
       <div className="widget-main">
         <div className="widget-head">
-          <span className={`widget-dot ${stateName}`} aria-hidden="true" />
-          <span className="widget-state">{label(state)}</span>
+          <span className={`widget-dot ${held ? "paused" : stateName}`} aria-hidden="true" />
+          {compact && (error || warning) ? (
+            <span className={`widget-note ${error ? "is-error" : ""}`} role="alert" title={error ?? warning ?? undefined}>
+              {error ?? warning}
+            </span>
+          ) : (
+            <span className="widget-state">{held ? "Paused" : label(state)}</span>
+          )}
           {active && startedAt && <span className="widget-time">{formatDuration(Math.max(0, now - startedAt))}</span>}
           {active && !!state?.lagMs && <span>{Math.round(state.lagMs / 1000)} s behind</span>}
           {active && state?.provider && <span className="widget-provider">{state.provider === "local" ? "On this PC" : target ? `${shortProvider(state.provider)} → ${languageName(target)}` : providerName(state.provider)}</span>}
@@ -191,7 +207,7 @@ function Widget() {
         <div className="widget-level" aria-hidden="true">
           <span ref={levelRef} />
         </div>
-        <div className={`widget-text ${error ? "is-error" : warning ? "is-long" : ""}`} aria-live="polite" title={error ?? warning ?? undefined}>
+        {!compact && <div className={`widget-text ${error ? "is-error" : warning ? "is-long" : ""}`} aria-live="polite" title={error ?? warning ?? undefined}>
           {error ? (
             error
           ) : warning ? (
@@ -204,9 +220,14 @@ function Widget() {
           ) : (
             <span className="widget-placeholder">{placeholder}</span>
           )}
-        </div>
+        </div>}
       </div>
       <div className="widget-actions">
+        {active && stateName !== "finishing" && (
+          <button className="icon-btn" aria-label={held ? "Go on with voice typing" : "Pause voice typing"} title={held ? "Go on" : "Pause: nothing is heard"} onClick={() => api.pauseDictation(!held).catch((e) => setError(errorMessage(e)))}>
+            {held ? <Play size={15} /> : <Pause size={15} />}
+          </button>
+        )}
         <button className="icon-btn" aria-label="Open Voiscrption" title="Open Voiscrption" onClick={() => api.showMainWindow().catch((e) => setError(errorMessage(e)))}>
           <Maximize2 size={15} />
         </button>

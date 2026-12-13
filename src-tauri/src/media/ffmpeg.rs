@@ -156,35 +156,76 @@ pub async fn extract_audio(
     threads: u8,
     cancel: &CancellationToken,
 ) -> AppResult<()> {
+    let what = ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"];
+    run(tools, input, output, &what, threads, cancel).await.map_err(|e| match e {
+        AppError::Media(m) => AppError::Media(format!("Audio extraction failed{m}")),
+        other => other,
+    })
+}
+
+/// What a recording can be saved as.
+pub const EXPORT_FORMATS: &[&str] = &["mp3", "m4a", "flac", "wav"];
+
+/// Writes a copy of a recording in another format. `format` is one of `EXPORT_FORMATS`.
+pub async fn convert(tools: &FfmpegTools, input: &Path, output: &Path, format: &str, threads: u8) -> AppResult<()> {
+    let what: &[&str] = match format {
+        "mp3" => &["-c:a", "libmp3lame", "-q:a", "2"],
+        "m4a" => &["-c:a", "aac", "-b:a", "128k"],
+        "flac" => &["-c:a", "flac"],
+        _ => &["-c:a", "pcm_s16le"],
+    };
+    run(tools, input, output, what, threads, &CancellationToken::new()).await.map_err(|e| match e {
+        AppError::Media(m) => AppError::Media(format!("The recording could not be converted{m}")),
+        other => other,
+    })
+}
+
+/// Runs FFmpeg with one input and one output. Cancelling kills it. The error holds only the last line it wrote.
+async fn run(
+    tools: &FfmpegTools,
+    input: &Path,
+    output: &Path,
+    what: &[&str],
+    threads: u8,
+    cancel: &CancellationToken,
+) -> AppResult<()> {
+    use tokio::io::AsyncReadExt;
     let mut child = command(&tools.ffmpeg)
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", &threads.max(1).to_string(), "-i"])
         .arg(input)
-        .args(["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-y"])
+        .args(what)
+        .arg("-y")
         .arg(output)
+        .stdout(Stdio::null())
         .spawn()
-        .map_err(|e| AppError::Media(format!("Could not run ffmpeg: {e}")))?;
+        .map_err(|e| AppError::Media(format!(": {e}")))?;
+    // Read while it runs: a damaged file can give more messages than the pipe holds, and FFmpeg would wait for ever.
     let mut stderr = child.stderr.take();
-    let status = tokio::select! {
-        s = child.wait() => s.map_err(|e| AppError::Media(format!("ffmpeg failed: {e}")))?,
+    let messages = async {
+        let (mut tail, mut buf) = (Vec::new(), [0u8; 4096]);
+        while let Some(n) = match stderr.as_mut() {
+            Some(e) => e.read(&mut buf).await.ok().filter(|n| *n > 0),
+            None => None,
+        } {
+            tail.extend_from_slice(&buf[..n]);
+            let extra = tail.len().saturating_sub(8192);
+            tail.drain(..extra);
+        }
+        tail
+    };
+    let (status, tail) = tokio::select! {
+        done = async { tokio::join!(child.wait(), messages) } => done,
         _ = cancel.cancelled() => {
             let _ = child.kill().await;
             return Err(AppError::Cancelled);
         }
     };
-    if !status.success() {
-        let mut msg = String::new();
-        if let Some(e) = stderr.as_mut() {
-            use tokio::io::AsyncReadExt;
-            let mut buf = Vec::new();
-            let _ = e.read_to_end(&mut buf).await;
-            msg = String::from_utf8_lossy(&buf).lines().last().unwrap_or("").chars().take(200).collect();
-        }
-        return Err(AppError::Media(format!(
-            "Audio extraction failed{}",
-            if msg.is_empty() { String::new() } else { format!(": {msg}") }
-        )));
+    if status.map_err(|e| AppError::Media(format!(": {e}")))?.success() {
+        return Ok(());
     }
-    Ok(())
+    let text = String::from_utf8_lossy(&tail);
+    let last: String = text.lines().last().unwrap_or("").chars().take(200).collect();
+    Err(AppError::Media(if last.is_empty() { String::new() } else { format!(": {last}") }))
 }
 
 #[cfg(test)]
@@ -198,6 +239,36 @@ mod tests {
             "9.0.2-essentials_build-www.gyan.dev"
         );
         assert_eq!(parse_version("ffmpeg version n7.1 Copyright"), "n7.1");
+    }
+
+    /// Needs FFmpeg on this PC; says so and passes where there is none.
+    #[tokio::test]
+    async fn a_recording_is_converted_and_a_damaged_file_refused() {
+        let Some((tools, _)) = locate(None) else {
+            println!("no FFmpeg here: not tested");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("in.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        (0..32_000).for_each(|i| w.write_sample(((i % 80) * 100) as i16).unwrap());
+        w.finalize().unwrap();
+        for format in ["mp3", "m4a", "flac"] {
+            let out = dir.path().join(format!("out.part.{format}"));
+            convert(&tools, &wav, &out, format, 1).await.unwrap();
+            let p = probe(&tools, &out).await.unwrap();
+            assert!(p.has_audio && (p.duration_ms.unwrap() - 2_000).abs() < 150, "{format}: {p:?}");
+        }
+        let bad = dir.path().join("bad.wav");
+        std::fs::write(&bad, vec![7u8; 5_000]).unwrap();
+        let e = convert(&tools, &bad, &dir.path().join("x.mp3"), "mp3", 1).await.unwrap_err().to_string();
+        assert!(e.contains("could not be converted"), "{e}");
     }
 
     #[test]

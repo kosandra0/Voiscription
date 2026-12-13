@@ -28,7 +28,8 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 ## API keys
 
 - Stored with Windows Credential Manager as generic credentials named `Voiscrption/api-key/<provider>`
-  (openai, gemini, anthropic, groq, openrouter, qwen), protected by your Windows account.
+  (openai, gemini, anthropic, groq, openrouter, qwen, huggingface, cloudflare), protected by your Windows account.
+- The Cloudflare **account ID** is part of the address of every request. It is not a secret and is kept in the settings.
 - Never written to the database, settings, logs or exports. The interface only learns whether a key exists.
 - Sent only to the provider it belongs to, over HTTPS/WSS, using Windows' TLS stack (SChannel).
 - **ChatGPT sign-in:** you sign in on OpenAI's page in your browser; the app never sees the password. Voiscrption keeps a renewable
@@ -43,13 +44,15 @@ Library deletes every transcript; recordings (audio files) are kept until you de
 | Test connection | Your key (as authentication) and a request for the model list. Qwen: a connection that is opened and closed. No audio or text. | The provider being tested |
 | Test live session | Your key and the session settings (model, language, custom words). The session is closed once confirmed. No audio. | The live provider you chose |
 | Copy diagnostics | Nothing. The report goes to your clipboard and contains no keys, audio, transcript text or file paths. | – |
+| English letters in the Library | Nothing for Indian scripts: they are written on your PC. For other scripts, and with *Improve with AI*, the text of the original. Never audio. | The AI enhancement provider you chose |
+| About page | Nothing. A link opens your browser. | – |
 | Voice typing | Microphone audio, from when you start until you stop or cancel. Your languages and custom words, and names and words it learned. | The live provider you chose (Gemini, OpenAI or Qwen). Nobody, with an offline model |
-| Smart formatting (on by default, can be turned off), translation and English letters | Each recognised phrase as text, with up to 600 characters of the text before it, the languages you usually speak, and a short list of words and names it learned. With *Listen again* (on by default), also the audio of that phrase. | The live provider that transcribed it, or the one you chose under *Correct and translate with*. If that one is slow or at its limit, the text also goes to the live provider. Audio only to Gemini, and only if Gemini transcribed it. After an offline model: nobody, unless you choose a provider there |
-| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Languages, custom words and learned words. With translation, correction or English letters on, the finished text is sent once more, to the same provider or to the one under *Correct and translate with*. With *Tell speakers apart* and Gemini, a few seconds of each voice from earlier parts go along with every further part. The voice samples are kept in memory for the job only. | The file provider you chose (Gemini, OpenAI, Qwen or Groq). Nobody, with an offline model |
+| Smart formatting (on by default, can be turned off), translation and English letters | Each recognised phrase as text, with up to 600 characters of the text before it, the languages you usually speak, and a short list of words and names it learned. With *Listen again* (on by default), also the audio of that phrase. | The live provider that transcribed it, or the one you chose under *Correct and translate with*. If that one is slow or at its limit, the text also goes to the live provider. Audio only to Gemini, and only if Gemini transcribed it; another writer gets Gemini's two versions as text. After an offline model: nobody, unless you choose a provider there |
+| Transcribe a file or recording | Speech-only audio, converted to 16 kHz mono and split into parts. Languages, custom words and learned words. With translation, correction or English letters on, the finished text is sent once more, to the same provider or to the one under *Correct and translate with*. With *Tell speakers apart* and Gemini, a few seconds of each voice from earlier parts go along with every further part. The voice samples are kept in memory for the job only. | The file provider you chose (Gemini, OpenAI, Qwen, Groq, Cloudflare or Hugging Face). Nobody, with an offline model |
 | Continue with ChatGPT | The name of the app, a random number for this PC and the permissions it asks for. | OpenAI |
 | Translate in the Library | The text of the transcript version you chose. Never audio. | The AI enhancement provider you chose |
 | Check of the internet connection | Nothing. Voiscrption asks Windows. | – |
-| AI enhancement | Only the text shown in the "Original" box the chosen instruction, and a short list of learned words. Never audio. | The enhancement provider you chose (Claude, OpenAI, ChatGPT plan, Gemini, Qwen, Groq or OpenRouter) |
+| AI enhancement | Only the text shown in the "Original" box the chosen instruction, and a short list of learned words. Never audio. | The enhancement provider you chose (Claude, OpenAI, ChatGPT plan, Gemini, Qwen, Groq, OpenRouter, Cloudflare or Hugging Face) |
 
 Nothing is uploaded in the background. Audio is not sent while the app is idle, while you record in the Studio, or
 during a microphone test.
@@ -59,15 +62,15 @@ Temporary converted audio for file jobs is stored in the app cache folder. It is
 
 Each provider's own data-use and retention policy applies to what you send them. Check your account settings
 with the provider. Google states that content sent on the Gemini API's free tier is used to improve its products, and that
-content on the paid tier is not (read 2026-12-12). OpenRouter passes text to the model's host, which has its own policy.
+content on the paid tier is not (read 2026-12-12). OpenRouter passes text, and Hugging Face text and audio, to the model's host, which has its own policy.
 
 Voiscrption does not use chat subscriptions of Claude or Gemini: Anthropic does not permit other apps to offer a sign-in with a Claude plan
 (https://code.claude.com/docs/en/legal-and-compliance, read 2026-12-12), and a Gemini app plan does not include API access. A ChatGPT plan can be used for
 text through OpenAI's official sign-in, which does not allow audio. Voiscrption never automates the websites of these services and cannot see your chats.
 
-## Provider details used by v1.5.0
+## Provider details used by v1.6.0
 
-Checked against the providers' official documentation on 2026-12-11 and 2026-12-12. See `KNOWN_LIMITATIONS.md` for what
+Checked against the providers' official documentation between 2026-12-11 and 2026-12-13. See `KNOWN_LIMITATIONS.md` for what
 has been exercised with real accounts.
 
 ### OpenAI
@@ -87,8 +90,10 @@ has been exercised with real accounts.
   (`…GenerativeService.BidiGenerateContent`).
   - The key is passed as the `key` query parameter.
   - Model `gemini-transcribe-live-1`, input transcription in verbatim mode, 16 kHz PCM.
-  - Sends `audioStreamEnd` at a pause, so the phrase is finished at once.
+  - Voiscrption detects pauses itself (`automaticActivityDetection.disabled`) and sends `activityStart` and `activityEnd` around each
+    phrase. Sound that comes while a phrase is being finished is kept and sent with the next one.
   - Supports session resumption when the server sends `goAway`. After an error it reconnects and resends unanswered audio.
+- Second hearing of a phrase, when another provider writes: `gemini-transcribe-1` (up to 200 phrases a day), then `gemini-3.5-flash-lite`.
 - Smart formatting, translation and English letters: `gemini-3.5-flash-lite` with minimal reasoning, then your chosen text model when that one is at its limit; `models/{model}:generateContent`.
 - File transcription: `models/{model}:generateContent` with inline audio, default `gemini-transcribe-1` with
   `audioTranscriptionConfig` (verbatim, word times, speakers). At a limit, the next of `gemini-3.6-flash` and
@@ -102,6 +107,17 @@ has been exercised with real accounts.
 ### Groq
 - File transcription: `POST https://api.groq.com/openai/v1/audio/transcriptions` with segment timestamps.
 - Enhancement: Groq's chat completions endpoint.
+
+### Cloudflare Workers AI
+- Address: `https://api.cloudflare.com/client/v4/accounts/{account ID}/ai/…`
+- File transcription: `run/@cf/openai/whisper-large-v3-turbo`, parts of 2 minutes inside the JSON request, with segment timestamps.
+- Enhancement: `v1/chat/completions`. Connection test: `models/search`.
+
+### Hugging Face
+- File transcription: `POST https://router.huggingface.co/v1/audio/transcriptions`, parts of 5 minutes. Timestamps are asked for; if the host
+  of the model has none, the text comes without them.
+- Enhancement: `v1/chat/completions` at the same address. Connection test: `huggingface.co/api/whoami-v2`, then the public model lists. Your account
+  name is in that answer; the app does not read or keep it.
 
 ### OpenRouter
 - Enhancement only, through its chat completions endpoint. `:free` models need a key and have daily limits.

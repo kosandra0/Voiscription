@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const AUDIO_LEVEL: &str = "audio-level";
 pub const RECORDING_STATE: &str = "recording-state";
 pub const DICTATION_STATE: &str = "dictation-state";
+pub const DICTATION_PAUSED: &str = "dictation-paused";
 pub const TRANSCRIPTION_PARTIAL: &str = "transcription-partial";
 pub const TRANSCRIPTION_FINAL: &str = "transcription-final";
 pub const DICTATION_METRICS: &str = "dictation-metrics";

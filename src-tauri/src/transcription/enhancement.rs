@@ -10,9 +10,9 @@ use futures_util::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::compat;
 use super::http::{client, send_json, with_retries, ModelInfo, ANTHROPIC_BASE, GEMINI_BASE, OPENAI_BASE};
 use super::types::{ProviderError, ProviderErrorKind};
+use super::{compat, hosted};
 
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 const MAX_INPUT_CHARS: usize = 400_000;
@@ -188,7 +188,7 @@ pub async fn enhance(
     model: &str,
     system: &str,
     text: &str,
-    qwen_region: &str,
+    place: &str,
     preset: Preset,
 ) -> Result<Enhanced, ProviderError> {
     let started = Instant::now();
@@ -212,7 +212,7 @@ pub async fn enhance(
     let parts = if preset.in_parts() { super::smart::parts(text) } else { vec![text.to_string()] };
     let count = parts.len();
     let jobs: Vec<_> =
-        parts.iter().map(|part| answer(provider, key, model, system, wrap(part.trim()), qwen_region, preset)).collect();
+        parts.iter().map(|part| answer(provider, key, model, system, wrap(part.trim()), place, preset)).collect();
     let answers: Vec<(String, bool)> = futures_util::stream::iter(jobs).buffered(PARALLEL).try_collect().await?;
     let quick = answers.last().is_some_and(|(_, quick)| *quick);
     let mut out = String::new();
@@ -264,7 +264,7 @@ pub(super) async fn request(
     system: &str,
     user: &str,
     sound: Option<&[u8]>,
-    qwen_region: &str,
+    place: &str,
     fast: bool,
 ) -> Result<String, ProviderError> {
     let work = async {
@@ -275,7 +275,12 @@ pub(super) async fn request(
             "gemini" => gemini(key, model, system, user, sound, fast).await,
             "groq" => compat::chat(provider, compat::GROQ_BASE, key, model, system, user).await,
             "openrouter" => compat::chat(provider, compat::OPENROUTER_BASE, key, model, system, user).await,
-            "qwen" => compat::chat(provider, &super::qwen::compat_base(qwen_region), key, model, system, user).await,
+            "huggingface" => compat::chat(provider, hosted::HF_BASE, key, model, system, user).await,
+            "cloudflare" => {
+                let base = hosted::cf_chat_base(place)?;
+                compat::chat(provider, &base, key, model, system, user).await
+            }
+            "qwen" => compat::chat(provider, &super::qwen::compat_base(place), key, model, system, user).await,
             _ => Err(ProviderError::new(provider, ProviderErrorKind::BadRequest, "Unknown enhancement provider")),
         }
     };

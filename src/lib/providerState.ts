@@ -19,6 +19,8 @@ export const MODEL_KEYS: Record<ProviderId, Partial<Record<ModelUse, keyof Ai["m
   qwen: { live: "qwenLive", file: "qwenFile", text: "qwenText" },
   groq: { file: "groqFile", text: "groqText" },
   openrouter: { text: "openrouterText" },
+  huggingface: { file: "huggingfaceFile", text: "huggingfaceText" },
+  cloudflare: { file: "cloudflareFile", text: "cloudflareText" },
 };
 
 /** The selected model for a provider and use; "" when there is none. */

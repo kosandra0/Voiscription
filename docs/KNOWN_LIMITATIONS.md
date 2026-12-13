@@ -1,16 +1,20 @@
-# Known limitations (v1.5.0)
+# Known limitations (v1.6.0)
 
 ## Not yet verified against the real provider services
 
 - **Verified in real use:** with Gemini: voice typing, translation while dictating, file transcription, and AI Enhancement of a
   short text.
-- **Not exercised with a real account:** translation and correction of files, and everything with OpenAI, Qwen, Groq, OpenRouter and Claude. They follow the providers' official documentation and are covered by
-  request/response tests with simulated servers.
+- **Not exercised with a real account:** everything with OpenAI, Qwen, OpenRouter, Claude, Cloudflare and Hugging Face, and transcribing or
+  correcting with Groq. They follow the providers' official documentation and are covered by request/response tests with simulated servers. On
+  2026-12-13 the app reached the real address of each of them with a made-up key, and each refused the key as expected. That proves the
+  address and the form of the request, not that a transcript comes back.
+- **How accurate voice typing is** was measured in 1.6.0 with computer voices in artificial room noise (English, Spanish and both mixed), not with
+  people. Clear phrases came back without a mistake; very fast, quiet speech in strong noise still had wrong words. No engine is always right.
 
 - **Tried with a real Gemini account in 1.3.0:** changes while you speak, sentences that go on after a pause, Hindi, your own
   instruction, and speakers in a 3-minute call with two people. Long meetings with many people are untested.
-- **New in 1.5.0 and tested with simulated answers only:** files with `gemini-transcribe-1`, the change to another Gemini model at a
-  limit, and correcting or translating phrases with a ChatGPT plan or Claude.
+- **Used with a real account since 1.5.0:** a 17-minute call with `gemini-transcribe-1` after another Gemini model had reached its limit, its
+  translation, its subtitles, and correcting phrases with a ChatGPT plan.
 - **Text came late in 1.3.0** (10 to 20 seconds after the last sentence). 1.4.0 tells Gemini when you pause and waits less for the
   text model. This was tested with simulated answers; the time with a real account has not been measured.
 - **Continue with ChatGPT** was used with a real account for AI enhancement in 1.4.0. It is a preview by OpenAI for open-source apps,
@@ -35,8 +39,9 @@ The app reports provider errors in plain language and never saves a fake result.
   seconds (8 when translating) the phrase is typed as recognised. A phrase that could not be translated is typed as you said it, with a message.
 - Each phrase is translated with the text before it, not with what you say next. Long sentences split by a pause can read less
   smoothly than a translation of the whole text. *Translate* on the AI Enhancement page handles the whole text at once.
-- **Listen again** works with Gemini only. The audio of each phrase is sent a second time, which uses more of your limits and can
-  take a moment longer. If it is slow, the phrase is corrected without the sound.
+- **Listen again** needs Gemini as the speech engine. The audio of each phrase is sent a second time, which uses more of your limits and can
+  take a moment longer. If it is slow, the phrase is corrected without it. With another writer, `gemini-transcribe-1` listens for up to 200 phrases a
+  day, then `gemini-3.5-flash-lite`, which is a little less exact.
 - **Changes while you speak** apply to translation, letters and correction, from the phrase being written on. Text that is already
   typed stays as it is. Another provider, model or language is used from the next start.
 - **A sentence that goes on after a pause:** the full stop is taken back only in the same window and only if you have not used the
@@ -85,8 +90,9 @@ The app reports provider errors in plain language and never saves a fake result.
 
 - Qwen keys work only in the region where they were created. Its long-file models need a public web address for the file,
   so they cannot be used here.
-- Groq and OpenRouter have no live voice typing in this app.
-- Hugging Face and Cloudflare Workers AI are listed for information only.
+- Groq, OpenRouter, Hugging Face and Cloudflare have no live voice typing in this app.
+- Hugging Face passes each request to a host with limits of its own. Timestamps depend on that host.
+- Cloudflare: only Whisper Large v3 Turbo is used for files; its other speech models need another form of request.
 - The app does not know your remaining free quota and does not estimate charges.
 
 ## Text insertion (voice typing)
@@ -118,7 +124,9 @@ The app reports provider errors in plain language and never saves a fake result.
 
 - **Time left** for files is an estimate from earlier files with the same model. It is not shown before the first part is done,
   and it depends on the provider's speed.
-- **Timestamps / subtitles:** SRT and VTT export needs timestamps from the provider. Offline models, Groq and OpenAI
+- **Subtitles** are divided and joined so that they can be read: at most two lines of about 42 letters, shown for a second or longer where there is
+  room. When one is divided, the time in the middle is estimated from the length of the text.
+- **Timestamps / subtitles:** SRT and VTT export needs timestamps from the provider. Offline models, Groq, Cloudflare and OpenAI
   `whisper-1` return them (`whisper-1` is deprecated by OpenAI, with shutdown scheduled for 2027-02-26), and so does
   `gemini-transcribe-1`. `gpt-transcribe` and the other Gemini models return text only, so subtitle export is disabled for those transcripts.
 - **Gemini file model:** the default for new installations is `gemini-transcribe-1`; an earlier choice is kept, and the page offers the
@@ -141,12 +149,16 @@ The app reports provider errors in plain language and never saves a fake result.
 - If the PC is so busy that the microphone's half-second buffer overflows, a little sound is lost. This is counted and reported
   ("a little audio may be missing"); recording continues. Before 1.3.0 the buffer was much smaller, and this happened on the
   reference PC. In 1.3.0 a 44-second recording with three programs using all of the CPU had no gap.
-- Recordings are 16-bit mono WAV at the microphone's native rate. Other formats are not offered.
+- Recordings are 16-bit mono WAV at the microphone's native rate. A copy can be saved as MP3, M4A or FLAC; that needs FFmpeg.
+- **Playing a file in the Library** uses the player of the Windows web view. It knows MP3, M4A, WAV, FLAC, OGG, MP4 and WebM, but not for
+  example AVI or WMA. A file that was moved or deleted cannot be played or transcribed again.
 - If the app or PC stops during a recording, the next start repairs the file and lists it as *(recovered)*. Audio
   still in memory at the moment of the crash (a fraction of a second) is lost.
 
 ## Other
 
+- **A paused voice typing session stays connected** and sends silence, which counts towards the limits of providers that bill by time. It ends
+  after 15 minutes (or after your own time without speech, if that is longer).
 - **No internet connection** is what Windows reports. Behind a strict firewall or VPN, Windows can be wrong; the message can be closed, and
   voice typing is refused only when there is no network at all.
 - **Shortcuts with the number pad** work while Num Lock is on. Keys that Windows does not pass on, such as Fn, cannot be used.
@@ -160,4 +172,6 @@ The app reports provider errors in plain language and never saves a fake result.
   focus.
 - The floating widget is created the first time it is shown, so its very first appearance takes a moment longer.
 - **Translations in the Library** are made by the AI enhancement provider in parts. A part that fails stays in the original language,
-  and the app says how many. SRT and VTT export is for the original only.
+  and the app says how many. SRT and VTT export is for the original and for English letters.
+- **English letters in the Library:** your PC spells Indian scripts with simple letter rules, so some words look different from what you would
+  type. *Improve with AI* corrects that in the text, not in the subtitles. If you edit the original, the version offers to be made again.

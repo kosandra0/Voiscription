@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { Question } from "./lib/ask";
+import { LATIN } from "./lib/formatting";
 import {
   api,
   errorMessage,
@@ -14,7 +15,7 @@ import {
   type ShortcutResult,
 } from "./lib/tauri";
 
-export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates" | "guide" | "statistics";
+export type Page = "dashboard" | "voice" | "studio" | "files" | "library" | "enhance" | "providers" | "settings" | "updates" | "guide" | "statistics" | "about";
 
 export interface Toast {
   id: number;
@@ -31,6 +32,7 @@ interface Store {
   registry: RegistryProvider[];
   local: LocalStatus | null;
   dictation: DictationStatePayload | null;
+  dictationPaused: boolean;
   livePartial: string;
   /** Utterance the partial belongs to: a final only clears the partial of its own utterance. */
   livePartialId: string;
@@ -73,6 +75,7 @@ export const useStore = create<Store>((set, get) => ({
   registry: [],
   local: null,
   dictation: null,
+  dictationPaused: false,
   livePartial: "",
   livePartialId: "",
   liveText: "",
@@ -94,7 +97,8 @@ export const useStore = create<Store>((set, get) => ({
     set({ translating: { id, language, done: 0, total: 0 } });
     try {
       const kept = await api.translateTranscript(id, language);
-      get().toast(kept ? "warning" : "success", kept ? `Translated, except for ${kept === 1 ? "one part" : `${kept} parts`} that stayed as they were. Translate again to retry.` : "Translated");
+      const done = language === LATIN ? "Written in English letters" : "Translated";
+      get().toast(kept ? "warning" : "success", kept ? `${done}, except for ${kept === 1 ? "one part" : `${kept} parts`} that could not be improved. Try again later.` : done);
       return true;
     } catch (e) {
       get().toast("error", errorMessage(e));

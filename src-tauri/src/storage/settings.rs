@@ -83,11 +83,24 @@ pub struct AudioSettings {
     /// Stable CPAL device id; `None` = system default.
     pub input_device_id: Option<String>,
     pub auto_fallback: bool,
+    /// "mix" | "left" | "right": which side of a stereo microphone is used.
+    pub channel: String,
+}
+
+impl AudioSettings {
+    /// The only channel to use, or none for all of them mixed.
+    pub fn side(&self) -> Option<usize> {
+        match self.channel.as_str() {
+            "left" => Some(0),
+            "right" => Some(1),
+            _ => None,
+        }
+    }
 }
 
 impl Default for AudioSettings {
     fn default() -> Self {
-        AudioSettings { input_device_id: None, auto_fallback: true }
+        AudioSettings { input_device_id: None, auto_fallback: true, channel: "mix".into() }
     }
 }
 
@@ -156,6 +169,8 @@ pub struct VoiceSettings {
     /// Size of the floating widget in percent.
     #[serde(deserialize_with = "lenient_widget")]
     pub widget_size: u8,
+    /// One line only: no recognised text in the widget.
+    pub widget_compact: bool,
 }
 
 pub const WIDGET_SIZES: std::ops::RangeInclusive<u8> = 60..=130;
@@ -191,6 +206,7 @@ impl Default for VoiceSettings {
             learn: true,
             cancel_types: true,
             widget_size: DEFAULT_WIDGET_SIZE,
+            widget_compact: false,
         }
     }
 }
@@ -228,12 +244,19 @@ pub struct ModelSettings {
     pub groq_file: String,
     pub groq_text: String,
     pub openrouter_text: String,
+    pub huggingface_file: String,
+    pub huggingface_text: String,
+    pub cloudflare_file: String,
+    pub cloudflare_text: String,
 }
 
 /// Takes audio and text, and has a free tier (Google's model and pricing pages, 2026-12-12).
 const GEMINI_GENERAL: &str = "gemini-3.6-flash";
 /// Made for transcribing files; its free tier allows 300 requests a day (same pages).
 const GEMINI_FILE: &str = crate::transcription::gemini::TRANSCRIBER;
+
+/// The model Groq names as the successor of the Llama models (console.groq.com/docs/deprecations, 2026-12-13).
+const GROQ_TEXT: &str = "openai/gpt-oss-120b";
 
 impl Default for ModelSettings {
     fn default() -> Self {
@@ -252,8 +275,12 @@ impl Default for ModelSettings {
             qwen_file: "qwen3-asr-flash".into(),
             qwen_text: "qwen3.7-plus".into(),
             groq_file: "whisper-large-v3-turbo".into(),
-            groq_text: "llama-3.3-70b-versatile".into(),
+            groq_text: GROQ_TEXT.into(),
             openrouter_text: "openrouter/free".into(),
+            huggingface_file: "openai/whisper-large-v3".into(),
+            huggingface_text: "deepseek-ai/DeepSeek-V4.1-Flash".into(),
+            cloudflare_file: "@cf/openai/whisper-large-v3-turbo".into(),
+            cloudflare_text: "@cf/zai-org/glm-4.7-flash".into(),
         }
     }
 }
@@ -271,6 +298,8 @@ pub struct AiSettings {
     pub openai_live_delay: String,
     /// Region the Qwen key belongs to: intl|cn|eu|us.
     pub qwen_region: String,
+    /// Cloudflare's address contains the account. Not a secret: it opens nothing without the token.
+    pub cloudflare_account: String,
     /// Selected on-device model, "" until one is downloaded.
     pub local_model: String,
     pub delete_temp_audio: bool,
@@ -286,6 +315,7 @@ impl Default for AiSettings {
             enhancement_enabled: true,
             openai_live_delay: "low".into(),
             qwen_region: "intl".into(),
+            cloudflare_account: String::new(),
             local_model: String::new(),
             delete_temp_audio: true,
         }
@@ -299,6 +329,14 @@ impl AiSettings {
             if p.is_empty() {
                 *p = "local".into();
             }
+        }
+    }
+
+    /// What a provider needs besides its key: the region of Qwen or the account of Cloudflare.
+    pub fn place(&self, provider: &str) -> &str {
+        match provider {
+            "cloudflare" => &self.cloudflare_account,
+            _ => &self.qwen_region,
         }
     }
 
@@ -321,6 +359,10 @@ impl AiSettings {
             ("groq", "file") => &m.groq_file,
             ("groq", "text") => &m.groq_text,
             ("openrouter", "text") => &m.openrouter_text,
+            ("huggingface", "file") => &m.huggingface_file,
+            ("huggingface", "text") => &m.huggingface_text,
+            ("cloudflare", "file") => &m.cloudflare_file,
+            ("cloudflare", "text") => &m.cloudflare_text,
             _ => "",
         }
     }
@@ -408,6 +450,10 @@ impl AppSettings {
                 *m = usual.into();
             }
         }
+        // Groq switched these off on 2026-08-16.
+        if ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"].contains(&m.groq_text.trim()) {
+            m.groq_text = GROQ_TEXT.into();
+        }
         let a = &mut self.appearance;
         one_of(&mut a.theme, THEMES, "dark");
         one_of(&mut a.title_bar, TITLE_BARS, "windows");
@@ -421,6 +467,7 @@ impl AppSettings {
         }
         a.font_scale = a.font_scale.clamp(0.85, 1.3);
 
+        one_of(&mut self.audio.channel, &["mix", "left", "right"], "mix");
         let v = &mut self.voice;
         one_of(&mut v.insertion_mode, &["live", "onStop", "preview"], "live");
         one_of(&mut v.target_policy, &["current", "original"], "current");
@@ -459,6 +506,7 @@ impl AppSettings {
             }
         }
         one_of(&mut ai.qwen_region, &["intl", "cn", "eu", "us"], "intl");
+        ai.cloudflare_account = crate::transcription::hosted::account_id(&ai.cloudflare_account);
         if crate::transcription::local::model(&ai.local_model).is_err() {
             ai.local_model.clear();
         }
@@ -482,6 +530,10 @@ impl AppSettings {
             &mut ai.models.groq_file,
             &mut ai.models.groq_text,
             &mut ai.models.openrouter_text,
+            &mut ai.models.huggingface_file,
+            &mut ai.models.huggingface_text,
+            &mut ai.models.cloudflare_file,
+            &mut ai.models.cloudflare_text,
         ] {
             *m = sanitize_body_model_id(m);
         }
@@ -563,7 +615,9 @@ mod tests {
         s.media.translate_to = "zh-Hans".into();
         s.voice.script = "runes".into();
         s.voice.idle_stop_minutes = 200;
+        s.audio.channel = "middle".into();
         let s = s.sanitized();
+        assert_eq!((s.audio.channel.as_str(), s.audio.side()), ("mix", None));
         assert_eq!(s.appearance.corner_radius, 24);
         assert_eq!(s.appearance.theme, "dark");
         assert_eq!(s.appearance.font_scale, 1.3);
@@ -609,6 +663,7 @@ mod tests {
         s.media.writer = "local".into();
         s.ai.local_model = "../evil".into();
         s.ai.qwen_region = "mars".into();
+        s.ai.cloudflare_account = "../../user".into();
         s.ai.models.groq_text = " openai/gpt-oss-20b\n".into();
         let s = s.sanitized();
         assert_eq!(s.ai.live_provider, "", "Groq has no live transcription");
@@ -622,6 +677,10 @@ mod tests {
         assert_eq!((s.ai.local_model.as_str(), s.ai.qwen_region.as_str()), ("", "intl"));
         assert_eq!(s.ai.model_for("groq", "text"), "openai/gpt-oss-20b");
         assert_eq!(s.ai.model_for("groq", "live"), "");
+        assert_eq!((s.ai.place("cloudflare"), s.ai.place("qwen")), ("", "intl"));
+        let mut s = AppSettings::default();
+        s.ai.models.groq_text = "llama-3.3-70b-versatile".into();
+        assert_eq!(s.sanitized().ai.models.groq_text, GROQ_TEXT, "the old model no longer answers");
     }
 
     #[test]

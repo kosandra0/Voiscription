@@ -71,8 +71,12 @@ export function wordCount(text: string): number {
 }
 
 /** "hi" → "Hindi". */
+/** Stored like a translation: the original words in English letters. */
+export const LATIN = "latin";
+
 export function languageName(code: string): string {
   if (code === "bn") return "Bengali";
+  if (code === LATIN) return "English letters";
   try {
     return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
   } catch {
@@ -111,6 +115,8 @@ export const PROVIDER_NAMES: Record<string, string> = {
   chatgpt: "ChatGPT plan",
   groq: "Groq",
   openrouter: "OpenRouter",
+  huggingface: "Hugging Face",
+  cloudflare: "Cloudflare Workers AI",
   qwen: "Qwen Cloud",
   local: "On this PC (Vosk)",
 };

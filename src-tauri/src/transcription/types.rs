@@ -81,6 +81,8 @@ pub fn display_name(provider: &str) -> &str {
         "qwen" => "Qwen Cloud",
         "groq" => "Groq",
         "openrouter" => "OpenRouter",
+        "huggingface" => "Hugging Face",
+        "cloudflare" => "Cloudflare Workers AI",
         "local" => "Local speech engine",
         other => other,
     }
@@ -115,7 +117,7 @@ impl ProviderError {
         let detail = extract_message(body);
         let lower = detail.to_lowercase();
         let (kind, prefix) = match status {
-            400 if lower.contains("api key") || lower.contains("api_key") => {
+            400 if lower.contains("api key") || lower.contains("api_key") || lower.contains("authentication") => {
                 (ProviderErrorKind::Auth, "The API key was rejected")
             }
             400 | 422 => (ProviderErrorKind::BadRequest, "The provider rejected the request"),
@@ -128,7 +130,7 @@ impl ProviderError {
             404 => (ProviderErrorKind::ModelUnavailable, "Model or endpoint not found (404). Check the model ID"),
             408 => (ProviderErrorKind::Timeout, "The provider timed out"),
             413 => (ProviderErrorKind::PayloadTooLarge, "The audio is too large for this provider (413)"),
-            429 if lower.contains("quota") || lower.contains("billing") || lower.contains("insufficient") => {
+            429 if ["quota", "billing", "insufficient", "daily free allocation"].iter().any(|w| lower.contains(w)) => {
                 (ProviderErrorKind::Quota, "Quota or billing limit reached (429)")
             }
             429 => (ProviderErrorKind::RateLimited, "Rate limited by the provider (429). Wait and retry"),
@@ -188,6 +190,8 @@ pub fn extract_message(body: &str) -> String {
                     e.get("message").and_then(|m| m.as_str()).map(String::from).or_else(|| e.as_str().map(String::from))
                 })
                 .or_else(|| v.get("message").and_then(|m| m.as_str()).map(String::from))
+                // Cloudflare: a list of errors.
+                .or_else(|| v["errors"][0]["message"].as_str().map(String::from))
         })
         .unwrap_or_default();
     scrub(&msg.chars().take(300).collect::<String>())
@@ -204,6 +208,8 @@ pub fn scrub(s: &str) -> String {
             || t.starts_with("sk_")
             || t.starts_with("gsk_")
             || t.starts_with("hf_")
+            // A key the provider has masked itself still shows its ends.
+            || w.contains("***")
             || w.contains("AIza")
             || lower.contains("key=")
             || lower.contains("token=")

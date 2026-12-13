@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Mic, RefreshCw, Square } from "lucide-react";
-import { api, errorMessage, type AppSettings, type FfmpegStatus, type InputDevice, type Theme, type TitleBar } from "../lib/tauri";
+import { api, errorMessage, type AppSettings, type FfmpegStatus, type Theme, type TitleBar } from "../lib/tauri";
+import { useInputDevices } from "../lib/devices";
 import { ACCENTS, THEMES } from "../lib/themes";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Field, LevelMeter, PageHeader, Segmented, Select, Toggle } from "../components/ui";
@@ -39,29 +40,18 @@ function AudioCard() {
   const settings = useStore((s) => s.settings)!;
   const update = useStore((s) => s.updateSettings);
   const toast = useStore((s) => s.toast);
-  const [devices, setDevices] = useState<InputDevice[] | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { devices, loading, reload } = useInputDevices((e) => toast("error", errorMessage(e)));
   const [testing, setTesting] = useState<string | null>(null);
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      setDevices(await api.listInputDevices());
-    } catch (e) {
-      toast("error", errorMessage(e));
-      setDevices([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-    return () => {
+  useEffect(
+    () => () => {
       api.stopMicTest().catch(() => {});
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    },
+    [],
+  );
 
   const selected = settings.audio.inputDeviceId ?? "";
+  const used = devices?.find((d) => (selected ? d.id === selected : d.isDefault));
+  const stereo = (used?.channels ?? 1) > 1;
   const missing = selected && devices && !devices.some((d) => d.id === selected);
 
   return (
@@ -78,10 +68,24 @@ function AudioCard() {
               ...(devices ?? []).map((d) => ({ value: d.id, label: `${d.name}${d.isDefault ? " (default)" : ""}` })),
             ]}
           />
-          <Button icon={<RefreshCw size={15} />} busy={loading} aria-label="Refresh microphone list" title="Refresh microphone list" onClick={load} />
+          <Button icon={<RefreshCw size={15} />} busy={loading} aria-label="Refresh microphone list" title="Refresh microphone list" onClick={reload} />
         </div>
       </Field>
       {devices && devices.length === 0 && <p className="field-error">No microphones found. Check that one is connected and that Windows microphone privacy settings allow desktop apps.</p>}
+      {(stereo || settings.audio.channel !== "mix") && (
+        <Field label="Sides of the microphone" hint="This microphone has two sides. Choose one if the other is silent or noisy; both together then sound weaker or worse.">
+          <Segmented
+            ariaLabel="Sides of the microphone"
+            value={settings.audio.channel}
+            onChange={(v) => update((s) => void (s.audio.channel = v))}
+            options={[
+              { value: "mix", label: "Both" },
+              { value: "left", label: "Left only" },
+              { value: "right", label: "Right only" },
+            ]}
+          />
+        </Field>
+      )}
       <Toggle
         label="Fall back to the default microphone"
         hint="If the chosen microphone is unplugged, use the Windows default instead of failing."

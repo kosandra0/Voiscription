@@ -432,6 +432,8 @@ pub struct GeminiLive {
     resume_handle: Option<String>,
     turn: u64,
     interim: String,
+    /// The app says where a phrase ends. `false`: the server decides, as it did until version 1.5.0.
+    pub(super) own_pauses: bool,
 }
 
 impl GeminiLive {
@@ -444,6 +446,7 @@ impl GeminiLive {
             resume_handle: None,
             turn: 0,
             interim: String::new(),
+            own_pauses: true,
         }
     }
     fn item_id(&self) -> String {
@@ -490,7 +493,7 @@ impl LiveProtocol for GeminiLive {
         if let Some(h) = &self.resume_handle {
             resumption["handle"] = json!(h);
         }
-        let msg = json!({
+        let mut msg = json!({
             "setup": {
                 "model": format!("models/{}", self.model),
                 "generationConfig": { "responseModalities": ["TEXT"] },
@@ -498,7 +501,17 @@ impl LiveProtocol for GeminiLive {
                 "sessionResumption": resumption
             }
         });
+        if self.own_pauses {
+            msg["setup"]["realtimeInputConfig"] = json!({ "automaticActivityDetection": { "disabled": true } });
+        }
         vec![msg.to_string()]
+    }
+    fn opening_messages(&self) -> Vec<String> {
+        if self.own_pauses {
+            vec![json!({ "realtimeInput": { "activityStart": {} } }).to_string()]
+        } else {
+            vec![]
+        }
     }
     fn audio_message(&self, pcm16: &[u8]) -> Message {
         let msg = json!({
@@ -515,12 +528,16 @@ impl LiveProtocol for GeminiLive {
         None
     }
     /// Documented for an on-device pause detector: the server finalizes at once instead of waiting for its own silence
-    /// time, and the next audio message opens the stream again.
-    fn pause_message(&self) -> Option<String> {
-        self.end_messages(false).pop()
+    /// time, and does not cut a sentence into pieces.
+    fn pause_messages(&self) -> Vec<String> {
+        self.end_messages(false)
     }
     fn end_messages(&self, _pending_speech: bool) -> Vec<String> {
-        vec![json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()]
+        vec![if self.own_pauses {
+            json!({ "realtimeInput": { "activityEnd": {} } }).to_string()
+        } else {
+            json!({ "realtimeInput": { "audioStreamEnd": true } }).to_string()
+        }]
     }
     fn can_reconnect(&self) -> bool {
         // With a resumption handle the session continues; without one a fresh transcription session works too,
@@ -696,7 +713,10 @@ mod tests {
         assert_eq!(audio["realtimeInput"]["audio"]["mimeType"], "audio/pcm;rate=16000");
         assert_eq!(audio["realtimeInput"]["audio"]["data"], "AAABAA==");
         let end: Value = serde_json::from_str(&p.end_messages(true)[0]).unwrap();
-        assert_eq!(end["realtimeInput"]["audioStreamEnd"], true);
+        assert!(end["realtimeInput"]["activityEnd"].is_object());
+        // The app marks the phrases itself, so the server must not.
+        assert_eq!(setup["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["disabled"], true);
+        assert!(p.opening_messages()[0].contains("activityStart"));
         assert!(p.request().unwrap().uri().to_string().starts_with("wss://generativelanguage.googleapis.com/ws/"));
     }
 

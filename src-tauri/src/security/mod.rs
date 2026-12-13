@@ -16,6 +16,8 @@ pub enum SecretProvider {
     Qwen,
     Groq,
     Openrouter,
+    Huggingface,
+    Cloudflare,
     /// Not a key: the sign-in with a ChatGPT account (see transcription/chatgpt.rs).
     Chatgpt,
 }
@@ -29,6 +31,8 @@ impl SecretProvider {
             "qwen" => Ok(Self::Qwen),
             "groq" => Ok(Self::Groq),
             "openrouter" => Ok(Self::Openrouter),
+            "huggingface" => Ok(Self::Huggingface),
+            "cloudflare" => Ok(Self::Cloudflare),
             "chatgpt" => Ok(Self::Chatgpt),
             _ => Err(AppError::Validation(format!("Unknown provider '{s}'"))),
         }
@@ -41,11 +45,23 @@ impl SecretProvider {
             Self::Qwen => "qwen",
             Self::Groq => "groq",
             Self::Openrouter => "openrouter",
+            Self::Huggingface => "huggingface",
+            Self::Cloudflare => "cloudflare",
             Self::Chatgpt => "chatgpt",
         }
     }
-    pub fn all() -> [SecretProvider; 7] {
-        [Self::Openai, Self::Gemini, Self::Anthropic, Self::Qwen, Self::Groq, Self::Openrouter, Self::Chatgpt]
+    pub fn all() -> [SecretProvider; 9] {
+        [
+            Self::Openai,
+            Self::Gemini,
+            Self::Anthropic,
+            Self::Qwen,
+            Self::Groq,
+            Self::Openrouter,
+            Self::Huggingface,
+            Self::Cloudflare,
+            Self::Chatgpt,
+        ]
     }
 }
 

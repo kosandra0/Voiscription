@@ -4,11 +4,15 @@ pub mod early;
 pub mod enhancement;
 pub mod gemini;
 pub mod health;
+pub mod hearing;
+pub mod hosted;
 pub mod http;
 pub mod live;
 pub mod local;
 pub mod openai;
 pub mod protocol;
+#[cfg(test)]
+mod provider_check;
 pub mod qwen;
 pub mod registry;
 pub mod session;

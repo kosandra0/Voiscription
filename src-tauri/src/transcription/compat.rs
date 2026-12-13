@@ -63,11 +63,19 @@ pub async fn chat(
     system: &str,
     user: &str,
 ) -> Result<String, ProviderError> {
-    let body = json!({
+    let mut body = json!({
         "model": model,
         "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }],
         "stream": false
     });
+    if provider == super::hosted::CLOUDFLARE {
+        // Without this, its models stop after a few sentences.
+        body["max_tokens"] = json!(8000);
+    }
+    if provider == "groq" && model.starts_with("openai/gpt-oss") {
+        // Correcting a sentence needs no long thinking.
+        body["reasoning_effort"] = json!("low");
+    }
     let req = client()
         .post(format!("{base}/chat/completions"))
         .bearer_auth(key)
@@ -83,7 +91,9 @@ fn parse_chat(provider: &str, v: &Value) -> Result<String, ProviderError> {
         return Err(ProviderError::from_status(provider, status, &v.to_string()));
     }
     let choice = &v["choices"][0];
-    let text = choice["message"]["content"].as_str().unwrap_or("").trim();
+    let text = choice["message"]["content"].as_str().unwrap_or("");
+    // Some open models write what they think into the answer.
+    let text = text.rsplit_once("</think>").map_or(text, |(_, answer)| answer).trim();
     if text.is_empty() {
         let refused = choice["finish_reason"] == "content_filter";
         return Err(if refused {
@@ -132,7 +142,7 @@ pub async fn groq_transcribe(
 }
 
 /// Whisper prompts are limited to 224 tokens, so only as many terms as safely fit are sent.
-fn vocabulary_prompt(words: &[String]) -> String {
+pub(super) fn vocabulary_prompt(words: &[String]) -> String {
     let mut s = String::from("Vocabulary: ");
     for w in words {
         if s.len() + w.len() > 400 {
@@ -150,12 +160,11 @@ mod tests {
 
     #[test]
     fn groq_models_are_classified_and_unknown_ones_stay_unclassified() {
-        let v =
-            json!({"data":[{"id":"whisper-large-v3-turbo"},{"id":"llama-3.3-70b-versatile"},{"id":"brand-new-model"}]});
+        let v = json!({"data":[{"id":"whisper-large-v3-turbo"},{"id":"openai/gpt-oss-120b"},{"id":"brand-new-model"}]});
         let m = parse_models("groq", &v).unwrap();
         let uses = |id: &str| m.iter().find(|x| x.id == id).unwrap().uses.clone();
         assert_eq!(uses("whisper-large-v3-turbo"), vec!["file"]);
-        assert_eq!(uses("llama-3.3-70b-versatile"), vec!["text"]);
+        assert_eq!(uses("openai/gpt-oss-120b"), vec!["text"]);
         assert!(uses("brand-new-model").is_empty());
         assert!(m.iter().all(|x| !x.uses.contains(&"live")), "Groq documents no live transcription");
     }
@@ -175,6 +184,8 @@ mod tests {
     fn chat_answers_errors_and_truncation() {
         let ok = json!({"choices":[{"finish_reason":"stop","message":{"content":" Clean. "}}]});
         assert_eq!(parse_chat("groq", &ok).unwrap(), "Clean.");
+        let thought = json!({"choices":[{"message":{"content":"<think>Hm.</think>\n\nClean."}}]});
+        assert_eq!(parse_chat("cloudflare", &thought).unwrap(), "Clean.");
         let up = json!({"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}});
         assert_eq!(parse_chat("openrouter", &up).unwrap_err().kind, ProviderErrorKind::RateLimited);
         let cut = json!({"choices":[{"finish_reason":"length","message":{"content":"half"}}]});
