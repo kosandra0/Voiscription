@@ -223,6 +223,6 @@
   $("#copy-discord").addEventListener("click", function () {
     var t = $("#discord-text");
     (navigator.clipboard ? navigator.clipboard.writeText("3.11.17") : Promise.reject()).then(function () { t.textContent = "Copied. Add this name as a friend."; }).catch(function () { t.textContent = "3.11.17 (add as a friend)"; });
-    setTimeout(function () { t.textContent = "3.11.17 · click to copy"; }, 2600);
+    setTimeout(function () { t.textContent = "3.11.17"; }, 2600);
   });
 })();

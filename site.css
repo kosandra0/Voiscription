@@ -302,3 +302,34 @@ svg:not(.ribbon) { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-l
 .link div { min-width: 0; overflow-wrap: anywhere; }
 .hash span { overflow-wrap: anywhere; }
 main, footer.site { overflow-x: clip; }
+
+/* Reach me: the four contacts with their own logos */
+.reach { margin-top: 44px; }
+.reach h3 { margin: 0 0 6px; font-size: 1.5rem; }
+.reach > p { margin: 0 0 22px; color: var(--muted); max-width: 60ch; }
+.reach-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.reach-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 22px; border-radius: 22px; text-decoration: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  border: 1px solid var(--line); background: var(--card); overflow: hidden; transition: transform .35s cubic-bezier(.2,.8,.2,1), border-color .25s, box-shadow .35s; }
+.reach-card::before { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 60%); opacity: 0; transition: opacity .35s; pointer-events: none; }
+.reach-card:hover, .reach-card:focus-visible { transform: translateY(-6px); border-color: color-mix(in srgb, var(--brand) 55%, var(--line)); box-shadow: 0 18px 40px -18px color-mix(in srgb, var(--brand) 60%, transparent); color: var(--text); }
+.reach-card:hover::before, .reach-card:focus-visible::before { opacity: 1; }
+.reach-card .logo { position: relative; width: 58px; height: 58px; border-radius: 17px; display: grid; place-items: center; box-shadow: 0 10px 24px -10px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.14); transition: transform .35s cubic-bezier(.2,.8,.2,1); }
+.reach-card:hover .logo { transform: scale(1.08) rotate(-4deg); }
+.reach-card .logo svg { width: 30px; height: 30px; display: block; }
+.logo-gh { background: #24292f; }
+.logo-ig { background: radial-gradient(circle at 30% 107%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285aeb 90%); }
+.logo-tg { background: #2aabee; }
+.logo-dc { background: #5865f2; }
+.reach-card .who { position: relative; display: block; min-width: 0; }
+.reach-card .who b { display: block; font-size: 1.08rem; line-height: 1.2; }
+.reach-card .who span { display: block; color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; margin-top: 2px; }
+.reach-card .go { position: relative; margin-top: auto; padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; background: color-mix(in srgb, var(--brand) 18%, transparent); color: var(--text); border: 1px solid color-mix(in srgb, var(--brand) 40%, transparent); }
+.reach-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+@media (max-width: 1000px) { .reach-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .reach-grid { grid-template-columns: 1fr; } .reach-card { flex-direction: row; align-items: center; flex-wrap: wrap; } .reach-card .go { margin-top: 0; margin-left: auto; } }
+@media (prefers-reduced-motion: reduce) { .reach-card, .reach-card .logo { transition: none; } .reach-card:hover, .reach-card:hover .logo { transform: none; } }
+
+/* Developer block: the project links fill the height of the card beside them */
+.dev { align-items: stretch; }
+.links { grid-auto-rows: 1fr; }
+.dev .card > p:last-child { margin-top: 20px; }
