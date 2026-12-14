@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Check, Mail, Pencil, User, ChevronLeft } from "lucide-react";
 import { AnimatedLogo } from "../components/AnimatedLogo";
 import { api, errorMessage } from "../lib/tauri";
-import { cloud, type CloudStatus, type SignInProvider } from "../lib/cloud";
+import { cloud, CONFIRM_MAIL_NOTICE, PASSWORD_MAIL_NOTICE, restoredNotice, type CloudStatus, type SignInProvider } from "../lib/cloud";
 import { useStore } from "../store";
 import { DiscordMark, GitHubMark, GoogleMark, SpotifyMark } from "../components/BrandIcons";
 import { applyAppearance } from "../lib/appearance";
@@ -63,7 +63,11 @@ export default function Welcome() {
     setName((typed) => typed || settings.general.profileName);
   }, [settings.general.profileName]);
 
-  // Somebody who is signed in already goes straight to the name, unless the pages were asked for again (Settings).
+  // Where to go once somebody is signed in: an account that has a name saved (it arrives with the account's settings)
+  // is not asked for one again.
+  const afterSignIn = () => setStep(useStore.getState().settings?.general.profileName ? "done" : "name");
+
+  // Somebody who is signed in already goes straight on, unless the pages were asked for again (Settings).
   useEffect(() => {
     const again = sessionStorage.getItem("welcome-again") === "1";
     sessionStorage.removeItem("welcome-again");
@@ -72,21 +76,33 @@ export default function Welcome() {
       .then((s) => {
         if (!s.signedIn || s.needsCode) return;
         if (again) setSignedAs(s.email);
-        else setStep("name");
+        else afterSignIn();
       })
       .catch(() => {});
   }, []);
 
-  const after = (s: CloudStatus) => {
-    if (s.needsCode) setStep("code");
-    else if (s.signedIn) setStep("name");
+  const after = async (s: CloudStatus) => {
+    if (s.needsCode) {
+      setStep("code");
+      return;
+    }
+    if (!s.signedIn) return;
+    // An account that already holds data brings it, with the name and picture, to this PC.
+    setBusy("restore");
+    try {
+      const note = restoredNotice(await cloud.restore());
+      if (note) toast("info", note);
+    } catch (e) {
+      toast("error", `You are signed in, but the data of your account could not be brought back: ${errorMessage(e)}`);
+    }
+    afterSignIn();
   };
   const attempt = async (what: string, run: () => Promise<unknown>) => {
     setBusy(what);
     setProblem("");
     try {
       await run();
-      after(await cloud.status());
+      await after(await cloud.status());
     } catch (e) {
       const m = errorMessage(e);
       if (!/cancel/i.test(m)) setProblem(m);
@@ -123,7 +139,7 @@ export default function Welcome() {
             <h1>Welcome to Voiscription</h1>
             <p className="welcome-sub">Voice typing, recording and AI transcription — all in one place.</p>
             {signedAs && (
-              <button type="button" className="provider-btn outline" onClick={() => setStep("name")}>
+              <button type="button" className="provider-btn outline" onClick={afterSignIn}>
                 <span className="provider-mark">
                   <Check size={22} aria-hidden />
                 </span>
@@ -138,6 +154,11 @@ export default function Welcome() {
                 </button>
               ))}
             </div>
+            {busy === "restore" && (
+              <p className="welcome-wait" role="status">
+                Signed in. Bringing your data back…
+              </p>
+            )}
             {busyProvider && (
               <p className="welcome-wait" role="status">
                 Finish signing in with {busyProvider.label.replace("Continue with ", "")} in your browser.{" "}
@@ -214,13 +235,13 @@ export default function Welcome() {
               onClick={() =>
                 attempt("signup", async () => {
                   const mailed = await cloud.signUp(email.trim(), password);
-                  if (mailed) toast("info", "A confirmation mail was sent. Open its link, then come back.");
+                  if (mailed) toast("info", CONFIRM_MAIL_NOTICE);
                 })
               }
             >
               Create an account
             </button>
-            <button type="button" className="link-btn" disabled={!!busy || !email.includes("@")} onClick={() => attempt("forgot", async () => { await cloud.forgotPassword(email.trim()); toast("info", "If that address has an account, a mail with a link is on its way."); })}>
+            <button type="button" className="link-btn" disabled={!!busy || !email.includes("@")} onClick={() => attempt("forgot", async () => { await cloud.forgotPassword(email.trim()); toast("info", PASSWORD_MAIL_NOTICE); })}>
               Forgot password?
             </button>
           </form>

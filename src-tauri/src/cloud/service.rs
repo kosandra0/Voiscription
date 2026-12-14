@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-use super::auth::{self, Identity, Loopback, Session, User};
+use super::auth::{self, Identity, Session, User};
 use super::sync::{self, Me, Summary};
 use super::update::{self, Release};
 use super::{local, Api};
@@ -276,61 +276,22 @@ pub async fn sign_in_with_provider(
     signed_in(app, fresh).await
 }
 
-/// Waits in the background for the link of a confirmation or password mail.
-fn wait_for_mail(app: AppHandle, back: Loopback, recovery: bool) {
-    tauri::async_runtime::spawn(async move {
-        let api = app.state::<CloudState>().api.clone();
-        let what = if recovery { "email: link of the password mail" } else { "email: link of the confirmation mail" };
-        let fresh = match back.finish(&api, String::new(), auth::MAIL_TIME).await {
-            Ok(fresh) => fresh,
-            Err(e) => {
-                crate::logging::sign_in(&format!("{what}: not used ({e})"));
-                return;
-            }
-        };
-        app.state::<CloudState>().recovery.store(recovery, Ordering::Relaxed);
-        match signed_in(&app, fresh).await {
-            Ok(()) if recovery => {
-                crate::logging::sign_in(&format!("{what}: opened, signed in"));
-                notice(&app, "info", "Choose your new password on the Cloud page.")
-            }
-            Ok(()) => {
-                crate::logging::sign_in(&format!("{what}: opened, signed in"));
-                notice(&app, "info", "Your email is confirmed and you are signed in.")
-            }
-            Err(e) => {
-                crate::logging::sign_in(&format!("{what}: opened, sign-in failed ({})", e.kind()));
-                tracing::warn!("sign-in from the mail link failed: {e}")
-            }
-        }
-        crate::show_main(&app);
-    });
-}
-
-/// Returns true when a confirmation mail was sent and its link must be opened.
+/// Returns true when a confirmation mail was sent: its link confirms the address, then the person signs in.
 pub async fn sign_up(app: &AppHandle, email: &str, password: &str) -> AppResult<bool> {
     let api = app.state::<CloudState>().api.clone();
-    auth::cancel();
-    let back = Loopback::new().await?;
-    match auth::sign_up(&api, email, password, &back).await? {
+    match auth::sign_up(&api, email, password).await? {
         Some(fresh) => {
             signed_in(app, fresh).await?;
             Ok(false)
         }
-        None => {
-            wait_for_mail(app.clone(), back, false);
-            Ok(true)
-        }
+        None => Ok(true),
     }
 }
 
+/// Sends the mail for a forgotten password. The link opens a page of the website, which works on any device.
 pub async fn forgot_password(app: &AppHandle, email: &str) -> AppResult<()> {
     let api = app.state::<CloudState>().api.clone();
-    auth::cancel();
-    let back = Loopback::new().await?;
-    auth::recover(&api, email, &back).await?;
-    wait_for_mail(app.clone(), back, true);
-    Ok(())
+    auth::recover(&api, email).await
 }
 
 pub async fn set_password(app: &AppHandle, password: &str) -> AppResult<()> {
@@ -340,6 +301,42 @@ pub async fn set_password(app: &AppHandle, password: &str) -> AppResult<()> {
     cloud.recovery.store(false, Ordering::Relaxed);
     changed(app);
     Ok(())
+}
+
+/// What `restore` did after a sign-in.
+#[derive(Serialize, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum Restore {
+    /// The account's data and settings are on this PC now, and sync is on.
+    Restored,
+    /// An account with nothing in the cloud yet: sync stays off until the person turns it on.
+    Nothing,
+    /// Sync was set up for this account on this PC before; it is left as the person chose it.
+    Kept,
+    /// This PC holds another account's data: the person decides on the Cloud page.
+    Choose,
+    /// The second step of the login is still missing.
+    Later,
+}
+
+/// After a sign-in: an account that already holds data brings it, and its settings (name and picture too), to this PC.
+/// An account that holds nothing yet is left alone. Somebody whose account holds data turned sync on elsewhere, so
+/// nothing is sent to the cloud that was not wanted there.
+pub async fn restore(app: &AppHandle) -> AppResult<Restore> {
+    let current = session(app).await?;
+    let cloud = app.state::<CloudState>();
+    let user = auth::user(&cloud.api, &current.access_token).await?;
+    if user.totp.is_some() && !current.passed_two_step() {
+        return Ok(Restore::Later);
+    }
+    let kept = sync_state(&app.state::<AppState>());
+    if kept.owner.as_deref() == Some(current.user_id.as_str()) {
+        return Ok(Restore::Kept);
+    }
+    if sync::summary(me_of(&cloud.api, &current)).await?.is_empty() {
+        return Ok(Restore::Nothing);
+    }
+    Ok(if enable_sync(app, None).await? { Restore::Restored } else { Restore::Choose })
 }
 
 pub async fn sign_out(app: &AppHandle) -> AppResult<()> {

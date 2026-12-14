@@ -266,6 +266,7 @@ pub fn run() {
             commands::cloud::cloud_status,
             commands::cloud::cloud_sign_in,
             commands::cloud::cloud_sign_up,
+            commands::cloud::cloud_restore,
             commands::cloud::cloud_provider_sign_in,
             commands::cloud::cloud_cancel,
             commands::cloud::cloud_forgot_password,

@@ -21,8 +21,10 @@ use crate::security;
 pub const PROVIDERS: &[&str] = &["google", "github", "discord", "spotify"];
 const CALLBACK: &str = "/auth-callback";
 pub const BROWSER_TIME: Duration = Duration::from_secs(5 * 60);
-/// How long the app waits for the link in a confirmation or password mail.
-pub const MAIL_TIME: Duration = Duration::from_secs(10 * 60);
+/// The page that the link in a confirmation or password mail opens. It is on the website, not on this PC, so the link
+/// works on any device (a phone, another PC) and when the app is closed. The address must be on the account service's
+/// list of allowed addresses.
+pub const MAIL_PAGE: &str = "https://kosandra0.github.io/Voiscription/account.html";
 static CANCEL: Notify = Notify::const_new();
 
 fn refused(message: impl Into<String>) -> AppError {
@@ -164,15 +166,18 @@ pub async fn refresh(api: &Api, session: &Session) -> AppResult<Session> {
     token(api, "refresh_token", json!({ "refresh_token": session.refresh_token })).await
 }
 
-/// Makes an account. `None`: a confirmation mail was sent and its link must be opened first.
-pub async fn sign_up(api: &Api, email: &str, password: &str, back: &Loopback) -> AppResult<Option<Session>> {
+/// The part of an address that tells the account service where the link of a mail leads.
+fn mail_query() -> String {
+    url::form_urlencoded::Serializer::new(String::new()).append_pair("redirect_to", MAIL_PAGE).finish()
+}
+
+/// Makes an account. `None`: a confirmation mail was sent; its link confirms the address on the website, and the
+/// person then signs in with the email and password.
+pub async fn sign_up(api: &Api, email: &str, password: &str) -> AppResult<Option<Session>> {
     let email = check_email(email)?;
     check_password(password)?;
-    let path = format!("/auth/v1/signup?{}", back.redirect_query());
-    let body = json!({
-        "email": email, "password": password,
-        "code_challenge": back.challenge(), "code_challenge_method": "s256",
-    });
+    let path = format!("/auth/v1/signup?{}", mail_query());
+    let body = json!({ "email": email, "password": password });
     let v = api.send(api.request(Method::POST, &path, None).json(&body)).await?;
     Ok(match v["access_token"].as_str() {
         Some(_) => Some(Session::from_reply(&v)?),
@@ -180,12 +185,11 @@ pub async fn sign_up(api: &Api, email: &str, password: &str, back: &Loopback) ->
     })
 }
 
-/// Sends the mail for a forgotten password.
-pub async fn recover(api: &Api, email: &str, back: &Loopback) -> AppResult<()> {
+/// Sends the mail for a forgotten password. Its link opens the website page where the new password is chosen.
+pub async fn recover(api: &Api, email: &str) -> AppResult<()> {
     let email = check_email(email)?;
-    let path = format!("/auth/v1/recover?{}", back.redirect_query());
-    let body = json!({ "email": email, "code_challenge": back.challenge(), "code_challenge_method": "s256" });
-    api.send(api.request(Method::POST, &path, None).json(&body)).await.map(|_| ())
+    let path = format!("/auth/v1/recover?{}", mail_query());
+    api.send(api.request(Method::POST, &path, None).json(&json!({ "email": email }))).await.map(|_| ())
 }
 
 pub async fn set_password(api: &Api, access: &str, password: &str) -> AppResult<()> {
@@ -296,10 +300,6 @@ impl Loopback {
 
     fn redirect(&self) -> String {
         format!("http://127.0.0.1:{}{}", self.port, self.path)
-    }
-
-    fn redirect_query(&self) -> String {
-        url::form_urlencoded::Serializer::new(String::new()).append_pair("redirect_to", &self.redirect()).finish()
     }
 
     fn challenge(&self) -> String {
@@ -532,6 +532,26 @@ mod tests {
         assert!(!session.passed_two_step());
         let sent = log.lock().unwrap()[0].body.clone();
         assert!(sent.contains("\"auth_code\":\"the-code\"") && sent.contains("code_verifier"));
+    }
+
+    #[tokio::test]
+    async fn mail_links_lead_to_the_website_and_not_to_this_pc() {
+        let (api, log) = fake::serve(|a| {
+            if a.path.starts_with("/auth/v1/signup") {
+                (200, r#"{"id":"u1"}"#.into())
+            } else {
+                (200, "{}".into())
+            }
+        });
+        assert!(sign_up(&api, "a@b.co", "12345678").await.unwrap().is_none(), "no session before the mail is opened");
+        recover(&api, "a@b.co").await.unwrap();
+        let asked = log.lock().unwrap();
+        let want = "redirect_to=https%3A%2F%2Fkosandra0.github.io%2FVoiscription%2Faccount.html";
+        assert_eq!(asked[0].path, format!("/auth/v1/signup?{want}"));
+        assert_eq!(asked[1].path, format!("/auth/v1/recover?{want}"));
+        for a in asked.iter() {
+            assert!(!a.path.contains("127.0.0.1") && !a.body.contains("code_challenge"), "{}", a.path);
+        }
     }
 
     #[tokio::test]

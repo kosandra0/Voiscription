@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { cloud, PROVIDERS, providerLabel, unconnected, type AccountSummary, type CloudStatus, type ConnectResult, type Enrolment, type SignInProvider } from "../lib/cloud";
+import { cloud, CONFIRM_MAIL_NOTICE, PASSWORD_MAIL_NOTICE, PROVIDERS, providerLabel, restoredNotice, unconnected, type AccountSummary, type CloudStatus, type ConnectResult, type Enrolment, type SignInProvider } from "../lib/cloud";
 import { api, errorMessage, EVENTS, on } from "../lib/tauri";
 import { ask } from "../lib/ask";
 import { formatDate } from "../lib/formatting";
@@ -101,6 +101,16 @@ function WhatIsStored() {
   );
 }
 
+/** After a sign-in: an account that already holds data brings it, and its settings, to this PC. */
+async function restoreAfterSignIn(toast: Toast) {
+  try {
+    const note = restoredNotice(await cloud.restore());
+    if (note) toast("info", note);
+  } catch (e) {
+    toast("error", `You are signed in, but the data of your account could not be brought back: ${errorMessage(e)}`);
+  }
+}
+
 function SignedOut() {
   const { busy, run, toast } = useBusy();
   const provider = PROVIDERS.find((p) => p.id === busy);
@@ -110,7 +120,7 @@ function SignedOut() {
         <div className="stack">
           <div className="row">
             {PROVIDERS.map((p) => (
-              <Button key={p.id} busy={busy === p.id} disabled={!!busy} onClick={() => run(p.id, () => cloud.providerSignIn(p.id))}>
+              <Button key={p.id} busy={busy === p.id} disabled={!!busy} onClick={() => run(p.id, async () => { await cloud.providerSignIn(p.id); await restoreAfterSignIn(toast); })}>
                 <ProviderMark id={p.id} />
                 Continue with {p.label}
               </Button>
@@ -122,7 +132,7 @@ function SignedOut() {
             busy={!!busy}
             actions={(email, password) => (
               <>
-                <Button variant="primary" type="submit" busy={busy === "in"} disabled={!!busy || !email || !password} onClick={() => run("in", () => cloud.signIn(email, password))}>
+                <Button variant="primary" type="submit" busy={busy === "in"} disabled={!!busy || !email || !password} onClick={() => run("in", async () => { await cloud.signIn(email, password); await restoreAfterSignIn(toast); })}>
                   Sign in
                 </Button>
                 <Button
@@ -130,7 +140,8 @@ function SignedOut() {
                   disabled={!!busy || !email || password.length < 8}
                   onClick={() =>
                     run("up", async () => {
-                      if (await cloud.signUp(email, password)) toast("info", "Open the link in the email we sent you, within 10 minutes, with the app open.");
+                      if (await cloud.signUp(email, password)) toast("info", CONFIRM_MAIL_NOTICE);
+                      else await restoreAfterSignIn(toast);
                     })
                   }
                 >
@@ -144,7 +155,7 @@ function SignedOut() {
                   onClick={() =>
                     run("forgot", async () => {
                       await cloud.forgotPassword(email);
-                      toast("info", "Open the link in the email within 10 minutes, with the app open.");
+                      toast("info", PASSWORD_MAIL_NOTICE);
                     })
                   }
                 >
@@ -162,9 +173,9 @@ function SignedOut() {
 }
 
 function CodeStep() {
-  const { busy, run } = useBusy();
+  const { busy, run, toast } = useBusy();
   const [code, setCode] = useState("");
-  const submit = () => run("code", () => cloud.enterCode(code));
+  const submit = () => run("code", async () => { await cloud.enterCode(code); await restoreAfterSignIn(toast); });
   return (
     <Card title="Two-step login" description="Enter the 6 digits shown in your authenticator app.">
       <div className="row">

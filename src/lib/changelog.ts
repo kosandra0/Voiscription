@@ -15,6 +15,25 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.9.1",
+    build: 20,
+    date: "2026-12-14",
+    title: "Mail links that work on any device, and your data back when you sign in",
+    improved: [
+      "Signing in with an account that already holds data brings that data, and your name and picture, to this PC at once and turns sync on. A returning user no longer sees the \"What should we call you?\" page, and a new account stays off until you turn sync on.",
+      "The mail for a forgotten password and the mail that confirms a new account now open a page on the website, so the link works on a phone or another PC, and also when the app is closed. Choose the new password on that page, then sign in in the app.",
+      "Voice typing keeps a laugh: ha ha ha, hee hee, ho ho and similar sounds are written the way you would type them, and are no longer treated as silence, as a stutter or as a filler.",
+    ],
+    fixed: [
+      "The link in the password mail showed \"This site can't be reached\" when it was opened on another device than the one running the app.",
+      "After signing in on a new PC, Statistics and the library were empty and the name was asked again, although the account held data.",
+    ],
+    known: [
+      "The mail links work only after the website address is added to the allowed addresses of the account service. Until then they lead to a page that cannot be reached.",
+      "Hindi and other languages depend on the speech provider and on Settings > Voice > Script: with English letters chosen, Hindi is written as it sounds in English letters, which is less exact than Devanagari.",
+    ],
+  },
+  {
     version: "1.9.0",
     build: 19,
     date: "2026-12-14",

@@ -57,7 +57,8 @@ pub fn instructions(preset: Preset, custom: Option<&str>) -> Result<String, Prov
             "The speaker may not know the language well, and the recogniser may have misheard. Work out what they meant \
              and write it in correct, natural sentences: fix tense, agreement, word order and missing or wrong words, \
              and replace misheard words with the similar-sounding word that makes sense. Keep the meaning, facts, names, \
-             tone and every language. Remove stutters and false starts. Do not reword sentences that are already correct."
+             tone and every language. Remove stutters and false starts, but keep laughter such as ha ha ha, hehe or ho ho exactly as written. Do not \
+             reword sentences that are already correct."
         }
         Preset::Translate => {
             let (name, _) = custom.and_then(crate::language::target).ok_or_else(|| {
@@ -79,7 +80,8 @@ pub fn instructions(preset: Preset, custom: Option<&str>) -> Result<String, Prov
         }
         Preset::RemoveFillers => {
             "Fix punctuation and capitalisation, and remove filler words and false starts \
-                                  (um, uh, you know, like, repeated words). Do not change the meaning."
+                                  (um, uh, you know, like, repeated words). Laughter such as ha ha ha, hehe or ho ho is not a filler: keep it \
+                                  exactly as written. Do not change the meaning."
         }
         Preset::Formal => "Rewrite the text in a formal register. Keep every fact and the original language.",
         Preset::Casual => "Rewrite the text in a relaxed, casual register. Keep every fact and the original language.",

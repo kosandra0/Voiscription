@@ -93,6 +93,13 @@ God, that is great!). An angry or shocked question ends with ?! (what did you do
 thought left open gets an ellipsis (I don't know maybe -> I don't know… maybe). A calm statement gets a full stop. Set commas \
 where the voice rests. Never add words, emojis or descriptions for a feeling.\n";
 
+/// A laugh is a sound people want typed, and it repeats: it must not be mistaken for a stutter, nor for a "description of a
+/// feeling".
+const LAUGHTER: &str = "\
+- A laugh stays, exactly as it is written: ha ha ha, haha, hehe, hee hee, ho ho (हा हा हा, हे हे in Devanagari), however \
+often it repeats. It is not a stutter or a repeated word, so it is never removed, shortened, translated or put in \
+brackets.\n";
+
 const ORIGINAL_WORDS: &str = "\
 - Keep the original words in every language. Hindi, Bengali, Odia, Marathi, Spanish or any other language stays as that \
 person speaks it, with its exact spelling, vowel signs and gender and verb endings: no synonyms, no more formal or bookish \
@@ -269,6 +276,7 @@ impl Style {
             }
         }
         s.push_str(FEELING);
+        s.push_str(LAUGHTER);
         if self.translate.is_none() {
             s.push_str(ORIGINAL_WORDS);
         }
@@ -862,6 +870,14 @@ mod tests {
 
     fn style(smart: Option<&str>, translate: &str, script: &str) -> Style {
         Style::new(smart, translate, script, Learned::default(), &[], &[])
+    }
+
+    #[test]
+    fn every_level_keeps_a_laugh() {
+        for level in [None, Some("light"), Some("full")] {
+            let prompt = style(level, "", "native").system(false);
+            assert!(prompt.contains("A laugh stays") && prompt.contains("hee hee"), "{level:?}");
+        }
     }
 
     #[test]

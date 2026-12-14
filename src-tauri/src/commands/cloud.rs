@@ -3,7 +3,7 @@
 use tauri::AppHandle;
 
 use crate::cloud::auth::{self, Enrolment};
-use crate::cloud::service::{self, Connect, Status, UpdateStatus};
+use crate::cloud::service::{self, Connect, Restore, Status, UpdateStatus};
 use crate::commands::core::open_in_browser;
 use crate::error::{AppError, AppResult};
 use crate::logging::sign_in as log_line;
@@ -44,6 +44,12 @@ pub async fn cloud_sign_in(app: AppHandle, email: String, password: String) -> A
 #[tauri::command]
 pub async fn cloud_sign_up(app: AppHandle, email: String, password: String) -> AppResult<bool> {
     record("email: sign-up", service::sign_up(&app, &email, &password).await)
+}
+
+/// After a sign-in: brings the data and settings of an account that already holds some to this PC.
+#[tauri::command]
+pub async fn cloud_restore(app: AppHandle) -> AppResult<Restore> {
+    record("account: bring data back", service::restore(&app).await)
 }
 
 #[tauri::command]
