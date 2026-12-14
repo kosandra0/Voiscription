@@ -11,7 +11,7 @@
 <meta property="og:image" content="https://kosandra0.github.io/Voiscription/logo.png">
 <meta property="og:type" content="website">
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="site.css?v=1.9.2">
+<link rel="stylesheet" href="site.css?v=1.9.2.1">
 </head>
 <body>
 <div class="progress" id="progress" aria-hidden="true"></div>
@@ -53,6 +53,7 @@
       <a href="#features">Features</a>
       <a href="#preview">Preview</a>
       <a href="#why">Pros and cons</a>
+      <a href="#leaderboard">Leaderboard</a>
       <a href="#versions">Versions</a>
       <a href="#download">Download</a>
       <a href="#developer">Developer</a>
@@ -77,8 +78,13 @@
           <a class="btn primary" href="#download" data-dl-main><svg><use href="#i-down"/></svg><span>Download for Windows</span></a>
           <a class="btn" href="#preview">See how it looks</a>
         </div>
+        <div class="android-slot">
+        <a class="android" href="#android" aria-label="Coming soon: Android version. Read more">
+          <span class="android-ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2" width="11" height="20" rx="2.8"/><path d="M10.5 18.5h3"/></svg></span>
+          <span class="android-text"><b>Coming soon: Android version</b><span>Voiscription is on its way to your phone. Watch this page and the GitHub releases for the news.</span></span>
+        </a>
+        </div>
         <div class="hero-meta"><span id="hero-version">Version 1.9.2</span><span>Windows 10 and 11</span><span>No account needed</span><span>Source code is public</span></div>
-        <p class="soon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><b>Coming soon:</b> Android version</p>
       </div>
       <div class="hero-art" id="hero-art">
         <i class="orb a"></i><i class="orb b"></i>
@@ -94,6 +100,15 @@
         <div class="fact"><strong data-count="9">9</strong><span>AI providers to choose from</span></div>
         <div class="fact"><strong data-count="27">27</strong><span>languages that work offline</span></div>
         <div class="fact"><strong data-count="0">0</strong><span>trackers, ads or analytics</span></div>
+      </div>
+      <div class="spoken" id="spoken" data-reveal="up" hidden>
+        <div class="spoken-head"><span class="live-dot" aria-hidden="true"></span><b>Spoken with Voiscription, right now</b><small id="spoken-when">Updating...</small></div>
+        <div class="spoken-grid">
+          <div><strong id="sp-people">0</strong><span>people dictating</span></div>
+          <div><strong id="sp-words">0</strong><span>words dictated</span></div>
+          <div><strong id="sp-time">0</strong><span>spent dictating</span></div>
+        </div>
+        <p class="spoken-note">Counted from people who signed in and turned cloud sync on. Only totals are shown here.</p>
       </div>
     </div>
   </section>
@@ -191,7 +206,7 @@
         <figure class="shot" data-reveal="up" style="--d:.1s"><img src="shots/welcome-done.jpg" alt="The page that says you are all set" loading="lazy" width="1000" height="644"><figcaption>One shortcut to start voice typing</figcaption></figure>
         <figure class="shot" data-reveal="up" style="--d:.2s"><img src="shots/themes.jpg" alt="The theme gallery in Settings" loading="lazy" width="1000" height="644"><figcaption>Themes and accent colours in Settings</figcaption></figure>
       </div>
-      <p class="note">The screens show the look of version 1.9. The dashboard above is a drawing with sample names and numbers, not real data.</p>
+      <p class="note">The screens show the look of version 1.9. The preview above is a moving drawing with sample names and numbers, not real data. The numbers and the leaderboard further up and down this page are real.</p>
     </div>
   </section>
 
@@ -225,6 +240,21 @@
     </div>
   </section>
 
+  <section id="leaderboard">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up">
+        <p class="eyebrow">Leaderboard</p>
+        <h2>Who has spoken the most</h2>
+        <p>The top voices of Voiscription, ranked by words dictated. It updates by itself while you watch.</p>
+      </div>
+      <div class="board" data-reveal="up">
+        <div class="board-head"><span class="live-dot" aria-hidden="true"></span><b>Global leaderboard</b><small id="board-when">Loading...</small></div>
+        <ol class="board-list" id="board-list" aria-live="polite"><li class="board-empty">Loading the leaderboard...</li></ol>
+        <p class="board-note">A person appears when they signed in, turned cloud sync on and chose a display name in the app. Only that name, the words dictated and the time spent dictating are shown. Sign-in methods that are linked to one account count as one person, on every PC. To stay off the list, leave the display name empty. <a href="privacy#leaderboard">Details</a></p>
+      </div>
+    </div>
+  </section>
+
   <section id="versions">
     <div class="wrap">
       <div class="section-head" data-reveal="up"><p class="eyebrow">Version history</p><h2>Every release, with what changed</h2><p>The same update log you see inside the app. Open an entry to read it.</p></div>
@@ -233,6 +263,17 @@
         <button class="chip" id="expand" style="margin-left:auto">Expand all</button>
       </div>
       <div class="timeline" id="timeline"><noscript><p>Turn on JavaScript to read the version history here, or open the <a href="https://github.com/kosandra0/Voiscription/releases">release notes on GitHub</a>.</p></noscript></div>
+    </div>
+  </section>
+
+  <section id="android" style="padding:0">
+    <div class="wrap">
+      <div data-reveal="up"><div class="android android-wide">
+        <span class="android-ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2" width="11" height="20" rx="2.8"/><path d="M10.5 18.5h3"/></svg></span>
+        <span class="android-text"><b>Coming soon: Android version</b><span>The Windows app is only the beginning. An Android version of Voiscription is being prepared. Follow the GitHub page to hear first.</span></span>
+        <a class="btn small" href="https://github.com/kosandra0/Voiscription">Follow on GitHub</a>
+      </div>
+      </div>
     </div>
   </section>
 
@@ -321,7 +362,8 @@
 </footer>
 <button class="to-top" id="to-top" aria-label="Back to the top"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-up"/></svg></button>
 
-<script src="releases-data.js?v=1.9.2"></script>
-<script src="site.js?v=1.9.2"></script>
+<script src="releases-data.js?v=1.9.2.1"></script>
+<script src="site.js?v=1.9.2.1"></script>
+<script src="live.js?v=1.9.2.1"></script>
 </body>
 </html>

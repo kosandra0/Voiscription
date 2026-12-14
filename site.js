@@ -1,5 +1,5 @@
-/* Voiscription website behaviour. Plain JavaScript, no libraries, nothing is sent anywhere
-   except one optional read of the public GitHub "latest release" to show the newest version. */
+/* Voiscription website behaviour. Plain JavaScript, no libraries, no cookies, no analytics. The page asks GitHub for the
+   newest version, and (live.js) asks the cloud database for the public totals and the leaderboard. */
 (function () {
   "use strict";
   var reduced = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -44,7 +44,7 @@
     links.forEach(function (l) { l.classList.toggle("on", l === a); });
     movePill(a);
   }
-  var sections = ["features", "uses", "how", "preview", "why", "versions", "download", "developer", "faq"].map(function (id) { return document.getElementById(id); }).filter(Boolean);
+  var sections = ["features", "uses", "how", "preview", "why", "leaderboard", "versions", "download", "developer", "faq"].map(function (id) { return document.getElementById(id); }).filter(Boolean);
   var alias = { uses: "features", how: "features", faq: "developer" };
   function trackSection() {
     var line = innerHeight * 0.35, found = "";
@@ -117,6 +117,7 @@
   });
 
   /* ---------- app preview: sliding menu and slides, typing effect ---------- */
+  var SAMPLES = ["Meeting moved to Friday at ten. Please send the notes to everyone.", "Reminder: dentist on Thursday at four. Call the clinic in the morning.", "Thank you for your patience. The new version is ready, and the files are attached."], sampleAt = 0;
   var mockBtns = $$("#mock-side button"), slides = $("#mock-slides"), mpill = $("#mock-pill"), typed = $("#typed"), typeTimer = 0;
   function placeMockPill(btn) { mpill.style.transform = "translateY(" + btn.offsetTop + "px)"; }
   function showSlide(i) {
@@ -124,27 +125,32 @@
     slides.style.transform = "translateX(" + (-i * 33.3333) + "%)";
     mockNow = i;
     placeMockPill(mockBtns[i]);
+    document.dispatchEvent(new CustomEvent("mockslide", { detail: i }));
     clearInterval(typeTimer);
     if (i === 1 && typed) {
-      var text = typed.getAttribute("data-text"), n = 0;
+      var text = SAMPLES[sampleAt++ % SAMPLES.length], n = 0;
       typed.textContent = reduced ? text : "";
-      if (!reduced) typeTimer = setInterval(function () { typed.textContent = text.slice(0, ++n); if (n >= text.length) clearInterval(typeTimer); }, 38);
+      // Types one sentence after another while the screen is shown, like a person dictating.
+      if (!reduced) typeTimer = setInterval(function () {
+        typed.textContent = text.slice(0, ++n);
+        if (n >= text.length) { clearInterval(typeTimer); setTimeout(function () { if (mockNow === 1) showSlide(1); }, 2600); }
+      }, 38);
     }
   }
   mockBtns.forEach(function (b, i) { b.addEventListener("click", function () { showSlide(i); }); });
   var mockNow = 0;
   function settleMockPill() { mpill.style.transition = "none"; placeMockPill(mockBtns[mockNow]); void mpill.offsetWidth; mpill.style.transition = ""; }
   if (mockBtns.length) { settleMockPill(); addEventListener("load", settleMockPill); addEventListener("resize", settleMockPill); if (document.fonts && document.fonts.ready) document.fonts.ready.then(settleMockPill); }
-  // Walk through the three screens by itself once, until somebody clicks.
-  var touched = false, auto = 0;
-  mockBtns.forEach(function (b) { b.addEventListener("click", function () { touched = true; clearInterval(auto); }); });
+  // The preview lives: it walks through the three screens by itself while it is on screen. A click pauses it for a while.
+  var pausedUntil = 0, auto = 0;
+  mockBtns.forEach(function (b) { b.addEventListener("click", function () { pausedUntil = Date.now() + 20000; }); });
   if ("IntersectionObserver" in window && !reduced && $("#window")) {
     var aio = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
         clearInterval(auto);
-        if (e.isIntersecting && !touched) { var i = 0; auto = setInterval(function () { i = (i + 1) % 3; showSlide(i); }, 4200); }
+        if (e.isIntersecting) { auto = setInterval(function () { if (Date.now() >= pausedUntil) showSlide((mockNow + 1) % 3); }, 5600); }
       });
-    }, { threshold: 0.5 });
+    }, { threshold: 0.4 });
     aio.observe($("#window"));
   }
 
