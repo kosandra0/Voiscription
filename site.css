@@ -87,6 +87,9 @@ nav.menu a:hover, nav.menu a.on { color: var(--text); }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 .hero-meta { margin-top: 22px; color: var(--muted); font-size: 0.93rem; display: flex; gap: 8px 22px; flex-wrap: wrap; }
 .hero-meta span { display: inline-flex; align-items: center; gap: 8px; }
+.soon { margin: 18px 0 0; display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px; border-radius: 999px; border: 1px solid rgb(244 169 192 / 0.4); background: rgb(244 169 192 / 0.1); color: var(--text); font-size: 0.95rem; }
+.soon svg { width: 18px; height: 18px; color: #f4a9c0; flex: none; }
+.soon b { font-weight: 650; }
 .hero-meta span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 4px rgb(143 214 168 / 0.15); }
 .hero-art { position: relative; display: grid; place-items: center; min-height: 420px; }
 .hero-art .logo-big { width: min(380px, 78%); aspect-ratio: 1; filter: drop-shadow(0 30px 50px rgb(0 0 0 / 0.55)); transition: transform 0.2s ease-out; will-change: transform; }

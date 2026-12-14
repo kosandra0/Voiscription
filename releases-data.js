@@ -1,6 +1,31 @@
 // Generated from the in-app update log (released versions only). Do not edit by hand.
 window.VOISCRIPTION_RELEASES = [
  {
+  "version": "1.9.2",
+  "build": 21,
+  "date": "2026-12-14",
+  "title": "The app's own look everywhere, ten fonts, and a surer language list",
+  "added": [
+   "Settings > Appearance > Font: ten fonts that come with Windows (Times New Roman, Georgia, Cambria, Palatino, Constantia, Calibri, Candara, Corbel, Verdana, Trebuchet MS) besides the default Segoe UI. The choice changes the whole app, follows your account when sync is on, and Hindi and other scripts stay readable in every font.",
+   "About: a new text about the developer, and a note that an Android version is coming soon."
+  ],
+  "improved": [
+   "The page \"Account and Cloud\" is now called \"Account Management\".",
+   "Sliders (the recording player, volume, widget size and corner radius), drop-down lists, check boxes and the grip of text boxes are drawn in the colours of the theme and no longer look like old Windows controls.",
+   "The grey list of earlier entries under the display name box (and other text boxes) is switched off.",
+   "Voice typing: when a pause brings only laughing and no words, the second listening writes the laugh and the connection is no longer renewed, so \"Reconnecting to Gemini\" no longer appears for a laugh.",
+   "Short explanations for Custom words and for what Voiscription has learned from you."
+  ],
+  "fixed": [
+   "Languages you speak listed Urdu, Sinhala, Armenian and Italian for Hindi speech: the speech provider names several similar-sounding languages for one phrase. The words themselves now decide, a language needs at least three sessions and a tenth of all, and the list shows only those."
+  ],
+  "known": [
+   "Some laughs can still be missed when the provider gives no words at all and the pause is shorter than the check.",
+   "The speed between your voice and the written text is unchanged in this version: every phrase is heard a second time and corrected, which takes a few seconds. The Light correction level in Settings is quicker."
+  ],
+  "installer": "Voiscription_1.9.2_x64-setup.exe"
+ },
+ {
   "version": "1.9.1",
   "build": 20,
   "date": "2026-12-14",

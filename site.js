@@ -208,7 +208,7 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
         if (!j || !j.tag_name) return;
-        var version = String(j.tag_name).replace(/^v/, ""), shipped = "1.9.1";
+        var version = String(j.tag_name).replace(/^v/, ""), shipped = "1.9.2";
         if (version === shipped) return;
         var asset = (j.assets || []).filter(function (a) { return /-setup\.exe$/.test(a.name); })[0];
         if (!asset) return;
