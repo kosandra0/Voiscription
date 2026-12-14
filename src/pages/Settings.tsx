@@ -4,9 +4,10 @@ import { AudioLines, Mic, Play, RefreshCw, Square } from "lucide-react";
 import { api, errorMessage, type AppSettings, type FfmpegStatus, type NoisePreview, type Theme, type TitleBar } from "../lib/tauri";
 import { useInputDevices } from "../lib/devices";
 import { ACCENTS, THEMES } from "../lib/themes";
+import { FONTS, fontOf } from "../lib/fonts";
 import { cloud } from "../lib/cloud";
 import { useLevel, useStore } from "../store";
-import { Badge, Button, Card, Field, LevelMeter, PageHeader, Segmented, Select, Toggle } from "../components/ui";
+import { Badge, Button, Card, Field, LevelMeter, PageHeader, Range, Segmented, Select, Toggle } from "../components/ui";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
 import { LearnedCard } from "../components/Output";
 
@@ -18,7 +19,7 @@ const TITLE_BARS: Array<{ value: TitleBar; label: string }> = [
   { value: "system", label: "Original Windows bar" },
 ];
 
-const APPEARANCE_DEFAULTS = { theme: "dark", accent: "violet", cornerRadius: 10, windowRadius: 10, titleBar: "windows", density: "comfortable", fontScale: 1, animations: true, animationSpeed: "normal" } as const;
+const APPEARANCE_DEFAULTS = { theme: "dark", accent: "violet", cornerRadius: 10, windowRadius: 10, titleBar: "windows", density: "comfortable", fontScale: 1, fontFamily: "segoe", animations: true, animationSpeed: "normal" } as const;
 
 const SECTIONS = [
   ["appearance", "Appearance"],
@@ -244,7 +245,7 @@ function RadiusField({ id, label, variable, value, fallback, onSave, hint, disab
         {label}
       </label>
       <div className="radius-row">
-        <input id={id} className="range" type="range" min={0} max={24} step={1} value={radius} disabled={disabled} aria-valuetext={`${radius} pixels`} aria-describedby={`${id}-hint`} onChange={(e) => change(Number(e.target.value))} />
+        <Range id={id} min={0} max={24} step={1} value={radius} disabled={disabled} aria-valuetext={`${radius} pixels`} aria-describedby={`${id}-hint`} onChange={(e) => change(Number(e.target.value))} />
         <output className="radius-value" htmlFor={id}>
           {radius} px
         </output>
@@ -344,6 +345,17 @@ function AppearanceCard() {
           />
         </Field>
       </div>
+      <Field label="Font" hint={fontOf(a.fontFamily).note + " It changes the whole app. The fonts come with Windows."}>
+        <Select
+          ariaLabel="Font"
+          value={fontOf(a.fontFamily).id}
+          onChange={(v) => set((x) => void (x.fontFamily = v))}
+          options={FONTS.map((f) => ({ value: f.id, label: f.name }))}
+        />
+        <p className="font-sample" aria-hidden>
+          The quick brown fox jumps over the lazy dog. 0123456789 नमस्ते, आप कैसे हैं?
+        </p>
+      </Field>
       <Field label="Window buttons" hint={a.titleBar === "system" ? "Windows draws this bar itself, so it keeps its own corners." : undefined}>
         <Segmented ariaLabel="Window buttons" value={a.titleBar} onChange={(v) => set((x) => void (x.titleBar = v))} options={TITLE_BARS} />
       </Field>

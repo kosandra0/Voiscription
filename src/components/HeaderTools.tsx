@@ -16,7 +16,7 @@ export function HeaderTools() {
       <button type="button" className="round-btn" aria-label="Guide" title="Guide" onClick={() => go("guide")}>
         <CircleHelp size={18} aria-hidden />
       </button>
-      <button type="button" className="avatar" aria-label="Account" title={name ? `${name} · Account and Cloud` : "Account and Cloud"} onClick={() => go("cloud")}>
+      <button type="button" className="avatar" aria-label="Account" title={name ? `${name} · Account Management` : "Account Management"} onClick={() => go("cloud")}>
         <Avatar />
       </button>
     </div>

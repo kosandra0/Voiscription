@@ -22,7 +22,7 @@ describe("restoredNotice", () => {
     expect(restoredNotice("restored")).toMatch(/back on this PC/);
   });
   it("sends the person to the Cloud page when this PC holds another account's data", () => {
-    expect(restoredNotice("choose")).toMatch(/Account and Cloud/);
+    expect(restoredNotice("choose")).toMatch(/Account Management/);
   });
   it("says nothing when there was nothing to do", () => {
     for (const r of ["nothing", "kept", "later"] as const) expect(restoredNotice(r)).toBeNull();

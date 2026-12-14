@@ -1,4 +1,4 @@
-// Display name and profile picture. Lives on the Account and Cloud page; the avatar at the top right opens it.
+// Display name and profile picture. Lives on the Account Management page; the avatar at the top right opens it.
 import { useEffect, useRef, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useStore } from "../store";

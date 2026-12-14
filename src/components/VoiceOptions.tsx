@@ -4,7 +4,7 @@ import { api, errorMessage } from "../lib/tauri";
 import { providerName } from "../lib/formatting";
 import { writerOf } from "../lib/providerState";
 import { useStore } from "../store";
-import { Button, Card, Field, Segmented, Select, Toggle } from "./ui";
+import { Button, Card, Field, Range, Segmented, Select, Toggle } from "./ui";
 import { ShortcutInput } from "./ShortcutInput";
 
 const DEFAULT_SHORTCUTS = { toggle: "Ctrl+Shift+Space", pushToTalk: "Ctrl+Alt+Space", widget: "Ctrl+Shift+V", cancel: "Escape" };
@@ -117,7 +117,7 @@ function WidgetSize() {
         Size of the widget
       </label>
       <div className="radius-row">
-        <input id="widget-size" className="range" type="range" min={60} max={130} step={5} value={size} aria-valuetext={`${size} percent`} onChange={(e) => change(Number(e.target.value))} />
+        <Range id="widget-size" min={60} max={130} step={5} value={size} aria-valuetext={`${size} percent`} onChange={(e) => change(Number(e.target.value))} />
         <output className="radius-value" htmlFor="widget-size">
           {size} %
         </output>

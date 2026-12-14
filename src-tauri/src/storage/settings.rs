@@ -45,10 +45,27 @@ pub struct AppearanceSettings {
     /// "slow" | "normal" | "fast"
     pub animation_speed: String,
     pub font_scale: f32,
+    /// One of `FONTS`: the typeface of the whole app.
+    pub font_family: String,
     pub translucent: bool,
 }
 
 const DEFAULT_RADIUS: u8 = 10;
+
+/// Typefaces that come with Windows, so nothing has to be downloaded. The screen maps each to a font stack.
+pub const FONTS: &[&str] = &[
+    "segoe",
+    "times",
+    "georgia",
+    "cambria",
+    "palatino",
+    "constantia",
+    "calibri",
+    "candara",
+    "corbel",
+    "verdana",
+    "trebuchet",
+];
 
 pub const THEMES: &[&str] =
     &["plum", "dark", "light", "system", "lagoon", "dusk", "forest", "rosewood", "ember", "mist", "blossom"];
@@ -72,6 +89,7 @@ impl Default for AppearanceSettings {
             animations: true,
             animation_speed: "normal".into(),
             font_scale: 1.0,
+            font_family: "segoe".into(),
             translucent: false,
         }
     }
@@ -511,6 +529,7 @@ impl AppSettings {
             a.font_scale = 1.0;
         }
         a.font_scale = a.font_scale.clamp(0.85, 1.3);
+        one_of(&mut a.font_family, FONTS, "segoe");
 
         one_of(&mut self.audio.channel, &["mix", "left", "right"], "mix");
         one_of(&mut self.audio.noise, &["off", "noise", "voice"], "off");
@@ -654,6 +673,7 @@ mod tests {
         s.appearance.corner_radius = 99;
         s.appearance.theme = "neon".into();
         s.appearance.font_scale = 9.0;
+        s.appearance.font_family = "comic".into();
         s.performance.max_concurrent_jobs = 0;
         s.voice.vocabulary = vec!["  ok ".into(), "".into(), "a\nb".into()];
         s.ai.models.gemini_file = "models/gemini x/../?".into();
@@ -669,6 +689,7 @@ mod tests {
         assert_eq!(s.appearance.corner_radius, 24);
         assert_eq!(s.appearance.theme, "plum");
         assert_eq!(s.appearance.font_scale, 1.3);
+        assert_eq!(s.appearance.font_family, "segoe");
         assert_eq!(s.performance.max_concurrent_jobs, 1);
         assert_eq!(s.voice.vocabulary, vec!["ok".to_string(), "a b".to_string()]);
         assert_eq!(s.ai.models.gemini_file, "geminix..");

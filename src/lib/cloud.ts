@@ -78,8 +78,8 @@ export type Restored = "restored" | "nothing" | "kept" | "choose" | "later";
 
 /** The message for the person after signing in, or null when nothing needs to be said. */
 export function restoredNotice(r: Restored): string | null {
-  if (r === "restored") return "Your data and settings are back on this PC. Sync is on; you can turn it off under Account and Cloud.";
-  if (r === "choose") return "This PC holds data of another account. Open Account and Cloud to choose what happens to it.";
+  if (r === "restored") return "Your data and settings are back on this PC. Sync is on; you can turn it off under Account Management.";
+  if (r === "choose") return "This PC holds data of another account. Open Account Management to choose what happens to it.";
   return null;
 }
 

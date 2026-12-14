@@ -696,7 +696,7 @@ export default function CloudPage() {
   }
   return (
     <div className="page">
-      <PageHeader title="Account and Cloud" subtitle="Your profile, your sign-in methods, and your data on your other PCs." />
+      <PageHeader title="Account Management" subtitle="Your profile, your sign-in methods, and your data on your other PCs." />
       <ProfileCard />
       {body}
     </div>

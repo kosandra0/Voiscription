@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { AudioLines, BookOpenText, BookText, ChartColumn, Cloud, FileAudio, History, Info, KeyRound, Mic, Settings, Sparkles, X, type LucideIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { AudioLines, BookOpenText, BookText, ChartColumn, Check, ChevronDown, Cloud, FileAudio, History, Info, KeyRound, Mic, Settings, Sparkles, X, type LucideIcon } from "lucide-react";
 import { useStore, type Page } from "../store";
 import { levelToUnit } from "../lib/formatting";
 import { prettyShortcut } from "../lib/shortcut";
@@ -118,6 +119,8 @@ export function Field({ label, hint, children, error }: { label: string; hint?: 
   );
 }
 
+/** A dropdown in the colours of the app. The list is drawn here, not by Windows, so it follows the theme, the corner radius and
+ * the font. Keyboard: arrow keys, Home and End, Enter, Escape, and typing the first letters of an entry. */
 export function Select<T extends string>({
   value,
   onChange,
@@ -131,15 +134,162 @@ export function Select<T extends string>({
   ariaLabel?: string;
   disabled?: boolean;
 }) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const typed = useRef({ text: "", at: 0 });
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(0);
+  const [place, setPlace] = useState({ left: 0, top: 0, width: 0, max: 300, up: false });
+  const chosen = options.findIndex((o) => o.value === value);
+  const usable = (i: number) => i >= 0 && i < options.length && !options[i]!.disabled;
+
+  const show = () => {
+    const r = button.current?.getBoundingClientRect();
+    if (!r || disabled) return;
+    const below = window.innerHeight - r.bottom - 12;
+    const above = r.top - 12;
+    const up = below < 180 && above > below;
+    setPlace({ left: r.left, top: up ? r.top : r.bottom, width: r.width, max: Math.max(120, Math.min(340, up ? above : below)), up });
+    setAt(usable(chosen) ? chosen : Math.max(0, options.findIndex((o) => !o.disabled)));
+    setOpen(true);
+  };
+  const close = (focus = true) => {
+    setOpen(false);
+    if (focus) button.current?.focus();
+  };
+  const pick = (i: number) => {
+    if (!usable(i)) return;
+    close();
+    if (options[i]!.value !== value) onChange(options[i]!.value);
+  };
+  const move = (from: number, step: number) => {
+    for (let i = from + step; i >= 0 && i < options.length; i += step) if (usable(i)) return i;
+    return from;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => {
+      const t = e.target as Node;
+      if (!list.current?.contains(t) && !button.current?.contains(t)) setOpen(false);
+    };
+    const leave = (e: Event) => {
+      if (!list.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away, true);
+    window.addEventListener("scroll", leave, true);
+    window.addEventListener("resize", leave);
+    window.addEventListener("blur", leave);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("scroll", leave, true);
+      window.removeEventListener("resize", leave);
+      window.removeEventListener("blur", leave);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) list.current?.querySelector<HTMLElement>(`[data-i="${at}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [open, at]);
+
+  const onKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (disabled) return;
+    if (!open) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) {
+        e.preventDefault();
+        show();
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === "Tab") {
+      setOpen(false);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setAt((i) => move(i, 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setAt((i) => move(i, -1));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setAt(move(-1, 1));
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setAt(move(options.length, -1));
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      pick(at);
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const now = Date.now();
+      const t = typed.current;
+      t.text = now - t.at < 700 ? t.text + e.key.toLowerCase() : e.key.toLowerCase();
+      t.at = now;
+      const hit = options.findIndex((o, i) => usable(i) && o.label.toLowerCase().startsWith(t.text));
+      if (hit >= 0) setAt(hit);
+    }
+  };
+
   return (
-    <select className="select" value={value} aria-label={ariaLabel} disabled={disabled} onChange={(e) => onChange(e.target.value as T)}>
-      {options.map((o) => (
-        <option key={o.value} value={o.value} disabled={o.disabled}>
-          {o.label}
-        </option>
-      ))}
-    </select>
+    <>
+      <button
+        ref={button}
+        type="button"
+        className={`select${open ? " open" : ""}`}
+        role="combobox"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={`${id}-list`}
+        aria-label={ariaLabel}
+        disabled={disabled}
+        onClick={() => (open ? close(false) : show())}
+        onKeyDown={onKey}
+      >
+        <span className="select-value">{options[chosen]?.label ?? ""}</span>
+        <ChevronDown size={16} aria-hidden className="select-chevron" />
+      </button>
+      {open &&
+        createPortal(
+          <ul
+            ref={list}
+            id={`${id}-list`}
+            role="listbox"
+            aria-label={ariaLabel}
+            className={`select-list${place.up ? " up" : ""}`}
+            style={{ left: place.left, width: place.width, maxHeight: place.max, ...(place.up ? { bottom: window.innerHeight - place.top + 5 } : { top: place.top + 5 }) }}
+          >
+            {options.map((o, i) => (
+              <li
+                key={o.value}
+                data-i={i}
+                role="option"
+                aria-selected={i === chosen}
+                aria-disabled={o.disabled || undefined}
+                className={`select-option${i === at ? " active" : ""}${i === chosen ? " chosen" : ""}`}
+                onPointerEnter={() => usable(i) && setAt(i)}
+                onClick={() => pick(i)}
+              >
+                <span>{o.label}</span>
+                {i === chosen && <Check size={15} aria-hidden />}
+              </li>
+            ))}
+          </ul>,
+          document.body,
+        )}
+    </>
   );
+}
+
+/** A slider in the colours of the app: the part up to the handle is filled with the accent colour. Not the Windows slider. */
+export function Range({ className = "", style, ...rest }: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const min = Number(rest.min ?? 0);
+  const max = Number(rest.max ?? 100);
+  const value = Number(rest.value ?? min);
+  const fill = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  return <input {...rest} type="range" className={`range ${className}`.trim()} style={{ ...style, ["--fill" as string]: `${fill}%` }} />;
 }
 
 export function Segmented<T extends string>({ value, onChange, options, ariaLabel }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string }>; ariaLabel: string }) {

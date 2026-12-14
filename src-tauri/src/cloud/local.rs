@@ -519,6 +519,7 @@ const PORTABLE: &[(&str, &[&str])] = &[
             "animations",
             "animationSpeed",
             "fontScale",
+            "fontFamily",
             "translucent",
         ],
     ),

@@ -29,6 +29,8 @@ export interface AppSettings {
     animations: boolean;
     animationSpeed: "slow" | "normal" | "fast";
     fontScale: number;
+    /** One of the typefaces in `lib/fonts.ts`. */
+    fontFamily: string;
     translucent: boolean;
   };
   audio: { inputDeviceId: string | null; autoFallback: boolean; channel: "mix" | "left" | "right"; noise: "off" | "noise" | "voice" };

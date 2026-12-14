@@ -65,6 +65,31 @@ pub struct Words {
     pub sure: bool,
 }
 
+/// Whether `text` is only laughing: "ha ha ha", "hehe", "hee hee", "ho ho", or हा हा, हो हो. Such a stretch has no words for the
+/// live recogniser, so only the second listening writes it.
+pub fn is_laughter(text: &str) -> bool {
+    let tokens: Vec<String> = text
+        .split(|c: char| !c.is_alphabetic() && !is_vowel_sign(c))
+        .filter(|t| !t.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let laugh = |t: &String| {
+        let mut chars = t.chars();
+        match chars.next() {
+            Some('h') => chars.all(|c| matches!(c, 'h' | 'a' | 'e' | 'i' | 'o' | 'u')),
+            Some('\u{939}') => chars.all(|c| c == '\u{939}' || is_vowel_sign(c)),
+            _ => false,
+        }
+    };
+    let long = tokens.first().is_some_and(|t| t.chars().count() >= 4);
+    !tokens.is_empty() && tokens.iter().all(laugh) && (tokens.len() >= 2 || long)
+}
+
+/// Vowel signs and nasal marks of Devanagari, which belong to the word before them.
+fn is_vowel_sign(c: char) -> bool {
+    ('\u{93e}'..='\u{94c}').contains(&c) || matches!(c, '\u{901}' | '\u{902}' | '\u{93c}')
+}
+
 /// A phrase that is being heard.
 pub struct Hearing {
     sound: (usize, u64),
@@ -201,6 +226,28 @@ mod tests {
         assert!(clean("[silence]", 2.0).is_none() && clean(" … ", 2.0).is_none());
         assert!(clean(&"and then he said ".repeat(20), 2.0).is_none(), "made up");
         assert!(clean("<phrase>hello</phrase>", 2.0).is_none());
+    }
+
+    #[test]
+    fn only_laughing_is_laughter() {
+        for laugh in [
+            "ha ha ha ha",
+            "Haha",
+            "hehe!",
+            "hee hee hee",
+            "Ho ho ho.",
+            "हा हा हा हा",
+            "हो हो हो हो",
+            "ही ही ही",
+            "हे हे",
+        ] {
+            assert!(is_laughter(laugh), "{laugh}");
+        }
+        for words in
+            ["", "he", "hi", "hello there", "ha, that was good", "[silence]", "ठीक है", "हाँ ठीक है", "have a good day"]
+        {
+            assert!(!is_laughter(words), "{words}");
+        }
     }
 
     #[test]

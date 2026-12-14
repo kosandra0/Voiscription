@@ -47,7 +47,10 @@ export default function About() {
 
       <Card title="The developer">
         <p>
-          I am <strong>kosandra0</strong>. I am 20 years old and in college, and Voiscription is my own project. If something does not work, or you have an idea, write to me.
+          I am <strong>kosandra0</strong>. I am 20 years old and a BSc Computer Science student. I explore different kinds of AI models, I like to gather ideas for development, and I like to explore a lot of things. Most of all I like building software, websites and PC utilities, and Voiscription is my own project. If something does not work, or you have an idea, write to me.
+        </p>
+        <p className="muted">
+          <strong>Coming soon:</strong> an Android version of Voiscription.
         </p>
         <ul className="accounts">
           {ACCOUNTS.map((a) => (

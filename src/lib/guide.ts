@@ -388,7 +388,7 @@ export const GUIDE: Section[] = [
       {
         title: "Sign in and turn on sync",
         steps: ["Open Cloud in the menu.", "Choose Google, GitHub, Discord or Spotify, or use your email.", "Turn on Sync with my account. Nothing is sent before that."],
-        go: { page: "cloud", label: "Open Account and Cloud" },
+        go: { page: "cloud", label: "Open Account Management" },
       },
       {
         title: "Connect another sign-in",
@@ -400,7 +400,7 @@ export const GUIDE: Section[] = [
       },
       {
         title: "Set your name and profile picture",
-        steps: ["Click the round avatar at the top right of the dashboard, or open Account and Cloud in the menu.", "Under Profile, type your display name and press Save name. The dashboard then says, for example, \"Good morning, Asha\".", "Press Choose a picture and pick an image from your PC. It is cropped to a square and kept on this PC only. Remove picture brings back the letter."],
+        steps: ["Click the round avatar at the top right of the dashboard, or open Account Management in the menu.", "Under Profile, type your display name and press Save name. The dashboard then says, for example, \"Good morning, Asha\".", "Press Choose a picture and pick an image from your PC. It is cropped to a square and kept on this PC only. Remove picture brings back the letter."],
       },
       {
         title: "See the welcome pages again",

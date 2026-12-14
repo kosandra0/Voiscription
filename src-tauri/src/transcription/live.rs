@@ -24,7 +24,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::early;
 use super::gemini::GeminiLive;
-use super::hearing::{Ear, Hearing};
+use super::hearing::{self, Ear, Hearing};
 use super::local::{self, LocalLive};
 use super::openai::OpenAiLive;
 use super::protocol::{LiveEvent, LiveProtocol};
@@ -1633,6 +1633,26 @@ async fn session_loop<H: Host>(
                 }
                 _ = tokio::time::sleep_until(silence_deadline.unwrap_or_else(At::now)), if silence_deadline.is_some() && !ending && drain.is_none() => {
                     let after_pause = silent_since.is_some();
+                    // Laughing brings no words, so it looks like a stalled provider. The second listening decides: when it
+                    // hears only laughter, that is written and the connection stays.
+                    if after_pause && host.wants_sound() {
+                        let sound = replay.phrase();
+                        let laugh = match host.hear(&t.full_text, &sound, protocol.sample_rate()).filter(|_| !sound.is_empty()) {
+                            Some(h) => h.words().await.map(|w| w.text.trim().to_string()).filter(|w| hearing::is_laughter(w)),
+                            None => None,
+                        };
+                        if let Some(laugh) = laugh {
+                            tracing::info!("a stretch of laughing without words: written from the second listening");
+                            silent_since = None;
+                            heard_since = None;
+                            paused_at = None;
+                            replay.settled(false);
+                            if t.on_final(format!("laugh-{}", t.finals.len()), laugh) {
+                                host.flush(t, false).await;
+                            }
+                            continue;
+                        }
+                    }
                     silent_since = None;
                     heard_since = None;
                     tracing::info!(
@@ -2026,9 +2046,20 @@ async fn flush_inserts(app: &AppHandle, ctx: &SessionCtx, t: &mut Transcript, fi
 
 /// Those the provider named, then any other found in the words: it does not name one for every phrase.
 fn languages_of(ctx: &SessionCtx, t: &Transcript, text: &str) -> Vec<String> {
-    let mut languages: Vec<String> = Vec::new();
     let found = crate::language::detect(text, &ctx.expected);
-    for l in t.languages.iter().map(|l| crate::language::short(l)).chain(found) {
+    let reported: Vec<String> = t.languages.iter().map(|l| crate::language::short(l)).collect();
+    confirmed_languages(&reported, found)
+}
+
+/// The languages of a session. The words themselves decide: Gemini names a language for every phrase, and for Hindi it
+/// also names Urdu, Italian or Sinhala, which sound similar to it. A language only the provider named is left out;
+/// when the text is too short to tell, only the provider's first language is used.
+fn confirmed_languages(reported: &[String], found: Vec<String>) -> Vec<String> {
+    if found.is_empty() {
+        return reported.iter().take(1).filter(|l| !l.is_empty()).cloned().collect();
+    }
+    let mut languages: Vec<String> = Vec::new();
+    for l in found {
         if !l.is_empty() && !languages.contains(&l) {
             languages.push(l);
         }
@@ -2308,6 +2339,19 @@ fn copy_to_clipboard(app: &AppHandle, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_written_text_decides_the_languages_not_the_provider_guesses() {
+        let said = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Hindi speech: Gemini also named Urdu, Italian and Sinhala; the text shows Hindi and English only.
+        assert_eq!(
+            confirmed_languages(&said(&["hi", "ur", "it", "si", "en"]), said(&["hi", "en"])),
+            said(&["hi", "en"])
+        );
+        // A text too short to tell: the provider's first language, not every guess.
+        assert_eq!(confirmed_languages(&said(&["ur", "it"]), Vec::new()), said(&["ur"]));
+        assert!(confirmed_languages(&[], Vec::new()).is_empty());
+    }
 
     fn payload(state: &'static str) -> DictationStatePayload {
         DictationStatePayload {

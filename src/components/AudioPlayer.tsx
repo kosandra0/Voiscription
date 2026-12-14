@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { formatDuration } from "../lib/formatting";
+import { Range } from "./ui";
 
 const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
 
@@ -55,9 +56,7 @@ export function AudioPlayer({ src, title, durationMs, jump, onError }: { src: st
         {playing ? <Pause size={16} fill="currentColor" aria-hidden /> : <Play size={16} fill="currentColor" aria-hidden />}
       </button>
       <span className="player-time">{formatDuration(at * 1000)}</span>
-      <input
-        className="range"
-        type="range"
+      <Range
         min={0}
         max={Math.max(length, 0.1)}
         step={0.1}
@@ -73,7 +72,7 @@ export function AudioPlayer({ src, title, durationMs, jump, onError }: { src: st
       <button type="button" className="icon-btn" aria-label={silent ? "Turn sound on" : "Mute"} title={silent ? "Turn sound on" : "Mute"} onClick={() => (volume === 0 ? (setVolume(1), setMuted(false)) : setMuted(!muted))}>
         {silent ? <VolumeX size={17} aria-hidden /> : <Volume2 size={17} aria-hidden />}
       </button>
-      <input className="range player-volume" type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="Volume" onChange={(e) => (setMuted(false), setVolume(Number(e.target.value)))} />
+      <Range className="player-volume" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="Volume" onChange={(e) => (setMuted(false), setVolume(Number(e.target.value)))} />
     </div>
   );
 }

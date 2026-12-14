@@ -298,7 +298,7 @@ export default function VoiceTyping() {
                 if (words.join("\n") !== settings.voice.vocabulary.join("\n")) update((s) => void (s.voice.vocabulary = words));
               }}
             />
-            <span className="hint">{isLocal ? "Not used by offline models. Kept for cloud providers." : "Sent to the provider as hints (up to 200 terms) to improve recognition of names and terms."}</span>
+            <span className="hint">{isLocal ? "Not used by offline models. Kept for cloud providers." : "Type names, brands and special words that the app often writes wrongly, one on each line, for example a friend's name or a product. They are sent to the speech provider as hints (up to 200) so that it spells them as you do."}</span>
           </label>
         </Card>
       </div>

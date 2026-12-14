@@ -25,6 +25,7 @@ export const settingsSchema = z.object({
   appearance: z.object({
     cornerRadius: z.number().int().min(0).max(24),
     fontScale: z.number().min(0.85).max(1.3),
+    fontFamily: z.string().max(40).optional(),
   }),
 });
 

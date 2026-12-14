@@ -1,4 +1,5 @@
 import type { AppSettings } from "./tauri";
+import { fontOf } from "./fonts";
 import { toneOf } from "./themes";
 
 let mediaListener: ((e: MediaQueryListEvent) => void) | null = null;
@@ -27,4 +28,7 @@ export function applyAppearance(a: AppSettings["appearance"]): void {
   root.style.setProperty("--dur", a.animationSpeed === "slow" ? "260ms" : a.animationSpeed === "fast" ? "90ms" : "160ms");
   root.style.fontSize = `${Math.round(16 * a.fontScale)}px`;
   document.body.style.fontSize = `${(14 * a.fontScale).toFixed(1)}px`;
+  const face = fontOf(a.fontFamily);
+  root.style.setProperty("--font", face.text);
+  root.style.setProperty("--font-display", face.display);
 }

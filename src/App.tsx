@@ -58,7 +58,7 @@ const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "enhance", label: "AI Enhancement", icon: Sparkles },
   { id: "statistics", label: "Statistics", icon: ChartColumn },
   "sep",
-  { id: "cloud", label: "Account and Cloud", icon: CloudIcon },
+  { id: "cloud", label: "Account Management", icon: CloudIcon },
   { id: "providers", label: "AI Providers", icon: KeyRound },
   { id: "settings", label: "Settings", icon: SettingsIcon },
   { id: "guide", label: "Guide", icon: BookOpenText },

@@ -396,29 +396,26 @@ strong { font-weight: 600; }
 .input:disabled, .select:disabled, .textarea:disabled { opacity: 0.55; cursor: not-allowed; }
 .input[readonly] { background: var(--surface); color: var(--text-2); }
 .select {
-  appearance: none; cursor: pointer;
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: calc(100% - 16px) 52%, calc(100% - 11px) 52%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 30px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden;
 }
-.select option { background: var(--pop); color: var(--text); }
-/* The open list in the colours of the theme. It stays a native control: typing, arrow keys and screen readers work. */
-@supports (appearance: base-select) {
-  .select, .select::picker(select) { appearance: base-select; }
-  .select { display: flex; align-items: center; overflow: hidden; white-space: nowrap; }
-  .select::picker-icon { display: none; }
-  .select::picker(select) {
-    margin: 5px 0; padding: 5px; max-height: 340px; overflow-y: auto; scrollbar-width: thin;
-    background: var(--pop); color: var(--text);
-    border: 1px solid var(--border-strong); border-radius: var(--radius);
-    box-shadow: inset 0 1px 0 var(--edge), var(--shadow-2);
-  }
-  .select option { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 10px; border-radius: var(--radius-sm); background: transparent; white-space: normal; cursor: pointer; }
-  .select option::checkmark { color: var(--accent-strong); font-size: 0.85em; }
-  .select option:hover:not(:disabled), .select option:focus-visible { background: var(--surface-3); outline: none; }
-  .select option:checked { background: var(--accent-soft); font-weight: 550; }
-  .select option:checked:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-line); }
-  .select option:disabled { color: var(--muted); opacity: 0.75; cursor: not-allowed; }
+.select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.select-chevron { flex: none; color: var(--muted); transition: transform var(--dur-fast) var(--ease); }
+.select.open { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.select.open .select-chevron { transform: rotate(180deg); }
+/* The open list, in the colours of the theme (drawn by the app, not by Windows). */
+.select-list {
+  position: fixed; z-index: 1000; margin: 0; padding: 5px; list-style: none; overflow-y: auto; scrollbar-width: thin;
+  background: var(--pop); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow-2);
 }
+.select-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; padding: 5px 10px;
+  border-radius: var(--radius-sm); cursor: pointer; user-select: none;
+}
+.select-option.active { background: var(--surface-3); }
+.select-option.chosen { background: var(--accent-soft); font-weight: 550; }
+.select-option.chosen svg { color: var(--accent-strong); flex: none; }
+.select-option[aria-disabled="true"] { color: var(--muted); opacity: 0.75; cursor: not-allowed; }
 .input-icon { position: relative; display: flex; align-items: center; min-width: 0; }
 .input-icon > svg { position: absolute; left: 10px; color: var(--muted); pointer-events: none; }
 .input-icon > .input { padding-left: 32px; }
@@ -452,7 +449,27 @@ strong { font-weight: 600; }
 .segmented button:hover { color: var(--text); }
 .segmented button.active { background: var(--raised); color: var(--text); font-weight: 550; box-shadow: 0 0 0 1px var(--border-strong); }
 :root[data-tone="light"] .segmented button.active { box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgb(40 35 25 / 0.12); }
-.range { width: 100%; accent-color: var(--accent); cursor: pointer; }
+/* Sliders: drawn by the app, so they follow the theme. --fill is set by the Range component. */
+.range {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; padding: 0; background: transparent; cursor: pointer;
+  --fill: 0%;
+}
+.range:focus { outline: none; }
+.range::-webkit-slider-runnable-track {
+  height: 6px; border-radius: var(--radius-pill); border: 1px solid var(--border);
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--surface-3) var(--fill));
+}
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%;
+  background: var(--accent-strong); border: 2px solid var(--pop); box-shadow: 0 0 0 1px var(--accent), 0 1px 4px rgb(0 0 0 / 0.35);
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.range:hover:not(:disabled)::-webkit-slider-thumb { transform: scale(1.12); }
+.range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
+.range:disabled { cursor: not-allowed; opacity: 0.5; }
+/* The grip of a resizable box, in the colours of the theme. */
+::-webkit-resizer { background: linear-gradient(135deg, transparent 55%, var(--muted) 55%, var(--muted) 62%, transparent 62%, transparent 74%, var(--muted) 74%, var(--muted) 81%, transparent 81%); }
+.font-sample { margin: 4px 0 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2); line-height: 1.6; }
 .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
 .swatch {
   width: 30px; height: 30px; border-radius: var(--radius-pill); border: 2px solid transparent; cursor: pointer;
@@ -827,7 +844,17 @@ button.model-row[aria-pressed="true"] { border-color: var(--accent); background:
 .learned-list li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--border); }
 .learned-list li:first-child { border-top: 0; }
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.86rem; color: var(--text-2); cursor: pointer; }
-.check input { accent-color: var(--accent); }
+.check input {
+  -webkit-appearance: none; appearance: none; width: 18px; height: 18px; flex: none; margin: 0; cursor: pointer; display: inline-grid; place-content: center;
+  border-radius: calc(var(--radius-sm) * 0.6); border: 1px solid var(--control-border); background: var(--surface-2);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.check input:hover:not(:disabled) { border-color: var(--text-2); }
+.check input::after { content: ""; width: 9px; height: 5px; margin-top: -2px; border-left: 2px solid var(--on-accent); border-bottom: 2px solid var(--on-accent); transform: rotate(-45deg) scale(0); transition: transform var(--dur-fast) var(--ease-out); }
+.check input:checked { background: var(--accent); border-color: var(--accent); }
+.check input:checked::after { transform: rotate(-45deg) scale(1); }
+.check input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.check input:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ---------- appearance: theme choice ---------- */
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; }

@@ -27,6 +27,7 @@ const base: AppSettings["appearance"] = {
   sidebarCollapsed: false,
   density: "comfortable",
   fontScale: 1,
+  fontFamily: "segoe",
   animations: true,
   animationSpeed: "normal",
 } as AppSettings["appearance"];

@@ -210,3 +210,29 @@ describe("phrases, spans and speakers", () => {
     expect(speakersOf("Speaker 1: Hi.\n\nNo name here.")).toEqual([]);
   });
 });
+
+describe("fonts and learned languages", () => {
+  it("offers eleven fonts including the default, and falls back to it", async () => {
+    const { FONTS, fontOf } = await import("./fonts");
+    expect(FONTS).toHaveLength(11);
+    expect(new Set(FONTS.map((f) => f.id)).size).toBe(11);
+    expect(fontOf("georgia").name).toBe("Georgia");
+    expect(fontOf("comic")).toBe(FONTS[0]);
+    expect(fontOf(undefined)).toBe(FONTS[0]);
+    // Hindi must stay readable in every font.
+    expect(FONTS.every((f) => f.text.includes("Nirmala UI"))).toBe(true);
+  });
+
+  it("shows only languages heard in three sessions and a tenth of all", async () => {
+    const { usualLanguages } = await import("./learned");
+    const list = [
+      { value: "en", count: 74 },
+      { value: "hi", count: 19 },
+      { value: "bn", count: 3 },
+      { value: "ur", count: 2 },
+      { value: "si", count: 1 },
+      { value: "hy", count: 1, hidden: true },
+    ];
+    expect(usualLanguages(list).map((l) => l.value)).toEqual(["en", "hi"]);
+  });
+});

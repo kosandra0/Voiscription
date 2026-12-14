@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ask } from "../lib/ask";
 import { GraduationCap, Languages, Lightbulb, Plus, X } from "lucide-react";
+import { usualLanguages } from "../lib/learned";
 import { api, errorMessage, type Learned, type ModelUse, type TaskProvider } from "../lib/tauri";
 import { hintCodes, languageName, providerName } from "../lib/formatting";
 import { supports } from "../lib/catalogue";
@@ -163,7 +164,7 @@ export function LanguageSuggestion() {
   useEffect(() => {
     api
       .getLearned()
-      .then((l) => setUsual(l.languages.filter((x) => !x.hidden && x.count >= 3).slice(0, 4).map((x) => x.value)))
+      .then((l) => setUsual(usualLanguages(l.languages).slice(0, 4).map((x) => x.value)))
       .catch(() => {});
   }, [version]);
   const codes = hintCodes(usual);
@@ -213,7 +214,7 @@ export function LearnedCard() {
   };
   const corrections = learned?.corrections ?? [];
   const names = (learned?.names ?? []).filter((n) => !n.hidden && n.count >= 3);
-  const languages = (learned?.languages ?? []).filter((n) => !n.hidden);
+  const languages = usualLanguages(learned?.languages ?? []);
   const empty = !corrections.length && !names.length && !languages.length;
 
   return (
@@ -224,7 +225,7 @@ export function LearnedCard() {
           <GraduationCap size={17} aria-hidden /> What Voiscription has learned from you
         </>
       }
-      description="Correct a misheard word in the Library: Voiscription remembers it. It also notes the names and languages you use often. This stays on this PC; a short list goes along with your speech or text to the provider you chose, so that it understands you better."
+      description="Correct a misheard word in the Library: Voiscription remembers it. It also notes the names and languages you use often. This stays on this PC; a short list goes along with your speech or text to the provider you chose, so that it understands you better. Under Names and terms are the capitalised words you often say; under Languages you speak are the languages you use regularly. If one is wrong, click the x beside it: it is forgotten and not learned again."
       actions={
         empty ? null : (
           <Button
@@ -244,7 +245,7 @@ export function LearnedCard() {
       <div className="stack">
         <h3>Corrections</h3>
         {corrections.length === 0 ? (
-          <p className="hint">None yet. You can also add one here.</p>
+          <p className="hint">None yet. They appear when you correct a word in the Library. You can also add one here: under &quot;It writes&quot; type what the app wrote wrongly, under &quot;I mean&quot; type what you said, then press Add. Example: it writes &quot;voice crypt&quot;, I mean &quot;Voiscription&quot;.</p>
         ) : (
           <ul className="learned-list">
             {(all ? corrections : corrections.slice(0, SHOWN)).map((c) => (
