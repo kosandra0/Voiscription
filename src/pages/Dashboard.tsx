@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AudioLines, BookText, ChevronRight, FileAudio, Gauge, KeyRound, Mic, Sparkles, TriangleAlert } from "lucide-react";
+import { AudioLines, BookText, ChevronRight, Clock3, FileAudio, FileText, Gauge, KeyRound, Mic, Sparkles, TriangleAlert, Zap } from "lucide-react";
+import { HeaderTools } from "../components/HeaderTools";
 import { api, errorMessage, type TranscriptSummary, type UsageSummary } from "../lib/tauri";
 import { formatDate, formatDuration, formatSpan, providerName, SOURCE_LABELS } from "../lib/formatting";
 import { modelFor, taskState, usable } from "../lib/providerState";
@@ -64,18 +65,45 @@ export default function Dashboard() {
   return (
     <div className="page">
       <PageHeader
-        title={greeting()}
+        title={settings.general.profileName ? `${greeting()}, ${settings.general.profileName}` : greeting()}
         subtitle={
           week && week.words > 0
             ? `You dictated and transcribed ${week.words.toLocaleString()} words in ${formatSpan(week.ms)} over the last 7 days.`
             : "Voice typing, recordings and transcripts in one calm place."
         }
-        actions={
-          <Button size="sm" variant="ghost" onClick={() => go("statistics")}>
-            See statistics
-          </Button>
-        }
+        actions={<HeaderTools />}
       />
+
+      {!settings.general.profileName && (
+        <button type="button" className="name-nudge" onClick={() => go("cloud")}>
+          <span>Add your name and a picture</span>
+          <small>so the greeting says “{greeting()}, your name”</small>
+        </button>
+      )}
+      <div className="stat-strip" role="group" aria-label="The last 7 days">
+        <div className="stat">
+          <span className="stat-icon"><AudioLines size={20} aria-hidden /></span>
+          <div><strong>{(week?.words ?? 0).toLocaleString()}</strong><span>Words transcribed</span></div>
+        </div>
+        <div className="stat">
+          <span className="stat-icon"><Clock3 size={20} aria-hidden /></span>
+          <div><strong>{formatSpan(week?.ms ?? 0)}</strong><span>Total time</span></div>
+        </div>
+        <div className="stat">
+          <span className="stat-icon"><FileText size={20} aria-hidden /></span>
+          <div><strong>{(week?.sessions ?? 0).toLocaleString()}</strong><span>Transcripts</span></div>
+        </div>
+        <div className="stat">
+          <span className="stat-icon"><Zap size={20} aria-hidden /></span>
+          <div><strong>{week?.activeDays ?? 0}</strong><span>Days active</span></div>
+        </div>
+        <button type="button" className="stat-bars" aria-label="See statistics" title="See statistics" onClick={() => go("statistics")}>
+          {(week?.days ?? []).slice(-14).map((d, _i, all) => {
+            const top = Math.max(1, ...all.map((x) => x.words));
+            return <i key={d.date} style={{ height: `${Math.max(8, Math.round((d.words / top) * 100))}%` }} />;
+          })}
+        </button>
+      </div>
 
       {(!anySource || !liveReady) && (
         <Card title="Get started" description="Three short steps. Work offline for free, or use your own cloud account.">
@@ -217,6 +245,9 @@ export default function Dashboard() {
                 tabIndex={0}
                 onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go("library", t.id))}
               >
+                <span className="doc-icon" aria-hidden>
+                  <FileText size={20} />
+                </span>
                 <div className="list-main">
                   <span className="list-title">{t.title}</span>
                   <span className="list-sub">

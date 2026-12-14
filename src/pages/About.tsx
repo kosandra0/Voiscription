@@ -1,5 +1,5 @@
 import { Copy, ExternalLink } from "lucide-react";
-import logo from "../assets/logo.png";
+import { AnimatedLogo } from "../components/AnimatedLogo";
 import { BrandLogo, type Brand } from "../components/BrandLogo";
 import { Button, Card, PageHeader } from "../components/ui";
 import { RELEASES } from "../lib/changelog";
@@ -25,7 +25,7 @@ export default function About() {
 
       <Card>
         <div className="about-app">
-          <img src={logo} alt="" width={72} height={72} />
+          <AnimatedLogo size={96} />
           <div>
             <h2>Voiscription</h2>
             <p className="muted">

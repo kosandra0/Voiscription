@@ -378,8 +378,8 @@ function CheckForUpdate() {
           setBusy(true);
           try {
             const r = await cloud.checkUpdate();
-            useStore.setState({ update: r });
-            if (!r.available) toast("success", "You have the latest version.");
+            useStore.setState({ update: r, updatePrompt: !!r.available });
+            if (!r.available) toast("success", `You have the latest version (${r.current}).`);
           } catch (e) {
             toast("error", errorMessage(e));
           }
@@ -524,6 +524,23 @@ export default function Settings() {
           checked={settings.general.closeToTray}
           onChange={(v) => update((s) => void (s.general.closeToTray = v))}
         />
+        <Toggle
+          label="Start with Windows"
+          hint="Opens Voiscription in the tray when you sign in to Windows, so voice typing is ready. The window stays closed until you open it."
+          checked={settings.general.startWithWindows}
+          onChange={(v) => update((s) => void (s.general.startWithWindows = v))}
+        />
+        <div className="row">
+          <Button
+            size="sm"
+            onClick={() => {
+              sessionStorage.setItem("welcome-again", "1");
+              void update((s) => void (s.general.onboardingDone = false));
+            }}
+          >
+            Show the welcome pages again
+          </Button>
+        </div>
         <Toggle
           label="Update automatically"
           hint="Installs a new version when the app starts. Off: the app only reminds you."

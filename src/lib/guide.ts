@@ -388,11 +388,23 @@ export const GUIDE: Section[] = [
       {
         title: "Sign in and turn on sync",
         steps: ["Open Cloud in the menu.", "Choose Google, GitHub, Discord or Spotify, or use your email.", "Turn on Sync with my account. Nothing is sent before that."],
-        go: { page: "cloud", label: "Open Cloud" },
+        go: { page: "cloud", label: "Open Account and Cloud" },
       },
       {
         title: "Connect another sign-in",
         text: ["Under Sign-in methods, choose the other one. If it already has data of its own, you are asked which data to keep. The other is deleted from the cloud, after a copy was saved on your PC."],
+      },
+      {
+        title: "Start Voiscription with Windows",
+        steps: ["Open Settings and find General and privacy.", "Turn on Start with Windows.", "The next time you sign in to Windows, Voiscription opens in the tray, ready for voice typing. The window stays closed until you open it."],
+      },
+      {
+        title: "Set your name and profile picture",
+        steps: ["Click the round avatar at the top right of the dashboard, or open Account and Cloud in the menu.", "Under Profile, type your display name and press Save name. The dashboard then says, for example, \"Good morning, Asha\".", "Press Choose a picture and pick an image from your PC. It is cropped to a square and kept on this PC only. Remove picture brings back the letter."],
+      },
+      {
+        title: "See the welcome pages again",
+        steps: ["Open Settings > General and privacy.", "Press Show the welcome pages again.", "Sign in, choose a name or skip both. Your data is not changed."],
       },
       {
         title: "Sign in with an email and a password too",
@@ -417,7 +429,7 @@ export const GUIDE: Section[] = [
           "Cloud providers: your voice goes to the one you chose, only while you dictate or transcribe.",
           "The provider under Correct and translate with gets the text, never your voice.",
           "On Gemini's free tier, Google states that it may use the content to improve its products. Do not dictate secrets with it.",
-          "With sync turned on: transcripts, translations, statistics, the list of recordings and some settings go to your account. Never audio, API keys or file locations.",
+          "With sync turned on: transcripts, translations, statistics, the list of recordings and some settings (including your display name and profile picture) go to your account. Never audio, API keys or file locations.",
         ],
       },
       {

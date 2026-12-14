@@ -37,6 +37,55 @@ pub fn is_elevated() -> bool {
 
 /// Passed to the administrator copy: the process it replaces.
 const AFTER_EXIT: &str = "--after-exit";
+/// Passed by the entry that "Start with Windows" adds: start in the tray, without opening the window.
+pub const AUTOSTART: &str = "--autostart";
+
+pub fn started_with_windows() -> bool {
+    std::env::args().any(|a| a == AUTOSTART)
+}
+
+#[cfg(windows)]
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#[cfg(windows)]
+const RUN_NAME: &str = "Voiscription";
+
+/// Adds or removes the entry that starts the app when the user signs in to Windows (current user only, no rights needed).
+#[cfg(windows)]
+pub fn set_autostart(on: bool) -> AppResult<()> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ,
+    };
+    const NOT_FOUND: u32 = 2;
+    let key_name = wide(RUN_KEY);
+    let value_name = wide(RUN_NAME);
+    let exe = std::env::current_exe().map_err(|e| AppError::Io(e.to_string()))?;
+    let command = wide(format!("\"{}\" {AUTOSTART}", exe.display()));
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: NUL-terminated strings that outlive the calls; the key is closed.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, key_name.as_ptr(), 0, KEY_SET_VALUE, &mut key) != 0 {
+            return Err(AppError::Io("Windows would not let the app change its start-up entry.".into()));
+        }
+        let code = if on {
+            RegSetValueExW(key, value_name.as_ptr(), 0, REG_SZ, command.as_ptr().cast(), (command.len() * 2) as u32)
+        } else {
+            match RegDeleteValueW(key, value_name.as_ptr()) {
+                NOT_FOUND => 0,
+                other => other,
+            }
+        };
+        RegCloseKey(key);
+        if code != 0 {
+            return Err(AppError::Io("Windows would not let the app change its start-up entry.".into()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn set_autostart(_on: bool) -> AppResult<()> {
+    Ok(())
+}
 
 #[cfg(windows)]
 fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
@@ -51,7 +100,11 @@ pub fn relaunch_elevated() -> AppResult<()> {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let exe = wide(std::env::current_exe().map_err(|e| AppError::Io(e.to_string()))?);
-    let args = wide(format!("{AFTER_EXIT} {}", std::process::id()));
+    let args = wide(if started_with_windows() {
+        format!("{AFTER_EXIT} {} {AUTOSTART}", std::process::id())
+    } else {
+        format!("{AFTER_EXIT} {}", std::process::id())
+    });
     let verb = wide("runas");
     // SAFETY: NUL-terminated strings that outlive the call.
     unsafe {

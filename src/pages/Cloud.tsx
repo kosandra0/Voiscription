@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { cloud, PROVIDERS, providerLabel, type AccountSummary, type CloudStatus, type ConnectResult, type Enrolment, type SignInProvider } from "../lib/cloud";
+import { cloud, PROVIDERS, providerLabel, unconnected, type AccountSummary, type CloudStatus, type ConnectResult, type Enrolment, type SignInProvider } from "../lib/cloud";
 import { api, errorMessage, EVENTS, on } from "../lib/tauri";
 import { ask } from "../lib/ask";
 import { formatDate } from "../lib/formatting";
 import { useStore } from "../store";
+import { ProfileCard } from "../components/ProfileCard";
+import { ProviderMark } from "../components/BrandIcons";
 import { Badge, Button, Card, Field, Modal, PageHeader, Toggle } from "../components/ui";
 
 type Toast = ReturnType<typeof useStore.getState>["toast"];
@@ -83,7 +85,7 @@ function WhatIsStored() {
   return (
     <Card title="What your account stores">
       <p>
-        Transcripts and their translations, statistics, the list of recordings (names and lengths) and settings such as the theme and languages. Nothing is sent until you turn sync on.
+        Transcripts and their translations, statistics, the list of recordings (names and lengths) and settings such as the theme, languages, your display name and your profile picture. Nothing is sent until you turn sync on.
       </p>
       <p className="muted">Never stored: your API keys, audio, file locations and logs.</p>
       <p className="hint wrap-any">
@@ -109,6 +111,7 @@ function SignedOut() {
           <div className="row">
             {PROVIDERS.map((p) => (
               <Button key={p.id} busy={busy === p.id} disabled={!!busy} onClick={() => run(p.id, () => cloud.providerSignIn(p.id))}>
+                <ProviderMark id={p.id} />
                 Continue with {p.label}
               </Button>
             ))}
@@ -407,13 +410,18 @@ function SignIns({ status, reload }: { status: CloudStatus; reload: () => void }
       onStep(await cloud.connectProvider(provider));
     });
   const waiting = PROVIDERS.some((p) => p.id === busy);
+  // A service that already opens this account is not offered again.
+  const open = unconnected(status.identities);
   return (
     <Card title="Sign-in methods" description="Each of these opens this account and the same data.">
       <ul className="list sign-ins">
         {status.identities.map((i) => (
           <li key={i.id} className="list-item">
             <div className="list-main">
-              <span className="list-title">{providerLabel(i.provider)}</span>
+              <span className="list-title provider-title">
+                <ProviderMark id={i.provider} />
+                {providerLabel(i.provider)}
+              </span>
               <span className="list-sub">{i.email}</span>
             </div>
             {i.provider !== "email" && status.identities.length > 1 && (
@@ -436,15 +444,21 @@ function SignIns({ status, reload }: { status: CloudStatus; reload: () => void }
         ))}
       </ul>
       <p className="muted">
-        {status.sync.enabled ? "Connect another account. If it has data of its own, you choose which data to keep." : "Turn on sync to connect another account."}
+        {!status.sync.enabled
+          ? "Turn on sync to connect another account."
+          : open.length
+            ? "Connect another account. If it has data of its own, you choose which data to keep."
+            : "Google, GitHub, Discord and Spotify are all connected. You can still add an email account."}
       </p>
       <div className="row">
-        {PROVIDERS.map((p) => (
+        {open.map((p) => (
           <Button key={p.id} size="sm" busy={busy === p.id} disabled={!!busy || !status.sync.enabled} onClick={() => connect(p.id)}>
+            <ProviderMark id={p.id} size={16} />
             {p.label}
           </Button>
         ))}
         <Button size="sm" disabled={!!busy || !status.sync.enabled} aria-expanded={withEmail} onClick={() => setWithEmail(!withEmail)}>
+          <ProviderMark id="email" size={16} />
           Email account
         </Button>
       </div>
@@ -671,7 +685,8 @@ export default function CloudPage() {
   }
   return (
     <div className="page">
-      <PageHeader title="Cloud" subtitle="Keep your data in an account and use it on your other PCs." />
+      <PageHeader title="Account and Cloud" subtitle="Your profile, your sign-in methods, and your data on your other PCs." />
+      <ProfileCard />
       {body}
     </div>
   );

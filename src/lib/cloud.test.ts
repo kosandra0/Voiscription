@@ -1,0 +1,18 @@
+import { describe, expect, it } from "vitest";
+import { unconnected } from "./cloud";
+
+describe("unconnected", () => {
+  it("offers every service when none is connected", () => {
+    expect(unconnected([]).map((p) => p.id)).toEqual(["google", "github", "discord", "spotify"]);
+  });
+  it("does not offer a service that already opens the account", () => {
+    const ids = unconnected([{ provider: "google" }, { provider: "github" }, { provider: "discord" }]).map((p) => p.id);
+    expect(ids).toEqual(["spotify"]);
+  });
+  it("an email sign-in does not hide any service", () => {
+    expect(unconnected([{ provider: "email" }])).toHaveLength(4);
+  });
+  it("offers nothing when all four are connected", () => {
+    expect(unconnected(["google", "github", "discord", "spotify"].map((provider) => ({ provider })))).toEqual([]);
+  });
+});

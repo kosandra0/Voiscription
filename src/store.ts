@@ -52,6 +52,8 @@ interface Store {
   question: Question | null;
   /** The reminder about a newer version. */
   update: UpdateStatus | null;
+  /** Show the "new version" pop-up now (the user pressed "Check for updates"). */
+  updatePrompt: boolean;
   /** Lives here so a translation keeps its progress after the page is left. */
   translating: { id: string; language: string; done: number; total: number } | null;
   translate: (id: string, language: string) => Promise<boolean>;
@@ -92,6 +94,7 @@ export const useStore = create<Store>((set, get) => ({
   offlineSeen: false,
   question: null,
   update: null,
+  updatePrompt: false,
   translating: null,
   translate: async (id, language) => {
     if (get().translating) {

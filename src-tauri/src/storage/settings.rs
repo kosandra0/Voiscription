@@ -51,7 +51,7 @@ pub struct AppearanceSettings {
 const DEFAULT_RADIUS: u8 = 10;
 
 pub const THEMES: &[&str] =
-    &["dark", "light", "system", "lagoon", "dusk", "forest", "rosewood", "ember", "mist", "blossom"];
+    &["plum", "dark", "light", "system", "lagoon", "dusk", "forest", "rosewood", "ember", "mist", "blossom"];
 pub const TITLE_BARS: &[&str] = &["windows", "traffic", "pill", "minimal", "system"];
 
 fn lenient_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
@@ -62,8 +62,8 @@ fn lenient_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error
 impl Default for AppearanceSettings {
     fn default() -> Self {
         AppearanceSettings {
-            theme: "dark".into(),
-            accent: "violet".into(),
+            theme: "plum".into(),
+            accent: "theme".into(),
             corner_radius: DEFAULT_RADIUS,
             window_radius: DEFAULT_RADIUS,
             title_bar: "windows".into(),
@@ -430,7 +430,18 @@ pub struct GeneralSettings {
     pub statistics: bool,
     /// Install a new version by itself when the app starts; off = only remind.
     pub auto_update: bool,
+    /// Start with Windows (to the tray, without opening the window).
+    pub start_with_windows: bool,
+    /// The name the user chose on the welcome pages; shown in the greeting. Empty = none.
+    pub profile_name: String,
+    /// The profile picture the user chose from a file on this PC, already shrunk by the interface and stored as a
+    /// `data:image/...;base64,` address. Empty = none. Never leaves this PC except through the user's own sync.
+    pub profile_picture: String,
 }
+
+/// The largest profile picture address that is kept (characters). The interface shrinks pictures to about 30 KB.
+/// Small enough to travel with the other settings (the account allows 100,000 characters for all of them).
+const PROFILE_PICTURE_MAX: usize = 60_000;
 
 impl Default for GeneralSettings {
     fn default() -> Self {
@@ -440,6 +451,9 @@ impl Default for GeneralSettings {
             run_as_admin: false,
             statistics: true,
             auto_update: false,
+            start_with_windows: false,
+            profile_name: String::new(),
+            profile_picture: String::new(),
         }
     }
 }
@@ -464,8 +478,29 @@ impl AppSettings {
         if ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"].contains(&m.groq_text.trim()) {
             m.groq_text = GROQ_TEXT.into();
         }
+        // The name from the welcome pages: one line, no control characters, at most 40 characters.
+        self.general.profile_name = self
+            .general
+            .profile_name
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(40)
+            .collect();
+        // The profile picture: only a small png/jpeg/webp picture address; anything else is dropped.
+        let pic = self.general.profile_picture.trim();
+        let ok = pic.len() <= PROFILE_PICTURE_MAX
+            && ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"].iter().any(|p| {
+                pic.strip_prefix(p).is_some_and(|rest| {
+                    !rest.is_empty()
+                        && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+                })
+            });
+        self.general.profile_picture = if ok { pic.to_string() } else { String::new() };
         let a = &mut self.appearance;
-        one_of(&mut a.theme, THEMES, "dark");
+        one_of(&mut a.theme, THEMES, "plum");
         one_of(&mut a.title_bar, TITLE_BARS, "windows");
         a.window_radius = a.window_radius.min(24);
         one_of(&mut a.accent, &["theme", "slate", "sage", "amber", "rose", "violet"], "violet");
@@ -632,7 +667,7 @@ mod tests {
         assert_eq!((s.audio.channel.as_str(), s.audio.side()), ("mix", None));
         assert_eq!(s.audio.noise, "off");
         assert_eq!(s.appearance.corner_radius, 24);
-        assert_eq!(s.appearance.theme, "dark");
+        assert_eq!(s.appearance.theme, "plum");
         assert_eq!(s.appearance.font_scale, 1.3);
         assert_eq!(s.performance.max_concurrent_jobs, 1);
         assert_eq!(s.voice.vocabulary, vec!["ok".to_string(), "a b".to_string()]);
@@ -738,5 +773,48 @@ mod tests {
         let s = s.sanitized();
         assert_eq!((s.appearance.window_radius, s.appearance.title_bar.as_str()), (24, "windows"));
         assert_eq!((s.appearance.theme.as_str(), s.appearance.accent.as_str()), ("lagoon", "theme"));
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn the_chosen_name_is_one_short_clean_line() {
+        let mut s = AppSettings::default();
+        s.general.profile_name = "  Asha\u{7}\nKumar ".into();
+        assert_eq!(s.clone().sanitized().general.profile_name, "AshaKumar");
+        s.general.profile_name = "x".repeat(100);
+        assert_eq!(s.sanitized().general.profile_name.chars().count(), 40);
+    }
+
+    #[test]
+    fn profile_picture_is_kept_only_when_small_and_a_picture() {
+        let mut s = AppSettings::default();
+        s.general.profile_picture = "data:image/jpeg;base64,/9j/4AAQSkZJRg==".into();
+        assert_eq!(s.clone().sanitized().general.profile_picture, "data:image/jpeg;base64,/9j/4AAQSkZJRg==");
+        for bad in [
+            "data:text/html;base64,PGgxPg==",
+            "data:image/svg+xml;base64,PHN2Zz4=",
+            "https://example.com/a.png",
+            "data:image/png;base64,",
+            "data:image/png;base64,abc\"onerror=\"x",
+        ] {
+            s.general.profile_picture = bad.into();
+            assert!(s.clone().sanitized().general.profile_picture.is_empty(), "kept: {bad}");
+        }
+        s.general.profile_picture = format!("data:image/png;base64,{}", "A".repeat(PROFILE_PICTURE_MAX));
+        assert!(s.sanitized().general.profile_picture.is_empty(), "an oversized picture must be dropped");
+    }
+
+    #[test]
+    fn new_installs_start_with_the_plum_theme_and_no_autostart() {
+        let s = AppSettings::default().sanitized();
+        assert_eq!((s.appearance.theme.as_str(), s.appearance.accent.as_str()), ("plum", "theme"));
+        assert!(!s.general.start_with_windows && s.general.profile_name.is_empty());
+        let mut old = AppSettings::default();
+        old.appearance.theme = "forest".into();
+        assert_eq!(old.sanitized().appearance.theme, "forest", "an existing choice is kept");
     }
 }

@@ -26,7 +26,7 @@ const SNOOZE_KEY: &str = "update_snoozed";
 /// How often the queue is looked at, and how often the account is asked for changes made elsewhere.
 const TICK: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_secs(120);
-const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const SNOOZE_HOURS: i64 = 24;
 
 fn cloud_error(message: impl Into<String>) -> AppError {

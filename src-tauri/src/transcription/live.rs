@@ -1246,6 +1246,13 @@ const UNANSWERED_AFTER_EVENT: Duration = Duration::from_millis(2500);
 /// used, unless they changed a moment ago (somebody is still speaking).
 const FINAL_AFTER_PAUSE: Duration = Duration::from_millis(1400);
 const WORDS_AT_REST: Duration = Duration::from_millis(800);
+/// After a pause the provider got no words at all (not even unconfirmed ones) for this long, although speech was sent. Some
+/// providers then only answer when new sound arrives, so the text would appear late, after the next words. The connection is
+/// renewed and the unanswered sound is sent again, as after a lost connection.
+const SILENT_LIMIT: Duration = Duration::from_secs(6);
+/// The same while the speaker is still talking: speech was sent and not one word came back for this long. Normal answers come
+/// within a few seconds, so the connection is probably stuck (the log showed first words after 13 s in one session).
+const HEARD_LIMIT: Duration = Duration::from_secs(10);
 /// How long the sound of the next phrase waits for the final text of the last one.
 const WAIT_FOR_FINAL: Duration = Duration::from_millis(2500);
 /// The same once the microphone has stopped: time for the last words to arrive and settle.
@@ -1442,6 +1449,10 @@ async fn session_loop<H: Host>(
     // When the speaker paused and the provider was asked for the final text.
     let mut paused_at: Option<At> = None;
     let mut last_pause: Option<At> = None;
+    // Since when speech sent before a pause has had no words back at all.
+    let mut silent_since: Option<At> = None;
+    // Since when speech has been sent with no words back at all (also while the speaker has not paused yet).
+    let mut heard_since: Option<At> = None;
     let mut words_at = At::now();
     let mut ended_at = At::now();
     let mut replay = Replay::new(protocol.sample_rate(), protocol.frame_ms());
@@ -1588,6 +1599,10 @@ async fn session_loop<H: Host>(
             let late = paused_at
                 .filter(|_| !ending && drain.is_none() && !no_partials(t))
                 .map(|at| (at + FINAL_AFTER_PAUSE).max(words_at + WORDS_AT_REST));
+            let silence_deadline = [silent_since.map(|s| s + SILENT_LIMIT), heard_since.map(|s| s + HEARD_LIMIT)]
+                .into_iter()
+                .flatten()
+                .min();
             tokio::select! {
                 biased;
                 Some(Control::Cancel) = control_rx.recv() => {
@@ -1616,9 +1631,28 @@ async fn session_loop<H: Host>(
                         host.flush(t, false).await;
                     }
                 }
+                _ = tokio::time::sleep_until(silence_deadline.unwrap_or_else(At::now)), if silence_deadline.is_some() && !ending && drain.is_none() => {
+                    let after_pause = silent_since.is_some();
+                    silent_since = None;
+                    heard_since = None;
+                    tracing::info!(
+                        "no words came back for {} s {}: reconnecting and sending the sound again",
+                        if after_pause { SILENT_LIMIT.as_secs() } else { HEARD_LIMIT.as_secs() },
+                        if after_pause { "after a pause" } else { "while speech was being sent" }
+                    );
+                    let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
+                    break Next::Broken(ProviderError::new(
+                        protocol.provider(),
+                        ProviderErrorKind::Closed,
+                        "The provider did not answer after a pause.",
+                    ));
+                }
                 msg = audio_rx.recv(), if !ending && drain.is_none() && announce_end.is_none() => match msg {
                     Some(AudioMsg::Pcm(bytes)) => {
                         replay.audio(&bytes);
+                        if matches!(replay.sent.back(), Some(Sent::Pcm { loud: true, .. })) && replay.has_speech() {
+                            heard_since = heard_since.or(Some(At::now()));
+                        }
                         audio_since_commit = true;
                         let message = protocol.audio_message(&bytes);
                         if let Some((_, sound)) = waiting.as_mut() {
@@ -1647,6 +1681,7 @@ async fn session_loop<H: Host>(
                             }
                             last_pause = Some(now);
                             paused_at = Some(now);
+                            silent_since = silent_since.or(replay.has_speech().then_some(now));
                             let mut end = text_messages(protocol.pause_messages());
                             if let Some((_, sound)) = waiting.take() {
                                 let open = text_messages(protocol.opening_messages());
@@ -1718,6 +1753,10 @@ async fn session_loop<H: Host>(
                                         is_final = !t.used_early.contains_key(item_id) || !rest.is_empty();
                                     } else if matches!(other, LiveEvent::Partial { .. }) {
                                         words_at = At::now();
+                                    }
+                                    if matches!(other, LiveEvent::Partial { .. } | LiveEvent::Final { .. }) {
+                                        silent_since = None;
+                                        heard_since = None;
                                     }
                                     if is_final && host.wants_sound() && !protocol.client_commits() {
                                         t.sound = Some((replay.phrase(), protocol.sample_rate()));
@@ -2541,6 +2580,46 @@ mod tests {
         let (r, _, _) = run_gemini(url, &host, rx, crx).await;
         assert!(r.unwrap());
         assert_eq!(host.typed(), "Short phrase.");
+    }
+
+    /// The connection stays open but the provider says nothing while somebody speaks (the log showed first words after 13 s):
+    /// after HEARD_LIMIT the connection is renewed and the sound is sent again, so the text does not wait for the next words.
+    #[tokio::test]
+    async fn a_silent_connection_during_speech_is_renewed_and_gets_the_sound_again() {
+        let (l, url) = bind().await;
+        let (tx, rx) = mpsc::channel(50);
+        let (_c, crx) = mpsc::channel(1);
+        let server = tokio::spawn(async move {
+            let (mut ws, _) = accept(&l).await;
+            let began = tokio::time::Instant::now();
+            // Takes the sound and never answers, until the client gives up on this connection.
+            while let Some(Ok(_)) = ws.next().await {}
+            let silent_for = began.elapsed();
+            let (mut ws, _) = accept(&l).await;
+            let audio = read_until(&mut ws, "activityEnd").await;
+            ws.send(fin("Hello there.")).await.unwrap();
+            while let Some(Ok(_)) = ws.next().await {}
+            (silent_for, audio)
+        });
+        let feeder = tokio::spawn(async move {
+            for _ in 0..4 {
+                tx.send(loud()).await.unwrap();
+            }
+            tokio::time::sleep(HEARD_LIMIT + Duration::from_millis(2500)).await;
+            tx.send(AudioMsg::End { pending_speech: true }).await.unwrap();
+        });
+        let host = TestHost::default();
+        let (r, _, d) = run_gemini(url, &host, rx, crx).await;
+        assert!(r.unwrap());
+        assert_eq!(host.typed(), "Hello there.");
+        assert_eq!(d.reconnects, 1);
+        let (silent_for, audio) = server.await.unwrap();
+        assert!(
+            silent_for >= HEARD_LIMIT - Duration::from_secs(1) && silent_for < HEARD_LIMIT + Duration::from_secs(3),
+            "{silent_for:?}"
+        );
+        assert!(audio >= 4, "the unanswered sound is sent again: {audio} frames");
+        feeder.await.unwrap();
     }
 
     #[tokio::test]

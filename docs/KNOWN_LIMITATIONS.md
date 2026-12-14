@@ -12,6 +12,10 @@
   app is published.
 - The free plan of the account service pauses after 7 days without use and holds 500 MB.
 - Data in the account is not end-to-end encrypted.
+- **Start with Windows** adds an entry for the current user only (no administrator rights). With "Run as administrator" also on, Windows asks
+  for permission every time you sign in. Turning the setting off removes the entry.
+- Voice typing with some providers: if no words at all come back 8 seconds after a pause, the connection is renewed and the last words are sent
+  again. This was added because text sometimes appeared only after speaking again; it has not been measured with every provider.
 - Signing in with Spotify can fail with "Error getting user email from external provider" while the Spotify app is in development mode: the
   Spotify account must be listed under User Management in the Spotify developer dashboard and needs an email address. Each way of signing in
   writes what happened to `sign-in.log` in the log folder.

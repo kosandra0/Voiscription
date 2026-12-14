@@ -114,6 +114,18 @@ pub fn run() {
             // Created only now: the page asks for the settings as soon as it is loaded, and the Windows question about
             // administrator rights above can stay open for minutes.
             build_main(&handle, own_frame)?;
+            // The entry that starts the app with Windows asks for the tray only: the window stays closed until opened.
+            if system::started_with_windows() && handle.state::<AppState>().settings().general.start_with_windows {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.hide();
+                    handle.state::<AppState>().main_hidden.store(true, Ordering::Relaxed);
+                    set_awake(&w, false);
+                }
+            }
+            // Keep the Windows entry in step with the setting (a moved or reinstalled program has a new path).
+            if let Err(e) = system::set_autostart(handle.state::<AppState>().settings().general.start_with_windows) {
+                tracing::warn!("start with Windows: {e}");
+            }
             // The floating widget is created lazily on first show (see widget.rs).
             tray::build(&handle)?;
             Ok(())

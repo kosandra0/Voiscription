@@ -15,6 +15,31 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.9.0",
+    build: 19,
+    date: "2026-12-14",
+    title: "A new look, welcome pages, and start with Windows",
+    added: [
+      "Welcome pages the first time you open the app: sign in with Google, Discord, Spotify, GitHub or email, or continue without an email, then choose the name to be called by.",
+      "Settings > Start with Windows: opens Voiscription in the tray when you sign in to Windows, so voice typing is ready.",
+      "A floating bar while voice typing or a recording runs, on every page except its own.",
+      "The new default theme Plum, and soft ribbon waves at the bottom of the window in every theme.",
+      "A display name and a profile picture from your own files, under Account and Cloud (the avatar at the top right opens it). The dashboard greets you by name: \"Good morning, Asha\". With sync on, both follow your account to your other PCs.",
+      "The animated logo: its sound waves move in the sidebar, on the welcome pages and in About. A still logo is used when animations are off or the PC is in low-resource mode.",
+    ],
+    improved: [
+      "A new look for every page: glass cards, rounded buttons, a sidebar with a clear current page, a statistics strip and your name in the greeting on the dashboard.",
+      "The Cloud page is now called Account and Cloud, like the tooltip of the avatar. The sign-in buttons show their logos, and a service you already connected is no longer offered again.",
+      "The menu highlight glides to the page you choose, and every page title has an icon like the dashboard tiles.",
+      "A new version now opens a pop-up with Update now and Remind me later, besides the banner and the Windows notice. The app looks every 6 hours, and Settings, Check for updates, opens the same pop-up.",
+      "Voice typing: if the provider sends no words at all for 6 seconds after you paused, or for 10 seconds while you are still speaking, the connection is renewed and your last words are sent again, so the text no longer waits for you to speak again.",
+    ],
+    known: [
+      "Your saved theme is kept. To see the new look in full, choose Plum under Settings > Appearance.",
+      "With Start with Windows and Run as administrator both on, Windows asks for permission each time you sign in.",
+    ],
+  },
+  {
     version: "1.8.1",
     build: 18,
     date: "2026-12-13",

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { AudioLines, BookOpenText, BookText, ChartColumn, Cloud, FileAudio, History, Info, KeyRound, Mic, Settings, Sparkles, X, type LucideIcon } from "lucide-react";
+import { useStore, type Page } from "../store";
 import { levelToUnit } from "../lib/formatting";
 import { prettyShortcut } from "../lib/shortcut";
 
@@ -59,12 +60,25 @@ export function Card({
   );
 }
 
+const PAGE_ICONS: Partial<Record<Page, LucideIcon>> = {
+  voice: Mic, studio: AudioLines, files: FileAudio, library: BookText, enhance: Sparkles, statistics: ChartColumn,
+  cloud: Cloud, providers: KeyRound, settings: Settings, guide: BookOpenText, updates: History, about: Info,
+};
+
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+  const Icon = PAGE_ICONS[useStore((s) => s.page)];
   return (
     <header className="page-head">
-      <div>
-        <h1>{title}</h1>
-        {subtitle && <p className="muted">{subtitle}</p>}
+      <div className="page-title">
+        {Icon && (
+          <span className="page-icon" aria-hidden>
+            <Icon size={22} />
+          </span>
+        )}
+        <div>
+          <h1>{title}</h1>
+          {subtitle && <p className="muted">{subtitle}</p>}
+        </div>
       </div>
       {actions && <div className="page-actions">{actions}</div>}
     </header>

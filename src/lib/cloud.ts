@@ -10,6 +10,11 @@ export const PROVIDERS: Array<{ id: SignInProvider; label: string }> = [
   { id: "spotify", label: "Spotify" },
 ];
 
+/** The sign-in services that do not open the account yet. A connected one is not offered again. */
+export function unconnected(identities: Array<{ provider: string }>): typeof PROVIDERS {
+  return PROVIDERS.filter((p) => !identities.some((i) => i.provider === p.id));
+}
+
 export function providerLabel(id: string): string {
   return PROVIDERS.find((p) => p.id === id)?.label ?? (id === "email" ? "Email and password" : id);
 }

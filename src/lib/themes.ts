@@ -11,6 +11,7 @@ export interface ThemeInfo {
 }
 
 export const THEMES: ThemeInfo[] = [
+  { value: "plum", label: "Plum", tone: "dark", preview: ["#1b0f1a", "#5a2a45", "#f4a9c0"] },
   { value: "dark", label: "Midnight", tone: "dark", preview: ["#12161c", "#2a3341", "#82a6cf"] },
   { value: "lagoon", label: "Lagoon", tone: "dark", preview: ["#0b1d26", "#1c5563", "#7fcfd2"] },
   { value: "dusk", label: "Dusk", tone: "dark", preview: ["#171430", "#4a3a78", "#b9abf2"] },

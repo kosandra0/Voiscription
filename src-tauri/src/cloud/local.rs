@@ -542,7 +542,9 @@ const PORTABLE: &[(&str, &[&str])] = &[
         ],
     ),
     ("media", &["translateTo", "script", "correct", "speakers"]),
-    ("general", &["statistics"]),
+    // The name and picture follow the user to every PC. The picture is capped (storage/settings.rs) so the row stays
+    // far below the 100,000 characters the account allows for settings.
+    ("general", &["statistics", "profileName", "profilePicture"]),
 ];
 
 pub fn portable(settings: &AppSettings) -> Value {
@@ -703,6 +705,8 @@ pub(crate) mod tests {
         mine.voice.shortcuts.toggle = "Ctrl+Alt+Q".into();
         mine.audio.input_device_id = Some("my-mic".into());
         mine.media.ffmpeg_dir = Some("C:/tools".into());
+        mine.general.profile_name = "Asha".into();
+        mine.general.profile_picture = "data:image/jpeg;base64,/9j/4AAQSkZJRg==".into();
         let sent = portable(&mine);
         let text = sent.to_string();
         for private in ["my-mic", "C:/tools", "Ctrl+Alt+Q", "shortcuts", "runAsAdmin", "ai"] {
@@ -710,6 +714,8 @@ pub(crate) mod tests {
         }
         let other = with_portable(&AppSettings::default(), &sent);
         assert_eq!(other.appearance.theme, "light");
+        assert_eq!(other.general.profile_name, "Asha", "the display name travels to the other PC");
+        assert_eq!(other.general.profile_picture, "data:image/jpeg;base64,/9j/4AAQSkZJRg==", "so does the picture");
         assert_eq!(other.voice.shortcuts, AppSettings::default().voice.shortcuts);
         assert_eq!(portable(&other), sent);
     }

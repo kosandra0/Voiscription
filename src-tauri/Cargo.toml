@@ -1,6 +1,6 @@
 [package]
 name = "voiscrption"
-version = "1.8.1"
+version = "1.9.0"
 description = "Voiscription - voice typing and AI transcription for Windows"
 authors = ["Voiscription"]
 edition = "2021"
@@ -63,6 +63,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ] }

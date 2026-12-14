@@ -22,7 +22,7 @@ import {
   TriangleAlert,
   WifiOff,
 } from "lucide-react";
-import logo from "./assets/logo.png";
+import { AnimatedLogo } from "./components/AnimatedLogo";
 import type { UpdateStatus } from "./lib/cloud";
 import { UpdateBanner } from "./components/UpdateBanner";
 import CloudPage from "./pages/Cloud";
@@ -46,6 +46,8 @@ import Statistics from "./pages/Statistics";
 import Updates from "./pages/Updates";
 import About from "./pages/About";
 import Guide from "./pages/Guide";
+import Welcome from "./pages/Welcome";
+import { ListeningPill } from "./components/ListeningPill";
 
 const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -56,7 +58,7 @@ const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
   { id: "enhance", label: "AI Enhancement", icon: Sparkles },
   { id: "statistics", label: "Statistics", icon: ChartColumn },
   "sep",
-  { id: "cloud", label: "Cloud", icon: CloudIcon },
+  { id: "cloud", label: "Account and Cloud", icon: CloudIcon },
   { id: "providers", label: "AI Providers", icon: KeyRound },
   { id: "settings", label: "Settings", icon: SettingsIcon },
   { id: "guide", label: "Guide", icon: BookOpenText },
@@ -283,6 +285,7 @@ export default function App() {
   const paused = useStore((s) => s.dictationPaused);
   const recording = useStore((s) => s.recording);
   const lowRes = useStore((s) => s.appInfo?.lowResourceActive ?? false);
+  const online = useStore((s) => s.online);
   const [loadError, setLoadError] = useState<string | null>(null);
   const updateSettings = useStore((s) => s.updateSettings);
   const mainRef = useRef<HTMLElement>(null);
@@ -294,6 +297,32 @@ export default function App() {
     if (sideBefore.current >= 0) slideSidebar(appRef.current, sideBefore.current);
     sideBefore.current = -1;
   }, [isCollapsed]);
+  // The highlight behind the current menu entry glides to the entry that was chosen.
+  const sideRef = useRef<HTMLElement>(null);
+  const indRef = useRef<HTMLSpanElement>(null);
+  const wasCollapsed = useRef(isCollapsed);
+  const showsApp = !!settings?.general.onboardingDone;
+  useLayoutEffect(() => {
+    const [side, ind] = [sideRef.current, indRef.current];
+    if (!side || !ind) return;
+    const place = () => {
+      const el = side.querySelector<HTMLElement>('.nav-item[aria-current="page"]');
+      ind.style.opacity = el ? "1" : "0";
+      if (!el) return;
+      ind.style.width = `${el.offsetWidth}px`;
+      ind.style.height = `${el.offsetHeight}px`;
+      ind.style.transform = `translate(${el.offsetLeft}px, ${el.offsetTop}px)`;
+    };
+    // No gliding for the first placement or while the sidebar itself changes width.
+    const jump = !ind.dataset.ready || wasCollapsed.current !== isCollapsed;
+    wasCollapsed.current = isCollapsed;
+    if (jump) ind.dataset.ready = "";
+    place();
+    if (jump) requestAnimationFrame(() => requestAnimationFrame(() => (ind.dataset.ready = "1")));
+    const watch = new ResizeObserver(place);
+    watch.observe(side);
+    return () => watch.disconnect();
+  }, [page, isCollapsed, showsApp]);
   useBackendEvents();
   // Each page starts at the top.
   useEffect(() => {
@@ -340,6 +369,16 @@ export default function App() {
       </WindowFrame>
     );
 
+  // The first pages: sign in, a name, get started. They use the plum theme whatever is saved.
+  if (!settings.general.onboardingDone) {
+    return (
+      <WindowFrame titleBar={settings.appearance.titleBar}>
+        <Welcome />
+        <Toasts />
+      </WindowFrame>
+    );
+  }
+
   const listening = dictation && ["connecting", "listening", "finishing"].includes(dictation.state);
   const isRec = recording && recording.state !== "idle";
   const collapsed = settings.appearance.sidebarCollapsed;
@@ -348,9 +387,10 @@ export default function App() {
   return (
     <WindowFrame titleBar={settings.appearance.titleBar}>
     <div className="app" data-collapsed={collapsed || undefined} ref={appRef}>
-      <nav className="sidebar" aria-label="Main">
+      <nav className="sidebar" aria-label="Main" ref={sideRef}>
+        <span className="nav-indicator" ref={indRef} aria-hidden />
         <div className="brand">
-          <img className="brand-mark" src={logo} alt="" width={34} height={34} />
+          <AnimatedLogo className="brand-mark" size={42} />
           <span>Voiscription</span>
           <button type="button" className="icon-btn sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} onClick={() => {
               sideBefore.current = appRef.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? -1;
@@ -370,6 +410,10 @@ export default function App() {
           ),
         )}
         <div className="sidebar-foot">
+          <div className="sys-status" role="status">
+            <span className={`status-dot ${online ? "ok" : "warn"}`} aria-hidden />
+            <span>{online ? "All systems ready" : "No internet connection"}</span>
+          </div>
           {listening && (
             <button className="nav-item" title="Go to voice typing" onClick={() => go("voice")}>
               <span className="status-dot live" aria-hidden />
@@ -403,6 +447,7 @@ export default function App() {
         </ErrorBoundary>
       </main>
       <OfflineNotice />
+      <ListeningPill />
       <Toasts />
       <CloseDialog />
       <QuestionDialog />

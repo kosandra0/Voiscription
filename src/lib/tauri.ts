@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
-export type Theme = "dark" | "light" | "system" | "lagoon" | "dusk" | "forest" | "rosewood" | "ember" | "mist" | "blossom";
+export type Theme = "plum" | "dark" | "light" | "system" | "lagoon" | "dusk" | "forest" | "rosewood" | "ember" | "mist" | "blossom";
 /** Buttons of the window; "system": the title bar of Windows. */
 export type TitleBar = "windows" | "traffic" | "pill" | "minimal" | "system";
 export type Accent = "theme" | "slate" | "sage" | "amber" | "rose" | "violet";
@@ -102,7 +102,7 @@ export interface AppSettings {
   };
   performance: { lowResource: "auto" | "on" | "off"; maxConcurrentJobs: number; ffmpegThreads: number; pauseWhenHidden: boolean };
   media: { ffmpegDir: string | null; translateTo: string; script: "native" | "latin"; writer: string; correct: boolean; speakers: boolean };
-  general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean; statistics: boolean; autoUpdate: boolean };
+  general: { closeToTray: boolean; onboardingDone: boolean; runAsAdmin: boolean; statistics: boolean; autoUpdate: boolean; startWithWindows: boolean; profileName: string; profilePicture: string };
 }
 
 export interface AppError {

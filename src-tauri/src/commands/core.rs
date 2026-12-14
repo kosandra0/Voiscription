@@ -67,6 +67,10 @@ pub async fn get_settings(state: State<'_, AppState>) -> AppResult<AppSettings> 
     Ok(state.settings())
 }
 
+fn system_autostart(on: bool) -> AppResult<()> {
+    crate::system::set_autostart(on)
+}
+
 #[tauri::command]
 pub async fn save_settings(
     app: AppHandle,
@@ -82,6 +86,9 @@ pub async fn save_settings(
         }
         std::fs::create_dir_all(p).map_err(|e| AppError::Io(format!("cannot use that recordings folder: {e}")))?;
         let _ = app.asset_protocol_scope().allow_directory(p, false);
+    }
+    if old.general.start_with_windows != new.general.start_with_windows {
+        system_autostart(new.general.start_with_windows)?;
     }
     settings::save(&state.db, &new)?;
     *state.settings.write().map_err(|_| AppError::Internal("settings lock".into()))? = new.clone();

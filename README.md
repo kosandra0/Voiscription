@@ -1,6 +1,8 @@
 # Voiscription
 
-<p align="center"><img src="app-icon.png" width="160" alt="Voiscription logo"></p>
+<p align="center"><img src="docs/logo-loop.gif" width="160" alt="Voiscription logo"></p>
+
+<p align="center"><strong>Website: <a href="https://kosandra0.github.io/Voiscription/">kosandra0.github.io/Voiscription</a></strong><br>Download, version history, features, privacy and contact, all in one place.</p>
 
 Voice typing and AI transcription for Windows. Speak in any app and your words are typed where your cursor is.
 Record audio, transcribe audio and video files, and clean up transcripts with AI. Transcribe offline on your PC without
