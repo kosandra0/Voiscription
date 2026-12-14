@@ -23,9 +23,15 @@ const STATE_KEY: &str = "cloud_state";
 const PROFILE_KEY: &str = "cloud_profile";
 const NOTIFIED_KEY: &str = "update_notified";
 const SNOOZE_KEY: &str = "update_snoozed";
-/// How often the queue is looked at, and how often the account is asked for changes made elsewhere.
-const TICK: Duration = Duration::from_secs(20);
-const EVERY: Duration = Duration::from_secs(120);
+/// How often the queue is looked at, how often the account is asked for changes made on another PC, and the shortest
+/// pause between two rounds that only send what changed here (1.9.3: was 20 s / 120 s, which made a new name, picture or
+/// statistics take up to about five minutes to reach another PC or the website).
+const TICK: Duration = Duration::from_secs(5);
+const EVERY: Duration = Duration::from_secs(30);
+const CHANGE_GAP: Duration = Duration::from_secs(8);
+/// After a failed round the next one waits 30 s, then 60 s ... at most 5 minutes, so an expired sign-in is not hammered.
+const FAILURE_BASE: Duration = Duration::from_secs(30);
+const FAILURE_MAX: Duration = Duration::from_secs(5 * 60);
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const SNOOZE_HOURS: i64 = 24;
 
@@ -741,10 +747,62 @@ pub async fn delete_account(app: &AppHandle) -> AppResult<()> {
 
 // ---------- in the background ----------
 
+/// Whether the background loop starts a round now. `since_last` is the time since the last round (None: none yet),
+/// `after_failure` how long to keep quiet after failed rounds, `to_send` whether something changed here.
+fn should_sync(since_last: Option<Duration>, after_failure: Duration, to_send: bool) -> bool {
+    let since = since_last.unwrap_or(Duration::MAX);
+    if since < after_failure {
+        return false;
+    }
+    since >= EVERY || (to_send && since >= CHANGE_GAP)
+}
+
+fn failure_wait(failures: u32) -> Duration {
+    if failures == 0 {
+        return Duration::ZERO;
+    }
+    FAILURE_BASE.saturating_mul(1u32 << (failures - 1).min(5)).min(FAILURE_MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_made_here_goes_out_within_seconds_and_other_pcs_are_asked_every_half_minute() {
+        let s = Duration::from_secs;
+        assert!(should_sync(None, Duration::ZERO, false), "the first round runs at once");
+        assert!(!should_sync(Some(s(5)), Duration::ZERO, true), "not twice within a few seconds");
+        assert!(
+            should_sync(Some(s(8)), Duration::ZERO, true),
+            "a changed name, picture or statistics goes out after 8 s"
+        );
+        assert!(!should_sync(Some(s(20)), Duration::ZERO, false), "nothing changed: wait for the 30 s question");
+        assert!(should_sync(Some(s(30)), Duration::ZERO, false), "changes made on another PC are fetched every 30 s");
+    }
+
+    #[test]
+    fn failed_rounds_back_off_and_a_success_resets_it() {
+        let s = Duration::from_secs;
+        assert_eq!(failure_wait(0), Duration::ZERO);
+        assert_eq!(failure_wait(1), s(30));
+        assert_eq!(failure_wait(2), s(60));
+        assert_eq!(failure_wait(4), s(240));
+        assert_eq!(failure_wait(5), s(300));
+        assert_eq!(failure_wait(99), s(300), "never longer than five minutes, and no overflow");
+        assert!(
+            !should_sync(Some(s(40)), failure_wait(2), true),
+            "a changed setting does not hammer a failing sign-in"
+        );
+        assert!(should_sync(Some(s(61)), failure_wait(2), false));
+    }
+}
+
 pub fn start(app: AppHandle) {
     let syncing = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut last: Option<Instant> = None;
+        let mut failures: u32 = 0;
         loop {
             tokio::time::sleep(TICK).await;
             let state = syncing.state::<AppState>();
@@ -752,13 +810,21 @@ pub fn start(app: AppHandle) {
             if !kept.enabled || !crate::network::is_online() {
                 continue;
             }
-            let due = last.map_or(true, |t| t.elapsed() >= EVERY);
-            if !due && !local::has_pending(&state.db).unwrap_or(false) {
+            // Something to send: rows in the queue (not while voice typing is still rewriting its rows), or a changed
+            // name, picture or other shared setting.
+            let settings_changed =
+                kept.settings.as_ref().is_some_and(|base| *base != local::portable(&state.settings()));
+            let queued = !state.dictation.is_active() && local::has_pending(&state.db).unwrap_or(false);
+            if !should_sync(last.map(|t| t.elapsed()), failure_wait(failures), settings_changed || queued) {
                 continue;
             }
             // The reason is shown on the Cloud page.
-            if let Err(e) = sync_now(&syncing).await {
-                tracing::info!("sync not finished: {}", e.kind());
+            match sync_now(&syncing).await {
+                Ok(()) => failures = 0,
+                Err(e) => {
+                    failures = failures.saturating_add(1);
+                    tracing::info!("sync not finished: {}", e.kind());
+                }
             }
             last = Some(Instant::now());
         }

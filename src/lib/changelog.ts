@@ -15,6 +15,17 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.9.3",
+    build: 22,
+    date: "2026-12-14",
+    title: "Faster sync between your PCs and the website",
+    improved: [
+      "A new display name, profile picture or other shared setting is now sent to your account within about ten seconds (it used to wait up to two minutes).",
+      "Changes made on another PC are fetched every 30 seconds instead of every two minutes, so names, pictures and statistics reach your other PCs and the website leaderboard in under a minute.",
+      "If the sign-in has ended or the network fails, the app now waits longer between tries (30 seconds, then up to five minutes) instead of asking again and again.",
+    ],
+  },
+  {
     version: "1.9.2",
     build: 21,
     date: "2026-12-14",
