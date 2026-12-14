@@ -333,3 +333,13 @@ main, footer.site { overflow-x: clip; }
 .dev { align-items: stretch; }
 .links { grid-auto-rows: 1fr; }
 .dev .card > p:last-child { margin-top: 20px; }
+
+/* The page opened by the links in Voiscription's mails (account.html). */
+.account-box { max-width: 480px; margin: 12vh auto 8vh; padding: 32px 28px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 20px; background: rgba(255,255,255,.04); }
+.account-box h1 { font-size: 1.6rem; margin: 0 0 10px; }
+.account-box p { margin: 0 0 18px; }
+.account-box label { display: block; margin: 14px 0 6px; font-weight: 600; }
+.account-box input { width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.22); background: rgba(0,0,0,.28); color: inherit; font: inherit; }
+.account-box input:focus-visible { outline: 2px solid #f6a9c6; outline-offset: 2px; }
+.account-box button { margin-top: 18px; width: 100%; }
+.account-box .account-problem { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,90,90,.14); color: #ffd1d1; }

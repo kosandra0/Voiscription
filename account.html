@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src https://cysgsjcpfpikgytptscr.supabase.co; base-uri 'none'; form-action 'none'">
+<title>Your Voiscription account</title>
+<link rel="icon" href="logo.png">
+<meta name="theme-color" content="#170d16">
+<link rel="stylesheet" href="site.css?v=1.9.0-3">
+</head>
+<body>
+<header class="top solid"><div class="wrap">
+  <a class="brand" href="./"><video autoplay loop muted playsinline poster="logo.png" width="42" height="42" aria-hidden="true" tabindex="-1"><source src="logo-loop.webm" type="video/webm"></video><span>Voiscription</span></a>
+  <nav class="menu" style="margin-left:auto"><a class="btn primary small nav-cta" href="./#download">Get the app</a></nav>
+</div></header>
+<main class="doc"><div class="wrap">
+  <div class="account-box" id="box" aria-live="polite">
+    <h1 id="title">Your Voiscription account</h1>
+    <p id="text">This page opens from the link in a mail from Voiscription. If you came here by hand, open the app instead.</p>
+    <form id="form" hidden novalidate>
+      <label for="pw1">New password</label>
+      <input id="pw1" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters">
+      <label for="pw2">Repeat it</label>
+      <input id="pw2" type="password" autocomplete="new-password" minlength="8" maxlength="72">
+      <p class="account-problem" id="problem" role="alert" hidden></p>
+      <button class="btn primary" id="save" type="submit">Save the password</button>
+    </form>
+  </div>
+</div></main>
+<footer class="site"><div class="wrap"><a class="brand" href="./"><span>Voiscription</span></a><nav><a href="./">Home</a><a href="https://github.com/kosandra0/Voiscription">Source code</a><a href="https://github.com/kosandra0/Voiscription/issues">Help and contact</a></nav></div></footer>
+<script src="account.js?v=1.9.0-3"></script>
+</body>
+</html>
