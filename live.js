@@ -5,7 +5,7 @@
   "use strict";
   var API = "https://cysgsjcpfpikgytptscr.supabase.co/rest/v1/rpc/";
   var KEY = "sb_publishable_xZHHd7Xc4cfcJLh5eTdKbg_3fASVBva";
-  var EVERY = 30000;
+  var EVERY = 15000;
   var reduced = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -13,6 +13,7 @@
   function rpc(name, body) {
     return fetch(API + name, {
       method: "POST",
+      cache: "no-store",
       headers: { apikey: KEY, "Content-Type": "application/json" },
       body: JSON.stringify(body || {}),
     }).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
@@ -62,6 +63,29 @@
 
   /* ---------- leaderboard ---------- */
   var list = $("#board-list"), last = "";
+  var pics = {};   // fingerprint -> picture address, fetched once and kept until the person changes the picture
+  var PIC = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/;
+  function avatar(r) {
+    var a = document.createElement("span");
+    a.className = "board-avatar";
+    a.textContent = (Array.from(r.name)[0] || "?").toUpperCase();
+    if (r.pic) {
+      var apply = function (src) {
+        if (typeof src !== "string" || src.length > 60000 || !PIC.test(src)) return;
+        var img = new Image();
+        img.alt = ""; img.decoding = "async"; img.src = src;
+        img.onload = function () { a.textContent = ""; a.appendChild(img); a.classList.add("has-pic"); };
+      };
+      if (pics[r.pic]) apply(pics[r.pic]);
+      else rpc("leaderboard_picture", { fingerprint: r.pic }).then(function (s) { if (s) { pics[r.pic] = s; apply(s); } }).catch(function () {});
+    }
+    return a;
+  }
+  function cell(cls, big, small) {
+    var c = document.createElement("span"); c.className = cls;
+    var b = document.createElement("b"); b.textContent = big; c.appendChild(b);
+    return c;
+  }
   function renderBoard(rows) {
     var key = JSON.stringify(rows);
     $("#board-when").textContent = "Updated " + clock();
@@ -81,16 +105,12 @@
       li.className = "board-row" + (r.rank <= 3 ? " top" + r.rank : "");
       li.style.setProperty("--i", first ? i : 0);
       var rank = document.createElement("span"); rank.className = "board-rank"; rank.textContent = r.rank;
-      var name = document.createElement("span"); name.className = "board-name"; name.textContent = r.name;
-      var words = document.createElement("span"); words.className = "board-num";
-      var wb = document.createElement("b"); wb.textContent = nf(r.words);
-      var ws = document.createElement("small"); ws.textContent = "words";
-      words.appendChild(wb); words.appendChild(ws);
-      var time = document.createElement("span"); time.className = "board-num time";
-      var tb = document.createElement("b"); tb.textContent = span(r.minutes);
-      var ts = document.createElement("small"); ts.textContent = "dictating";
-      time.appendChild(tb); time.appendChild(ts);
-      li.appendChild(rank); li.appendChild(name); li.appendChild(words); li.appendChild(time);
+      var who = document.createElement("span"); who.className = "board-who";
+      var name = document.createElement("span"); name.className = "board-name"; name.textContent = r.name; name.title = r.name;
+      who.appendChild(avatar(r)); who.appendChild(name);
+      li.appendChild(rank); li.appendChild(who);
+      li.appendChild(cell("board-num", nf(r.words)));
+      li.appendChild(cell("board-num time", span(r.minutes)));
       list.appendChild(li);
     });
   }
