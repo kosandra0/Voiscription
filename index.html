@@ -3,45 +3,316 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Voiscription: voice typing and transcription for Windows</title>
-<meta name="description" content="Voice typing and AI transcription for Windows. Speak in any app and your words are typed where your cursor is.">
+<title>Voiscription: voice typing and AI transcription for Windows</title>
+<meta name="description" content="Voiscription types what you say into any Windows app, records audio, transcribes files and cleans up transcripts with AI. Works offline, no account needed.">
+<meta name="theme-color" content="#170d16">
+<meta property="og:title" content="Voiscription: voice typing and AI transcription for Windows">
+<meta property="og:description" content="Speak in any app and your words are typed where your cursor is. Record, transcribe files, translate, and keep everything on your PC.">
+<meta property="og:image" content="https://kosandra0.github.io/Voiscription/logo.png">
+<meta property="og:type" content="website">
 <link rel="icon" href="logo.png">
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
-<main>
-  <img src="logo.png" width="112" height="112" alt="Voiscription logo">
-  <h1>Voiscription</h1>
-  <p class="lead">Voice typing and AI transcription for Windows. Speak in any app and your words are typed where your cursor is.</p>
-  <p><a class="button" href="https://github.com/kosandra0/Voiscription/releases/latest">Download for Windows</a></p>
+<div class="progress" id="progress" aria-hidden="true"></div>
 
-  <h2>What it does</h2>
-  <ul>
-    <li>Types what you say into any app, live or when you stop.</li>
-    <li>Records audio and transcribes audio and video files, with subtitles.</li>
-    <li>Works offline with a speech model on your PC, or with your own AI provider account.</li>
-    <li>Keeps your transcripts in a library on your PC.</li>
-  </ul>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18M18 17V9M13 17V5M8 17v-3"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></symbol>
+    <symbol id="i-insta" viewBox="0 0 24 24"><rect width="20" height="20" x="2" y="2" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37zM17.5 6.5h.01"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-win" viewBox="0 0 24 24"><path d="M3 5.5 10.5 4.5v7H3zM12 4.3 21 3v8.5h-9zM3 12.5h7.5v7L3 18.5zM12 12.5h9V21l-9-1.3z"/></symbol>
+  </defs>
+</svg>
 
-  <h2>Accounts are optional</h2>
-  <p>You can use Voiscription without an account. If you want, you can sign in with Google, GitHub, Discord, Spotify or an
-  email address and a password, and keep a copy of your transcripts in the cloud, so that they are on your other PCs too.
-  Cloud sync is off until you turn it on. Two-step login with an authenticator app is available.</p>
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="#home" aria-label="Voiscription, home">
+      <video autoplay loop muted playsinline poster="logo.png" width="42" height="42" aria-hidden="true" tabindex="-1"><source src="logo-loop.webm" type="video/webm"></video>
+      <span>Voiscription</span>
+    </a>
+    <button class="burger" id="burger" aria-label="Menu" aria-expanded="false" aria-controls="menu"><span></span></button>
+    <nav class="menu" id="menu" aria-label="Main">
+      <span class="menu-pill" id="pill" aria-hidden="true"></span>
+      <a href="#features">Features</a>
+      <a href="#preview">Preview</a>
+      <a href="#why">Pros and cons</a>
+      <a href="#versions">Versions</a>
+      <a href="#download">Download</a>
+      <a href="#developer">Developer</a>
+      <a class="btn primary small nav-cta" href="#download" data-dl-top>Get the app</a>
+    </nav>
+  </div>
+</header>
 
-  <h2>Latest version: 1.8.1</h2>
-  <p>New in 1.8.1: a password for your account, a sign-in log that helps when a sign-in does not work, and the name
-  Voiscription everywhere in the app. See the <a href="https://github.com/kosandra0/Voiscription/releases/tag/v1.8.1">release notes</a>.</p>
+<main id="home">
+  <section class="hero">
+    <svg class="ribbon" viewBox="0 0 1440 240" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 150 C 240 60 420 210 720 140 S 1220 60 1440 130 V240 H0Z" fill="rgb(125 36 80 / 0.28)"/>
+      <path d="M0 190 C 300 110 520 230 820 170 S 1250 110 1440 175 V240 H0Z" fill="rgb(90 42 69 / 0.45)"/>
+      <path d="M0 150 C 240 60 420 210 720 140 S 1220 60 1440 130" fill="none" stroke="rgb(244 169 192 / 0.35)" stroke-width="1.5"/>
+    </svg>
+    <div class="wrap hero-grid">
+      <div class="intro">
+        <p class="eyebrow">Voice typing and transcription for Windows</p>
+        <h1>Speak. <span class="grad">Voiscription</span> types.</h1>
+        <p class="lead">Press a shortcut, talk in any app, and your words appear where your cursor is. Record audio, transcribe files, translate and tidy transcripts, with or without internet.</p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#download" data-dl-main><svg><use href="#i-down"/></svg><span>Download for Windows</span></a>
+          <a class="btn" href="#preview">See how it looks</a>
+        </div>
+        <div class="hero-meta"><span id="hero-version">Version 1.8.1</span><span>Windows 10 and 11</span><span>No account needed</span><span>Source code is public</span></div>
+      </div>
+      <div class="hero-art" id="hero-art">
+        <i class="orb a"></i><i class="orb b"></i>
+        <video class="logo-big" id="logo-big" autoplay loop muted playsinline poster="logo.png" aria-label="The Voiscription logo, with its sound waves moving"><source src="logo-loop.webm" type="video/webm"></video>
+      </div>
+    </div>
+  </section>
 
-  <h2>If Windows warns you</h2>
-  <p>The installer is not signed with a paid code-signing certificate yet, so Windows SmartScreen can say that the
-  publisher is unknown. Download it only from the
-  <a href="https://github.com/kosandra0/Voiscription/releases/latest">official Releases page</a>. The source code is public,
-  and each release lists the checksum (SHA-256) of its installer, so that you can compare it.</p>
+  <section style="padding-top:0">
+    <div class="wrap">
+      <div class="facts" data-reveal="up">
+        <div class="fact"><strong data-count="58">58</strong><span>languages to translate into</span></div>
+        <div class="fact"><strong data-count="9">9</strong><span>AI providers to choose from</span></div>
+        <div class="fact"><strong data-count="27">27</strong><span>languages that work offline</span></div>
+        <div class="fact"><strong data-count="0">0</strong><span>trackers, ads or analytics</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up">
+        <p class="eyebrow">What is inside</p>
+        <h2>Everything you do with your voice, in one calm app</h2>
+        <p>Voiscription sits in your tray and is ready when you are. Talk to type, record a meeting, or turn an old video into text.</p>
+      </div>
+      <div class="grid g3">
+        <article class="card" data-reveal="up"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-mic"/></svg></div><h3>Voice typing anywhere</h3><p>Speak into Notepad, a browser, Word or a chat. Words appear live where your cursor is, or all at once when you stop.</p></article>
+        <article class="card" data-reveal="up" style="--d:.08s"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-wave"/></svg></div><h3>Recording Studio</h3><p>Lossless WAV recording with pause and resume, a level meter, playback and one-click transcription. A crash or power cut does not lose your take.</p></article>
+        <article class="card" data-reveal="up" style="--d:.16s"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-file"/></svg></div><h3>Transcribe files</h3><p>MP3, WAV, MP4, MKV and more. Long files are split at quiet points, and a failed part can be retried. Export text or subtitles.</p></article>
+        <article class="card" data-reveal="up"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-lang"/></svg></div><h3>Translator</h3><p>Speak in one language and get text in another, in 58 languages. Read any transcript in its own script or in English letters.</p></article>
+        <article class="card" data-reveal="up" style="--d:.08s"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-spark"/></svg></div><h3>AI enhancement</h3><p>Fix grammar, remove filler words, change the tone, or make notes, an email, a summary or action items. The original is always kept.</p></article>
+        <article class="card" data-reveal="up" style="--d:.16s"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chip"/></svg></div><h3>Offline mode</h3><p>Download a small speech model and work with no internet and no API key. Most models are 30 to 60 MB.</p></article>
+        <article class="card" data-reveal="up"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg></div><h3>Library and editor</h3><p>Search, filter and favourite every transcript. Edit, play the sound from any line, and export TXT, Markdown, SRT or VTT.</p></article>
+        <article class="card" data-reveal="up" style="--d:.08s"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chart"/></svg></div><h3>Statistics</h3><p>See how many words you speak, how much time you save, your languages and the apps you dictate into. Numbers only, on your PC.</p></article>
+        <article class="card" data-reveal="up" style="--d:.16s"><div class="ico"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-cloud"/></svg></div><h3>Optional account</h3><p>Sign in with Google, GitHub, Discord, Spotify or email to keep your transcripts on your other PCs. Two-step login is available. Off until you turn it on.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section id="uses" style="padding-top:20px">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up">
+        <p class="eyebrow">What it is used for</p>
+        <h2>Made for people who think faster than they type</h2>
+      </div>
+      <div class="grid g4">
+        <article class="card" data-reveal="zoom"><h3>Students</h3><p>Turn lectures and study sessions into notes you can search.</p></article>
+        <article class="card" data-reveal="zoom" style="--d:.07s"><h3>Writers and developers</h3><p>Dictate drafts, messages, commit notes and documents into any editor.</p></article>
+        <article class="card" data-reveal="zoom" style="--d:.14s"><h3>Meetings and interviews</h3><p>Write calls out with “Speaker 1”, “Speaker 2” labels and rename them later.</p></article>
+        <article class="card" data-reveal="zoom" style="--d:.21s"><h3>Video and subtitles</h3><p>Make a transcript or an SRT or VTT subtitle file from a recording.</p></article>
+        <article class="card" data-reveal="zoom"><h3>Many languages</h3><p>Switch languages while you speak, and choose the script or English letters.</p></article>
+        <article class="card" data-reveal="zoom" style="--d:.07s"><h3>Hands-free typing</h3><p>Helps when typing is slow, tiring or painful. Hold a key to talk, release to stop.</p></article>
+        <article class="card" data-reveal="zoom" style="--d:.14s"><h3>Private work</h3><p>Use offline models so your voice never leaves your PC.</p></article>
+        <article class="card" data-reveal="zoom" style="--d:.21s"><h3>Older PCs</h3><p>A low-resource mode keeps it light. It was built and tested on a 2014 dual-core PC with 8 GB of memory.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up"><p class="eyebrow">How it works</p><h2>Three steps to your first sentence</h2></div>
+      <div class="steps">
+        <div class="step card" data-reveal="up"><h3>Install</h3><p>Run the installer. It installs for your user only and needs no administrator rights.</p></div>
+        <div class="step card" data-reveal="up" style="--d:.1s"><h3>Choose how it listens</h3><p>Download an offline speech model, or add your own API key for a cloud provider such as Google Gemini.</p></div>
+        <div class="step card" data-reveal="up" style="--d:.2s"><h3>Press and speak</h3><p>Click into any text box, press the shortcut and talk. Press it again to stop.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="preview">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up">
+        <p class="eyebrow">Preview</p>
+        <h2>Calm, dark and easy on the eyes</h2>
+        <p>Glass-like cards, soft plum colours and nine themes, dark and light. Click the menu below to look around.</p>
+      </div>
+      <div class="preview-wrap" data-reveal="zoom">
+        <div class="window" id="window">
+          <div class="win-bar"><i></i><i></i><i></i><b>Voiscription</b></div>
+          <div class="app-mock">
+            <aside class="mock-side" id="mock-side">
+              <span class="mock-pill" id="mock-pill"></span>
+              <div class="mock-brand"><video autoplay loop muted playsinline poster="logo.png" aria-hidden="true"><source src="logo-loop.webm" type="video/webm"></video>Voiscription</div>
+              <button class="on" data-slide="0"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chart"/></svg>Dashboard</button>
+              <button data-slide="1"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-mic"/></svg>Voice Typing</button>
+              <button data-slide="2"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg>Library</button>
+            </aside>
+            <div class="mock-main"><div class="mock-slides" id="mock-slides">
+              <div class="mock-slide">
+                <h4>Good morning, Asha</h4><p class="sub">You dictated and transcribed 4,820 words in 1 h 12 min over the last 7 days.</p>
+                <div class="mstats"><div><b>4,820</b><span>Words</span></div><div><b>1 h 12 min</b><span>Total time</span></div><div><b>38</b><span>Transcripts</span></div><div><b>5</b><span>Days active</span></div></div>
+                <div class="mtiles"><div class="mtile hot"><b>Voice typing</b>Press the shortcut in any app.<i>Open voice typing</i></div><div class="mtile"><b>Record audio</b>Lossless WAV, saved on this PC.<i>Start recording</i></div><div class="mtile"><b>Transcribe files</b>Long files are split for you.<i>Choose files</i></div></div>
+              </div>
+              <div class="mock-slide" style="text-align:center">
+                <h4>Voice Typing</h4><p class="sub">Speak anywhere in Windows. Your words are typed where you click.</p>
+                <div class="mic"><svg fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-mic"/></svg></div>
+                <div class="typed" id="typed" data-text="Meeting moved to Friday at ten. Please send the notes to everyone."></div>
+              </div>
+              <div class="mock-slide">
+                <h4>Library</h4><p class="sub">Every dictation, recording and file, stored only on this PC.</p>
+                <div class="mrow"><div><b>Lecture 4: cell biology</b>Recording · English · Enhanced</div><div><b>Interview with the editor</b>File · Speaker 1, Speaker 2</div><div><b>Dictation, Monday 09:07</b>Voice typing · Hindi · English letters</div></div>
+              </div>
+            </div></div>
+          </div>
+        </div>
+      </div>
+      <div class="shots">
+        <figure class="shot" data-reveal="up"><img src="shots/welcome-name.jpg" alt="The welcome page that asks what to call you" loading="lazy" width="1000" height="644"><figcaption>Welcome pages: choose a name and a picture</figcaption></figure>
+        <figure class="shot" data-reveal="up" style="--d:.1s"><img src="shots/welcome-done.jpg" alt="The page that says you are all set" loading="lazy" width="1000" height="644"><figcaption>One shortcut to start voice typing</figcaption></figure>
+        <figure class="shot" data-reveal="up" style="--d:.2s"><img src="shots/themes.jpg" alt="The theme gallery in Settings" loading="lazy" width="1000" height="644"><figcaption>Themes and accent colours in Settings</figcaption></figure>
+      </div>
+      <p class="note">The screens show the look planned for version 1.9. The dashboard above is a drawing with sample names and numbers, not real data.</p>
+    </div>
+  </section>
+
+  <section id="why">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up"><p class="eyebrow">Honest summary</p><h2>Advantages and limits</h2><p>What to expect before you install.</p></div>
+      <div class="cols">
+        <div class="card" data-reveal="left">
+          <h3 style="margin-top:0">Advantages</h3>
+          <ul class="list">
+            <li>Works in any Windows app<small>It types where your cursor is, even into administrator apps if you allow it.</small></li>
+            <li>Your data stays on your PC<small>No analytics, no ads. Recordings and transcripts are local unless you turn sync on.</small></li>
+            <li>Offline option<small>Local speech models, no internet, no API key.</small></li>
+            <li>Your keys, your choice<small>Use Gemini, OpenAI, Groq, Claude and more. Keys are kept in Windows Credential Manager.</small></li>
+            <li>Light on old PCs<small>A low-resource mode turns on by itself on low-memory machines.</small></li>
+            <li>Open source<small>You can read the code and compare each installer’s checksum.</small></li>
+          </ul>
+        </div>
+        <div class="card" data-reveal="right">
+          <h3 style="margin-top:0">Limits</h3>
+          <ul class="list warn">
+            <li>Windows only<small>Windows 10 or 11, 64-bit. There is no Mac, Linux or phone version.</small></li>
+            <li>Cloud quality depends on the provider<small>Text can arrive a few seconds after you pause, and free tiers have daily limits.</small></li>
+            <li>Cloud providers may charge<small>You pay the provider, not Voiscription. The app links to each pricing page.</small></li>
+            <li>Windows may warn about the installer<small>It is not signed with a paid certificate yet, so SmartScreen can say the publisher is unknown.</small></li>
+            <li>Offline models must be downloaded first<small>Most are 30 to 60 MB, plus a 14 MB engine once.</small></li>
+            <li>Synced data is not end-to-end encrypted<small>It is encrypted in transit and on disk. Sync is optional and off by default.</small></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="versions">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up"><p class="eyebrow">Version history</p><h2>Every release, with what changed</h2><p>The same update log you see inside the app. Open an entry to read it.</p></div>
+      <div class="vtools" data-reveal="up" id="vtools">
+        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="added">New</button><button class="chip" data-filter="improved">Improved</button><button class="chip" data-filter="fixed">Fixed</button>
+        <button class="chip" id="expand" style="margin-left:auto">Expand all</button>
+      </div>
+      <div class="timeline" id="timeline"><noscript><p>Turn on JavaScript to read the version history here, or open the <a href="https://github.com/kosandra0/Voiscription/releases">release notes on GitHub</a>.</p></noscript></div>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up"><p class="eyebrow">Download</p><h2>Get Voiscription for Windows</h2></div>
+      <div class="dl">
+        <div class="card dl-main" data-reveal="left">
+          <h3 id="dl-title">Version 1.8.1</h3>
+          <p style="color:var(--muted)" id="dl-sub">64-bit installer, about 6 MB. Installs for your user only.</p>
+          <p style="margin:22px 0 0"><a class="btn primary" id="dl-btn" href="https://github.com/kosandra0/Voiscription/releases/download/v1.8.1/Voiscription_1.8.1_x64-setup.exe"><svg><use href="#i-down"/></svg><span>Download the installer</span></a>
+          <a class="btn" style="margin-left:8px" id="dl-notes" href="https://github.com/kosandra0/Voiscription/releases/tag/v1.8.1">Release notes</a></p>
+          <div class="hash" id="hash"><span><b>SHA-256</b><br><span id="hash-val">16b9ddac5f3c2980abf2004c9d999a0efb3ddc0be464f13da67b60b595afc89f</span></span><button class="btn small" id="copy-hash" type="button">Copy</button></div>
+          <div class="warning"><b>If Windows warns you.</b> The installer is not signed with a paid code-signing certificate yet. In the blue SmartScreen window choose <b>More info</b>, then <b>Run anyway</b>. Download only from this page or from the official GitHub Releases page, and compare the checksum above.</div>
+        </div>
+        <div class="card" data-reveal="right">
+          <h3 style="margin-top:0">What you need</h3>
+          <table class="simple">
+            <tr><th>System</th><td>Windows 10 or 11, 64-bit, with the Microsoft Edge WebView2 Runtime (the installer can fetch it)</td></tr>
+            <tr><th>Microphone</th><td>Any microphone</td></tr>
+            <tr><th>To transcribe</th><td>An offline speech model, or an API key from a supported provider</td></tr>
+            <tr><th>Optional</th><td>FFmpeg, for audio and video other than WAV</td></tr>
+            <tr><th>Install</th><td>Per user, no administrator rights</td></tr>
+          </table>
+          <h3 style="font-size:1.05rem;margin:22px 0 4px">Older versions</h3>
+          <div class="old-list" id="old-list"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="developer">
+    <div class="wrap">
+      <div class="section-head" data-reveal="up"><p class="eyebrow">The developer</p><h2>Made by one person, in college</h2></div>
+      <div class="dev">
+        <div class="card" data-reveal="left">
+          <h3 style="margin-top:0">kosandra0</h3>
+          <p>I am 20 years old and in college, and Voiscription is my own project. I built it because typing was slower than thinking, and most voice tools were either online only or too heavy for my PC.</p>
+          <p>If something does not work, or you have an idea, write to me. Bug reports and ideas on GitHub get read first.</p>
+          <p style="margin:0"><a class="btn primary small" href="https://github.com/kosandra0/Voiscription/issues/new">Report a problem or idea</a></p>
+        </div>
+        <div class="links" data-reveal="right">
+          <a class="link" href="https://github.com/kosandra0/Voiscription"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-github"/></svg><div><b>Source code</b><span>github.com/kosandra0/Voiscription</span></div></a>
+          <a class="link" href="https://github.com/kosandra0/Voiscription/issues"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg><div><b>Help and issues</b><span>Ask, report, suggest</span></div></a>
+          <a class="link" href="https://github.com/kosandra0"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-github"/></svg><div><b>GitHub profile</b><span>kosandra0</span></div></a>
+          <a class="link" href="https://www.instagram.com/i.have.lost.it.all/"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-insta"/></svg><div><b>Instagram</b><span>i.have.lost.it.all</span></div></a>
+          <a class="link" href="https://t.me/i_am_the_last_passenger"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-send"/></svg><div><b>Telegram</b><span>@i_am_the_last_passenger</span></div></a>
+          <button class="link" id="copy-discord" type="button" style="font:inherit;text-align:left;cursor:pointer"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg><div><b>Discord</b><span id="discord-text">3.11.17 · click to copy</span></div></button>
+          <a class="link" href="privacy"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-lock"/></svg><div><b>Privacy policy</b><span>What the app does with your data</span></div></a>
+          <a class="link" href="https://github.com/kosandra0/Voiscription/releases"><svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-down"/></svg><div><b>All releases</b><span>Installers and checksums</span></div></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" style="padding-top:20px">
+    <div class="wrap faq">
+      <div class="section-head" data-reveal="up"><p class="eyebrow">Questions</p><h2>Good to know</h2></div>
+      <div data-reveal="up">
+        <details open><summary>Do I need an account?</summary><p>No. The app works fully without one. Signing in only lets you keep a copy of your transcripts, statistics and some settings on your other PCs.</p></details>
+        <details><summary>Does it work without internet?</summary><p>Yes, with an offline speech model that you download once. Cloud providers and the translator need internet.</p></details>
+        <details><summary>Where is my data stored?</summary><p>On your PC. Recordings, transcripts, settings and statistics stay there unless you turn on cloud sync. Your API keys are kept in Windows Credential Manager and are never uploaded.</p></details>
+        <details><summary>Is it free?</summary><p>The app is free to download. Some cloud providers charge for their services or have free tiers with limits. You pay them directly, and offline mode costs nothing.</p></details>
+        <details><summary>Why does Windows show a warning?</summary><p>The installer is not signed with a paid code-signing certificate yet, so SmartScreen does not recognise the publisher. Check the checksum on this page against the file you downloaded.</p></details>
+        <details><summary>How do I uninstall it?</summary><p>Open Windows Settings, then Apps, find Voiscription and choose Uninstall. Your recordings and transcripts are not deleted by default.</p></details>
+        <details><summary>How do I report a bug?</summary><p>Open an issue on GitHub. Please do not paste private information, because issues are public.</p></details>
+      </div>
+    </div>
+  </section>
 </main>
-<footer>
-  <a href="privacy">Privacy policy</a>
-  <a href="https://github.com/kosandra0/Voiscription">Source code</a>
-  <a href="https://github.com/kosandra0/Voiscription/issues">Help and contact</a>
+
+<footer class="site">
+  <div class="wrap">
+    <a class="brand" href="#home"><video autoplay loop muted playsinline poster="logo.png" aria-hidden="true" tabindex="-1"><source src="logo-loop.webm" type="video/webm"></video><span>Voiscription</span></a>
+    <nav aria-label="Footer"><a href="privacy">Privacy policy</a><a href="https://github.com/kosandra0/Voiscription">Source code</a><a href="https://github.com/kosandra0/Voiscription/releases">Releases</a><a href="https://github.com/kosandra0/Voiscription/issues">Help and contact</a></nav>
+    <span>© 2026 kosandra0. Not affiliated with Google, OpenAI, Anthropic or any provider named here.</span>
+  </div>
 </footer>
+<button class="to-top" id="to-top" aria-label="Back to the top"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-up"/></svg></button>
+
+<script src="releases-data.js"></script>
+<script src="site.js"></script>
 </body>
 </html>
