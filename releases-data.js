@@ -1,6 +1,20 @@
 // Generated from the in-app update log (released versions only). Do not edit by hand.
 window.VOISCRIPTION_RELEASES = [
  {
+  "version": "1.10.1",
+  "build": 24,
+  "date": "2026-12-16",
+  "title": "Times and other things are written the way people write them; steadier typing in Roblox",
+  "improved": [
+   "A time you say, such as \"zero two zero four IST\", is written with its colon and the 24-hour clock (02:04 IST). This also works when smart formatting keeps your wording as it is.",
+   "With smart formatting on, the text step now writes dates, version numbers (v1.10.1), percentages, money, units, phone numbers, web and email addresses and shortcuts the way a reader expects, not letter by letter as they sound."
+  ],
+  "fixed": [
+   "Roblox chat still lost some letters. Every key is now held for about one frame of the game before it is released, because Roblox reads the keyboard once per frame and could miss a quick key press."
+  ],
+  "installer": "Voiscription_1.10.1_x64-setup.exe"
+ },
+ {
   "version": "1.10.0",
   "build": 23,
   "date": "2026-12-16",
