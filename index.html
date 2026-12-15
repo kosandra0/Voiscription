@@ -11,7 +11,7 @@
 <meta property="og:image" content="https://kosandra0.github.io/Voiscription/logo.png">
 <meta property="og:type" content="website">
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="site.css?v=1.9.3">
+<link rel="stylesheet" href="site.css?v=1.10.0">
 </head>
 <body>
 <div class="progress" id="progress" aria-hidden="true"></div>
@@ -84,7 +84,7 @@
           <span class="android-text"><b>Coming soon: Android version</b><span>Voiscription is on its way to your phone. Watch this page and the GitHub releases for the news.</span></span>
         </a>
         </div>
-        <div class="hero-meta"><span id="hero-version">Version 1.9.3</span><span>Windows 10 and 11</span><span>No account needed</span><span>Source code is public</span></div>
+        <div class="hero-meta"><span id="hero-version">Version 1.10.0</span><span>Windows 10 and 11</span><span>No account needed</span><span>Source code is public</span></div>
       </div>
       <div class="hero-art" id="hero-art">
         <i class="orb a"></i><i class="orb b"></i>
@@ -102,7 +102,7 @@
         <div class="fact"><strong data-count="0">0</strong><span>trackers, ads or analytics</span></div>
       </div>
       <div class="spoken" id="spoken" data-reveal="up" hidden>
-        <div class="spoken-head"><span class="live-dot" aria-hidden="true"></span><b>Spoken with Voiscription, right now</b><small id="spoken-when">Updating...</small></div>
+        <div class="spoken-head"><span class="live-dot" aria-hidden="true"></span><b>Spoken with Voiscription, right now</b><small id="spoken-when" class="age">Updating...</small></div>
         <div class="spoken-grid">
           <div><strong id="sp-people">0</strong><span>people speaking</span></div>
           <div><strong id="sp-words">0</strong><span>words spoken</span></div>
@@ -248,8 +248,8 @@
         <p>The top voices of Voiscription, ranked by words spoken. It updates by itself while you watch.</p>
       </div>
       <div class="board" data-reveal="up">
-        <div class="board-head"><span class="live-dot" aria-hidden="true"></span><b>Global leaderboard</b><small id="board-when">Loading...</small></div>
-        <div class="board-cols" aria-hidden="true"><span>#</span><span>Voice</span><span>Words</span><span>Time spoken</span></div>
+        <div class="board-head"><span class="live-dot" aria-hidden="true"></span><b>Global leaderboard</b><span class="board-live">Live</span><small id="board-when" class="age">Loading...</small></div>
+        <div class="board-cols" aria-hidden="true"><span>#</span><span>Users</span><span>Words</span><span>Time spoken</span></div>
         <ol class="board-list" id="board-list" aria-live="polite"><li class="board-empty">Loading the leaderboard...</li></ol>
         <p class="board-note">A person appears when they signed in, turned cloud sync on and chose a display name in the app. Only that name, the profile picture, the words spoken and the time spoken are shown. They are the same numbers as the Statistics page in the app (dictation, files and recordings), and a new name or picture appears here within a minute. Sign-in methods that are linked to one account count as one person, on every PC. To stay off the list, leave the display name empty. <a href="privacy#leaderboard">Details</a></p>
       </div>
@@ -283,11 +283,11 @@
       <div class="section-head" data-reveal="up"><p class="eyebrow">Download</p><h2>Get Voiscription for Windows</h2></div>
       <div class="dl">
         <div class="card dl-main" data-reveal="left">
-          <h3 id="dl-title">Version 1.9.3</h3>
+          <h3 id="dl-title">Version 1.10.0</h3>
           <p style="color:var(--muted)" id="dl-sub">64-bit installer, about 6 MB. Installs for your user only.</p>
-          <p style="margin:22px 0 0"><a class="btn primary" id="dl-btn" href="https://github.com/kosandra0/Voiscription/releases/download/v1.9.3/Voiscription_1.9.3_x64-setup.exe"><svg><use href="#i-down"/></svg><span>Download the installer</span></a>
-          <a class="btn" style="margin-left:8px" id="dl-notes" href="https://github.com/kosandra0/Voiscription/releases/tag/v1.9.3">Release notes</a></p>
-          <div class="hash" id="hash"><span><b>SHA-256</b><br><span id="hash-val">9f78df2890f698d3ed512b4494386a66f239ea5b09d105f84dde40c0ab6da496</span></span><button class="btn small" id="copy-hash" type="button">Copy</button></div>
+          <p style="margin:22px 0 0"><a class="btn primary" id="dl-btn" href="https://github.com/kosandra0/Voiscription/releases/download/v1.10.0/Voiscription_1.10.0_x64-setup.exe"><svg><use href="#i-down"/></svg><span>Download the installer</span></a>
+          <a class="btn" style="margin-left:8px" id="dl-notes" href="https://github.com/kosandra0/Voiscription/releases/tag/v1.10.0">Release notes</a></p>
+          <div class="hash" id="hash"><span><b>SHA-256</b><br><span id="hash-val">71aa1c192d9a0207cafc55a6b3960fbffc650fad086df62caf4b64eb27692199</span></span><button class="btn small" id="copy-hash" type="button">Copy</button></div>
           <div class="warning"><b>If Windows warns you.</b> The installer is not signed with a paid code-signing certificate yet. In the blue SmartScreen window choose <b>More info</b>, then <b>Run anyway</b>. Download only from this page or from the official GitHub Releases page, and compare the checksum above.</div>
         </div>
         <div class="card" data-reveal="right">
@@ -363,8 +363,8 @@
 </footer>
 <button class="to-top" id="to-top" aria-label="Back to the top"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-up"/></svg></button>
 
-<script src="releases-data.js?v=1.9.3"></script>
-<script src="site.js?v=1.9.3"></script>
-<script src="live.js?v=1.9.3"></script>
+<script src="releases-data.js?v=1.10.0"></script>
+<script src="site.js?v=1.10.0"></script>
+<script src="live.js?v=1.10.0"></script>
 </body>
 </html>

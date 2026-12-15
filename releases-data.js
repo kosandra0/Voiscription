@@ -1,6 +1,29 @@
 // Generated from the in-app update log (released versions only). Do not edit by hand.
 window.VOISCRIPTION_RELEASES = [
  {
+  "version": "1.10.0",
+  "build": 23,
+  "date": "2026-12-16",
+  "title": "A new set of icons, and dictation that no longer repeats or invents text",
+  "added": [
+   "A new set of icons for the menu, every page heading, the dashboard (cards, numbers and services), the player and the other controls. Each page heading uses the same icon as its menu entry, and the icons follow the colours of every theme.",
+   "About: the GitHub, Instagram, Telegram and Discord logos are now the official-looking marks (Font Awesome Free, CC BY 4.0; see the notices file)."
+  ],
+  "improved": [
+   "Roblox and other games that lose quickly typed letters: the text is now typed in small steps, so a sentence arrives whole.",
+   "When the output language is set (for example English) and a phrase could not be translated in time, the app now asks once more before it types the words as you said them."
+  ],
+  "fixed": [
+   "Text that nobody said (a model's own notes such as \"Self-Correction\" or \"Step 3\", which could appear when the microphone heard only silence) is now left out, and silent sound is no longer sent to the provider.",
+   "Words that were typed a moment ago could come back after a long talk, a reconnect or when you pressed the shortcut to stop. Repeated words are now recognised and typed only once.",
+   "The last word of a dictation sometimes appeared twice (\"process. process.\"); it is now typed once."
+  ],
+  "known": [
+   "Hindi, Bengali and other non-English accuracy depends on the provider; this build does not change the models. Tell me where words are still wrong."
+  ],
+  "installer": "Voiscription_1.10.0_x64-setup.exe"
+ },
+ {
   "version": "1.9.3",
   "build": 22,
   "date": "2026-12-14",

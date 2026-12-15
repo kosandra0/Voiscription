@@ -24,7 +24,47 @@
     var h = Math.floor(min / 60), m = min % 60;
     return h ? h.toLocaleString("en-US") + " h " + (m < 10 ? "0" : "") + m + " min" : m + " min";
   }
-  function clock() { var d = new Date(); return d.toLocaleTimeString("en-GB"); }
+  // "Updated 7 s ago": counts up every second, and each change slides the old text up and the new one in from below.
+  var ages = [];
+  function ageText(s) {
+    if (s < 60) return s + " s";
+    var m = Math.floor(s / 60), r = s % 60;
+    if (m < 60) return m + " min " + (r < 10 ? "0" : "") + r + " s";
+    return Math.floor(m / 60) + " h " + (m % 60 < 10 ? "0" : "") + (m % 60) + " min";
+  }
+  function ager(el) {
+    var a = { el: el, at: 0, shown: "", node: null, failed: false };
+    el.textContent = "";
+    var pre = document.createElement("span"); pre.textContent = "Updated ";
+    var val = document.createElement("span"); val.className = "age-val";
+    var post = document.createElement("span"); post.textContent = " ago";
+    a.pre = pre; a.post = post; a.val = val;
+    el.appendChild(pre); el.appendChild(val); el.appendChild(post);
+    a.show = function (text, slide) {
+      if (text === a.shown) return;
+      var fresh = document.createElement("span"); fresh.className = "age-in"; fresh.textContent = text;
+      var old = a.node;
+      if (old && slide && !reduced) {
+        old.className = "age-out";
+        val.appendChild(fresh);
+        setTimeout(function () { if (old.parentNode) old.parentNode.removeChild(old); }, 520);
+      } else {
+        val.textContent = "";
+        val.appendChild(fresh);
+      }
+      a.node = fresh; a.shown = text;
+    };
+    a.stamp = function () { a.at = Date.now(); a.failed = false; pre.hidden = post.hidden = false; a.tick(false); };
+    a.fail = function () { a.failed = true; pre.hidden = post.hidden = true; a.show("Not reachable", false); };
+    a.tick = function (slide) {
+      if (!a.at || a.failed) return;
+      a.show(ageText(Math.max(0, Math.floor((Date.now() - a.at) / 1000))), slide !== false);
+    };
+    el.setAttribute("aria-label", "Time since the numbers were fetched");
+    ages.push(a);
+    return a;
+  }
+  setInterval(function () { ages.forEach(function (a) { a.tick(true); }); }, 1000);
 
   // A number that glides from where it was to where it is now.
   function glide(el, from, to, ms, fmt) {
@@ -45,6 +85,7 @@
 
   /* ---------- totals ---------- */
   var box = $("#spoken");
+  var spokenAge = ager($("#spoken-when")), boardAge = ager($("#board-when"));
   var shown = { people: 0, words: 0, minutes: 0 }, seen = false;
   function showTotals(t) {
     var to = { people: +t.people || 0, words: +t.words || 0, minutes: +t.minutes || 0 };
@@ -55,7 +96,7 @@
       shown = to;
     };
     box.hidden = false;
-    $("#spoken-when").textContent = "Updated " + clock();
+    spokenAge.stamp();
     if (seen) return go(2200);
     seen = true;
     whenSeen(box, function () { go(2800); });
@@ -88,7 +129,7 @@
   }
   function renderBoard(rows) {
     var key = JSON.stringify(rows);
-    $("#board-when").textContent = "Updated " + clock();
+    boardAge.stamp();
     if (key === last) return;
     var first = last === "";
     last = key;
@@ -100,6 +141,7 @@
       list.appendChild(empty);
       return;
     }
+    var top = Math.max.apply(null, rows.map(function (r) { return +r.words || 0; })) || 1;
     rows.forEach(function (r, i) {
       var li = document.createElement("li");
       li.className = "board-row" + (r.rank <= 3 ? " top" + r.rank : "");
@@ -107,7 +149,11 @@
       var rank = document.createElement("span"); rank.className = "board-rank"; rank.textContent = r.rank;
       var who = document.createElement("span"); who.className = "board-who";
       var name = document.createElement("span"); name.className = "board-name"; name.textContent = r.name; name.title = r.name;
-      who.appendChild(avatar(r)); who.appendChild(name);
+      var names = document.createElement("span"); names.className = "board-names";
+      var bar = document.createElement("span"); bar.className = "board-bar"; bar.setAttribute("aria-hidden", "true");
+      var fill = document.createElement("i"); fill.style.setProperty("--share", Math.max(0.03, Math.min(1, (+r.words || 0) / top)));
+      bar.appendChild(fill); names.appendChild(name); names.appendChild(bar);
+      who.appendChild(avatar(r)); who.appendChild(names);
       li.appendChild(rank); li.appendChild(who);
       li.appendChild(cell("board-num", nf(r.words)));
       li.appendChild(cell("board-num time", span(r.minutes)));
@@ -115,7 +161,7 @@
     });
   }
   function failBoard() {
-    $("#board-when").textContent = "Not reachable";
+    boardAge.fail();
     if (last === "") {
       list.textContent = "";
       var li = document.createElement("li");
