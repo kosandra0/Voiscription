@@ -26,16 +26,17 @@
   }
   // "Updated 7 s ago": counts up every second, and each change slides the old text up and the new one in from below.
   var ages = [];
-  function ageText(s) {
-    var p = function (n) { return (n < 10 ? "0" : "") + n; };
-    return p(Math.floor(s / 3600)) + ":" + p(Math.floor(s / 60) % 60) + ":" + p(s % 60);
+  // The current time of the visitor's country, 24-hour, as it runs: 01:44:12.
+  function ageText() {
+    var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
   }
   function ager(el) {
     var a = { el: el, at: 0, shown: "", failed: false };
     el.textContent = "";
     var pre = document.createElement("span"); pre.textContent = "Updated ";
     var val = document.createElement("span"); val.className = "age-val";
-    var post = document.createElement("span"); post.textContent = " ago";
+    var post = document.createElement("span"); post.textContent = "";
     a.pre = pre; a.post = post; a.val = val;
     el.appendChild(pre); el.appendChild(val); el.appendChild(post);
     a.slots = [];
@@ -63,13 +64,13 @@
       }
       a.shown = text;
     };
-    a.stamp = function () { a.at = Date.now(); a.failed = false; pre.hidden = post.hidden = false; a.tick(false); };
-    a.fail = function () { a.failed = true; pre.hidden = post.hidden = true; val.textContent = "Not reachable"; a.slots = []; a.shown = ""; };
+    a.stamp = function () { a.at = Date.now(); a.failed = false; pre.hidden = false; a.tick(false); };
+    a.fail = function () { a.failed = true; pre.hidden = true; val.textContent = "Not reachable"; a.slots = []; a.shown = ""; };
     a.tick = function (slide) {
       if (!a.at || a.failed) return;
-      a.show(ageText(Math.max(0, Math.floor((Date.now() - a.at) / 1000))), slide !== false);
+      a.show(ageText(), slide !== false);
     };
-    el.setAttribute("aria-label", "Time since the numbers were fetched");
+    el.setAttribute("aria-label", "Time of the last update");
     ages.push(a);
     return a;
   }
