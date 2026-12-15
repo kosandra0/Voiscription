@@ -70,6 +70,38 @@ pub fn too_quiet(pcm: &[u8]) -> bool {
     rms < 60.0 && peak < 1200
 }
 
+/// Words after a time that show a four-digit number is a time of day.
+const AFTER_TIME: [&str; 14] =
+    ["ist", "utc", "gmt", "est", "pst", "cst", "hours", "hrs", "hr", "am", "pm", "a.m", "p.m", "o'clock"];
+
+/// "0204 IST" -> "02:04 IST", "the time is 0930" -> "the time is 09:30". Only a four-digit number that is a possible time
+/// (00:00 to 23:59) and has a sign that it is one: a time zone, "hours", am/pm after it, or the word "time" just before it.
+/// Years (1930), codes and amounts are left alone.
+pub fn colon_times(text: &str) -> String {
+    let words: Vec<&str> = text.split(' ').collect();
+    let plain = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    for (i, w) in words.iter().enumerate() {
+        let core = w.trim_end_matches(['.', ',', ';', '!', '?']);
+        let tail = &w[core.len()..];
+        let digits: Vec<u32> = core.chars().filter_map(|c| c.to_digit(10)).collect();
+        let is_time = core.len() == 4
+            && digits.len() == 4
+            && core.is_ascii()
+            && digits[0] * 10 + digits[1] <= 23
+            && digits[2] * 10 + digits[3] <= 59;
+        let marked = is_time
+            && (words.get(i + 1).is_some_and(|n| AFTER_TIME.contains(&plain(n).as_str()))
+                || words[i.saturating_sub(3)..i].iter().any(|p| plain(p) == "time"));
+        if marked {
+            out.push(format!("{}:{}{}", &core[..2], &core[2..], tail));
+        } else {
+            out.push((*w).to_string());
+        }
+    }
+    out.join(" ")
+}
+
 fn norm(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|w| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>())
@@ -136,6 +168,25 @@ mod tests {
             "",
         ] {
             assert!(!leaks_reasoning(speech), "{speech}");
+        }
+    }
+
+    #[test]
+    fn a_spoken_time_gets_its_colon() {
+        assert_eq!(colon_times("The current time is 0204 IST."), "The current time is 02:04 IST.");
+        assert_eq!(colon_times("It is 1730 hours, so go."), "It is 17:30 hours, so go.");
+        assert_eq!(colon_times("The time is 0930."), "The time is 09:30.");
+        assert_eq!(colon_times("Meet at 0815 am"), "Meet at 08:15 am");
+        // Years, codes and times that already have a colon stay as they are.
+        for same in [
+            "In 1930 we moved.",
+            "My code is 0204 today",
+            "Pay 2000 rupees",
+            "At 02:04 IST",
+            "It was 2460 IST",
+            "The time is 2574",
+        ] {
+            assert_eq!(colon_times(same), same);
         }
     }
 

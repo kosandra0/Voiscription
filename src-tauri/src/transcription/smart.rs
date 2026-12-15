@@ -95,6 +95,13 @@ where the voice rests. Never add words, emojis or descriptions for a feeling.\n"
 
 /// A laugh is a sound people want typed, and it repeats: it must not be mistaken for a stutter, nor for a "description of a
 /// feeling".
+/// What a reader expects things to look like, said as people say them.
+const WRITTEN_FORM: &str = "\
+- Write what the speaker means the way it is normally written, not letter by letter as it sounds: a time with a colon and the \
+24-hour clock when they gave one (\"zero two zero four\" or 0204 IST -> 02:04 IST; \"half past five p m\" -> 5:30 PM), dates, \
+version numbers (\"version one point ten point zero\" -> version 1.10.0, v1.0), percentages, money, units, phone numbers, web \
+and email addresses, file names and keyboard shortcuts. Only the form changes, never the facts or the words around them.\n";
+
 const LAUGHTER: &str = "\
 - A laugh stays, exactly as it is written: ha ha ha, haha, hehe, hee hee, ho ho (हा हा हा, हे हे in Devanagari), however \
 often it repeats. It is not a stutter or a repeated word, so it is never removed, shortened, translated or put in \
@@ -183,7 +190,7 @@ impl Style {
 
     /// What can be done on this PC: the user's fixed replacements, and Indian scripts in English letters.
     pub fn on_this_pc(&self, text: &str) -> String {
-        let text = language::english_again(&self.learned.apply(text));
+        let text = super::guard::colon_times(&language::english_again(&self.learned.apply(text)));
         if self.latin {
             romanise(&text)
         } else {
@@ -274,6 +281,9 @@ impl Style {
                      simple words where they used simple words. If the sentence is already correct, do not reword it.\n",
                 );
             }
+        }
+        if self.level != Level::Keep {
+            s.push_str(WRITTEN_FORM);
         }
         s.push_str(FEELING);
         s.push_str(LAUGHTER);

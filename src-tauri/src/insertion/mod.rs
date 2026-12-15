@@ -313,7 +313,9 @@ mod win {
 
     pub fn send_units(units: &[Unit], slow: bool) -> AppResult<()> {
         // A few characters at a time, with time between them, for apps that drop what comes too fast.
-        let (chunk_len, pause) = if slow { (2, 22) } else { (64, 4) };
+        // Roblox reads the keyboard once per frame, so a key that goes down and up inside one frame can be lost: in slow
+        // mode every key is held for about a frame (18 ms) before it is released.
+        let (chunk_len, pause) = if slow { (1, 14) } else { (64, 4) };
         for chunk in units.chunks(chunk_len) {
             let mut inputs = Vec::with_capacity(chunk.len() * 2);
             for u in chunk {
@@ -332,12 +334,19 @@ mod win {
                     }
                 }
             }
-            // SAFETY: `inputs` is a valid array of INPUT structures of the stated size.
-            let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
-            if sent as usize != inputs.len() {
-                return Err(AppError::Insertion(
-                    "Windows blocked the typed input (the target app may be running as administrator).".into(),
-                ));
+            // One call for the whole batch, or in slow mode one call for the press and one for the release.
+            let parts: Vec<&[INPUT]> = if slow { inputs.chunks(1).collect() } else { vec![&inputs[..]] };
+            for (n, part) in parts.iter().enumerate() {
+                // SAFETY: `part` is a valid array of INPUT structures of the stated size.
+                let sent = unsafe { SendInput(part.len() as u32, part.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+                if sent as usize != part.len() {
+                    return Err(AppError::Insertion(
+                        "Windows blocked the typed input (the target app may be running as administrator).".into(),
+                    ));
+                }
+                if slow && n + 1 < parts.len() {
+                    std::thread::sleep(std::time::Duration::from_millis(18));
+                }
             }
             std::thread::sleep(std::time::Duration::from_millis(pause));
         }
