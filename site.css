@@ -428,8 +428,9 @@ html { scrollbar-width: thin; scrollbar-color: #7d2450 #170d16; }
 .board-row.top1 .board-name::after { content: " \1F451"; font-size: 0.9em; }
 /* "Updated 7 s ago": the seconds slide */
 .age { display: inline-flex; gap: 0; white-space: pre; font-variant-numeric: tabular-nums; }
-.age-val { display: inline-grid; overflow: hidden; vertical-align: bottom; }
-.age-val > span { grid-area: 1 / 1; }
+.age-val { display: inline-flex; vertical-align: bottom; }
+.age-ch { display: inline-grid; overflow: hidden; vertical-align: bottom; }
+.age-ch > span { grid-area: 1 / 1; }
 .age-in { animation: ageIn 0.45s var(--ease) both; }
 .age-out { animation: ageOut 0.45s var(--ease) both; }
 @keyframes ageIn { from { transform: translateY(100%); opacity: 0; } }

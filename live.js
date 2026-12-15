@@ -27,35 +27,44 @@
   // "Updated 7 s ago": counts up every second, and each change slides the old text up and the new one in from below.
   var ages = [];
   function ageText(s) {
-    if (s < 60) return s + " s";
-    var m = Math.floor(s / 60), r = s % 60;
-    if (m < 60) return m + " min " + (r < 10 ? "0" : "") + r + " s";
-    return Math.floor(m / 60) + " h " + (m % 60 < 10 ? "0" : "") + (m % 60) + " min";
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return p(Math.floor(s / 3600)) + ":" + p(Math.floor(s / 60) % 60) + ":" + p(s % 60);
   }
   function ager(el) {
-    var a = { el: el, at: 0, shown: "", node: null, failed: false };
+    var a = { el: el, at: 0, shown: "", failed: false };
     el.textContent = "";
     var pre = document.createElement("span"); pre.textContent = "Updated ";
     var val = document.createElement("span"); val.className = "age-val";
     var post = document.createElement("span"); post.textContent = " ago";
     a.pre = pre; a.post = post; a.val = val;
     el.appendChild(pre); el.appendChild(val); el.appendChild(post);
+    a.slots = [];
+    // Only the characters that changed slide: the old one goes up, the new one comes in from below.
     a.show = function (text, slide) {
       if (text === a.shown) return;
-      var fresh = document.createElement("span"); fresh.className = "age-in"; fresh.textContent = text;
-      var old = a.node;
-      if (old && slide && !reduced) {
-        old.className = "age-out";
-        val.appendChild(fresh);
-        setTimeout(function () { if (old.parentNode) old.parentNode.removeChild(old); }, 520);
-      } else {
-        val.textContent = "";
-        val.appendChild(fresh);
+      var same = a.shown.length === text.length;
+      if (!same) { val.textContent = ""; a.slots = []; }
+      for (var k = 0; k < text.length; k++) {
+        var ch = text.charAt(k), slot = a.slots[k];
+        if (!slot) {
+          slot = document.createElement("span"); slot.className = "age-ch";
+          slot.appendChild(document.createElement("span")).className = "age-in";
+          slot.firstChild.textContent = ch;
+          val.appendChild(slot); a.slots[k] = slot; continue;
+        }
+        if (slot.lastChild.textContent === ch) continue;
+        var fresh = document.createElement("span"), old = slot.lastChild;
+        fresh.textContent = ch;
+        if (slide && !reduced) {
+          fresh.className = "age-in"; old.className = "age-out";
+          slot.appendChild(fresh);
+          (function (o) { setTimeout(function () { if (o.parentNode) o.parentNode.removeChild(o); }, 520); })(old);
+        } else { slot.textContent = ""; slot.appendChild(fresh); }
       }
-      a.node = fresh; a.shown = text;
+      a.shown = text;
     };
     a.stamp = function () { a.at = Date.now(); a.failed = false; pre.hidden = post.hidden = false; a.tick(false); };
-    a.fail = function () { a.failed = true; pre.hidden = post.hidden = true; a.show("Not reachable", false); };
+    a.fail = function () { a.failed = true; pre.hidden = post.hidden = true; val.textContent = "Not reachable"; a.slots = []; a.shown = ""; };
     a.tick = function (slide) {
       if (!a.at || a.failed) return;
       a.show(ageText(Math.max(0, Math.floor((Date.now() - a.at) / 1000))), slide !== false);
