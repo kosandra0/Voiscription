@@ -1,6 +1,7 @@
 // A floating bar while voice typing or a recording runs, on every page except its own.
 import { useEffect, useRef, useState } from "react";
-import { Pause, Play, Square, AudioLines } from "lucide-react";
+import { AudioLines } from "lucide-react";
+import { Pause, Play, Stop as Square } from "./Icon";
 import { api, errorMessage } from "../lib/tauri";
 import { useStore } from "../store";
 

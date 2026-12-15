@@ -1,5 +1,5 @@
 // Notifications, help and the account, at the top right of the dashboard.
-import { Bell, CircleHelp } from "lucide-react";
+import { Icon } from "./Icon";
 import { useStore } from "../store";
 import { Avatar } from "./Avatar";
 
@@ -10,11 +10,11 @@ export function HeaderTools() {
   return (
     <div className="header-tools">
       <button type="button" className="round-btn" aria-label={update?.available ? "A new version is available" : "Update log"} title={update?.available ? "A new version is available" : "Update log"} onClick={() => go("updates")}>
-        <Bell size={18} aria-hidden />
+        <Icon id="notifications" size={18} />
         {update?.available && <span className="round-dot" aria-hidden />}
       </button>
       <button type="button" className="round-btn" aria-label="Guide" title="Guide" onClick={() => go("guide")}>
-        <CircleHelp size={18} aria-hidden />
+        <Icon id="help" size={18} />
       </button>
       <button type="button" className="avatar" aria-label="Account" title={name ? `${name} · Account Management` : "Account Management"} onClick={() => go("cloud")}>
         <Avatar />

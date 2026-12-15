@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AudioLines, Mic, Play, RefreshCw, Square } from "lucide-react";
+import { AudioLines, Mic, RefreshCw } from "lucide-react";
+import { Play, Stop as Square } from "../components/Icon";
 import { api, errorMessage, type AppSettings, type FfmpegStatus, type NoisePreview, type Theme, type TitleBar } from "../lib/tauri";
 import { useInputDevices } from "../lib/devices";
 import { ACCENTS, THEMES } from "../lib/themes";

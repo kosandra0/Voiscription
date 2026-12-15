@@ -1,6 +1,6 @@
-import { Copy, ExternalLink } from "lucide-react";
+import { Copy, ExternalLink } from "../components/Icon";
 import { AnimatedLogo } from "../components/AnimatedLogo";
-import { BrandLogo, type Brand } from "../components/BrandLogo";
+import { SocialIcon, type Brand } from "../components/SocialIcon";
 import { Button, Card, PageHeader } from "../components/ui";
 import { RELEASES } from "../lib/changelog";
 import { api, errorMessage } from "../lib/tauri";
@@ -56,7 +56,7 @@ export default function About() {
           {ACCOUNTS.map((a) => (
             <li key={a.brand}>
               <button type="button" className="account" onClick={() => open(a.brand)} aria-label={`${a.name}: ${a.account} (opens your browser)`}>
-                <BrandLogo brand={a.brand} />
+                <SocialIcon brand={a.brand} />
                 <span>
                   <strong>{a.name}</strong>
                   <span className="muted">{a.account}</span>
@@ -67,7 +67,7 @@ export default function About() {
           ))}
           <li>
             <button type="button" className="account" title="Discord has no address for a profile. Add this name as a friend." aria-label={`Discord: copy the username ${DISCORD}`} onClick={() => api.copyText(DISCORD).then(() => toast("success", "Discord username copied"), (e) => toast("error", errorMessage(e)))}>
-              <BrandLogo brand="discord" />
+              <SocialIcon brand="discord" />
               <span>
                 <strong>Discord</strong>
                 <span className="muted">

@@ -1,0 +1,170 @@
+//! Protection against text that nobody said.
+//!
+//! A model that is given silence, or sound it cannot make sense of, can answer with its own notes ("*   *Self-Correction:* …",
+//! "Step 3: …") instead of words. Another source of unwanted text is a provider that sends the last minutes of a talk again.
+//! Nothing here sends or logs any text; the checks are pure and unit-tested.
+
+/// Words that only appear in a model's working notes. They count only together with a markup mark such as `*` or a colon.
+const NOTES: [&str; 9] = [
+    "self-correction",
+    "self correction",
+    "identify the problem",
+    "the prompt asks",
+    "the user wants",
+    "the user is asking",
+    "previous response",
+    "i need to condense",
+    "check for \"",
+];
+
+/// Whether `text` is a model's own notes (markdown bullets, "Step 3:", maths markup) and not what somebody said.
+pub fn leaks_reasoning(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return false;
+    }
+    // No speech recogniser writes an asterisk or LaTeX; models writing their notes do.
+    let marked = t.starts_with('*')
+        || t.contains("**")
+        || t.contains(":*")
+        || t.contains("*   ")
+        || t.contains("\\%")
+        || t.contains("\\(")
+        || (t.contains('$') && t.contains('\\'));
+    if marked {
+        return true;
+    }
+    let lower = t.to_lowercase();
+    if lower.contains("self-correction:") || lower.contains("self correction:") {
+        return true;
+    }
+    // "Step 1:", "Step 12:" at the start of a sentence.
+    let bytes = lower.as_bytes();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("step ") {
+        let i = from + at + 5;
+        let digits = bytes[i.min(bytes.len())..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 && bytes.get(i + digits) == Some(&b':') {
+            return true;
+        }
+        from = i;
+    }
+    NOTES.iter().filter(|n| lower.contains(*n)).count() >= 2
+}
+
+/// Whether PCM16 little-endian `pcm` is too quiet to hold speech (room noise only). Such sound is never sent to a model.
+pub fn too_quiet(pcm: &[u8]) -> bool {
+    let mut sum = 0f64;
+    let mut peak = 0i32;
+    let mut n = 0u64;
+    for s in pcm.chunks_exact(2) {
+        let v = i16::from_le_bytes([s[0], s[1]]) as i32;
+        sum += (v as f64) * (v as f64);
+        peak = peak.max(v.abs());
+        n += 1;
+    }
+    if n == 0 {
+        return true;
+    }
+    let rms = (sum / n as f64).sqrt();
+    rms < 60.0 && peak < 1200
+}
+
+fn norm(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// How many words of `text` are a repetition of what was typed just before (`typed`, its last part). `text` is repeated when
+/// it is contained in the recent words (four words or more), or begins with a stretch of them (eight words or more); a single
+/// word is repeated only when it is the last word again.
+///
+/// Returns the number of leading words of `text` to leave out, in `text`'s own word count (`text.split_whitespace()`).
+pub fn repeated_words(typed: &str, text: &str) -> usize {
+    let new: Vec<&str> = text.split_whitespace().collect();
+    let key = norm(text);
+    if key.is_empty() || key.len() != new.len() {
+        return 0;
+    }
+    let recent_all = norm(typed);
+    // A short phrase is a repetition only when it came right after itself; a long text can come from far back.
+    let reach = if key.len() < 8 { 40 } else { 600 };
+    let recent = &recent_all[recent_all.len().saturating_sub(reach)..];
+    if key.len() == 1 {
+        let long = key[0].chars().count() >= 4;
+        return usize::from(long && recent.last() == Some(&key[0]));
+    }
+    // The whole text again, anywhere in the recent words.
+    if key.len() >= 4 && recent.windows(key.len()).any(|w| w == key.as_slice()) {
+        return key.len();
+    }
+    // The beginning of the text again, and then new words.
+    let mut best = 0;
+    for k in (8..key.len()).rev() {
+        if recent.windows(k).any(|w| w == &key[..k]) {
+            best = k;
+            break;
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_models_notes_are_not_speech() {
+        for notes in [
+            "*   *Self-Correction:* The prompt asks for \"the number of ways to choose 3 distinct integers\".",
+            "*   *Conclusion:* The *   * Yeh kya kar raha hai?",
+            "*   *Step 1: Identify the problem:* The user wants to know the best way to get from the airport.",
+            "*Step 3: Check for \"100%\":* *   $100\\% = 1.00",
+            "Step 2: add the numbers",
+            "Self-Correction: I need to condense it.",
+        ] {
+            assert!(leaks_reasoning(notes), "{notes}");
+        }
+        for speech in [
+            "This is Musafir the developer. I'm testing Voiscription version 1.9.3.",
+            "The user wants a faster app, so we made it faster.",
+            "Step by step, we went home.",
+            "मैं कल बाज़ार गया था।",
+            "Yeh kya kar raha hai?",
+            "",
+        ] {
+            assert!(!leaks_reasoning(speech), "{speech}");
+        }
+    }
+
+    #[test]
+    fn room_noise_is_not_sent_to_a_model() {
+        let silence = vec![0u8; 32_000];
+        assert!(too_quiet(&silence));
+        let hiss: Vec<u8> = (0..16_000).flat_map(|i| (((i % 7) as i16 - 3) * 8).to_le_bytes()).collect();
+        assert!(too_quiet(&hiss));
+        let voice: Vec<u8> = (0..16_000).flat_map(|i| (((i % 40) as i16 - 20) * 150).to_le_bytes()).collect();
+        assert!(!too_quiet(&voice));
+        assert!(too_quiet(&[]));
+    }
+
+    #[test]
+    fn words_that_were_typed_a_moment_ago_are_not_typed_again() {
+        let typed = "so today we looked at the new design and then we talked about the plan for next week";
+        // The same words again.
+        assert_eq!(repeated_words(typed, "We talked about the plan for next week."), 8);
+        // Not a repetition: new words, and a short phrase that was said again on purpose.
+        assert_eq!(repeated_words(typed, "Next we will build it."), 0);
+        assert_eq!(repeated_words(typed, "the plan"), 0);
+        // The start of a long text is the old text, the end is new.
+        let again = "so today we looked at the new design and then we talked about the plan for next week and more";
+        assert_eq!(repeated_words(typed, again), 18);
+        // One word twice at the end ("process. process.").
+        assert_eq!(repeated_words("testing the transcription process.", "process."), 1);
+        assert_eq!(repeated_words("testing the transcription process.", "done."), 0);
+        assert_eq!(repeated_words("it is so so", "so"), 0, "short words are said twice on purpose");
+        assert_eq!(repeated_words("", "Hello there everyone."), 0);
+    }
+}

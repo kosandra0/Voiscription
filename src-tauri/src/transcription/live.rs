@@ -24,6 +24,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::early;
 use super::gemini::GeminiLive;
+use super::guard;
 use super::hearing::{self, Ear, Hearing};
 use super::local::{self, LocalLive};
 use super::openai::OpenAiLive;
@@ -769,7 +770,7 @@ impl Transcript {
     /// Records a partial revision. A partial that arrives after its item is final is ignored (returns false):
     /// it must not reappear in the preview or keep the session waiting for a final that already came.
     fn on_partial(&mut self, item_id: String, text: String) -> bool {
-        if self.finals.contains_key(&item_id) {
+        if self.finals.contains_key(&item_id) || guard::leaks_reasoning(&text) {
             return false;
         }
         self.partials.insert(item_id, text);
@@ -816,8 +817,34 @@ impl Transcript {
         self.finals_received += 1;
         self.partials.remove(&item_id);
         self.on_committed(item_id.clone());
+        let text = self.without_repeats(text);
         self.finals.insert(item_id, text);
         true
+    }
+
+    /// Leaves out what a provider sent that was already typed: a model's own notes, and words of the last minutes that come
+    /// again after a reconnect or together with the final text of a phrase that was used early. Nothing else is changed.
+    fn without_repeats(&self, text: String) -> String {
+        if guard::leaks_reasoning(&text) {
+            tracing::info!("text that nobody said (a model's notes) was left out");
+            return String::new();
+        }
+        let tail: String = {
+            let all: Vec<char> = self.full_text.chars().collect();
+            all[all.len().saturating_sub(4000)..].iter().collect()
+        };
+        let skip = guard::repeated_words(&tail, &text);
+        if skip == 0 {
+            return text;
+        }
+        tracing::info!("{skip} word(s) that were typed a moment ago came again and were left out");
+        // Words are cut by their position: the text keeps its own spacing and punctuation.
+        let mut rest = text.as_str();
+        for _ in 0..skip {
+            rest = rest.trim_start();
+            rest = rest.trim_start_matches(|c: char| !c.is_whitespace());
+        }
+        rest.trim().to_string()
     }
 
     /// Waits until the oldest phrase has been formatted; pending forever when there is nothing to wait for.

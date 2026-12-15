@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AudioLines, BookOpenText, BookText, ChartColumn, Check, ChevronDown, Cloud, FileAudio, History, Info, KeyRound, Mic, Settings, Sparkles, X, type LucideIcon } from "lucide-react";
-import { useStore, type Page } from "../store";
+import { Check, ChevronDown, X } from "lucide-react";
+import { Icon, PAGE_ICON } from "./Icon";
+import { useStore } from "../store";
 import { levelToUnit } from "../lib/formatting";
 import { prettyShortcut } from "../lib/shortcut";
 
@@ -61,21 +62,14 @@ export function Card({
   );
 }
 
-const PAGE_ICONS: Partial<Record<Page, LucideIcon>> = {
-  voice: Mic, studio: AudioLines, files: FileAudio, library: BookText, enhance: Sparkles, statistics: ChartColumn,
-  cloud: Cloud, providers: KeyRound, settings: Settings, guide: BookOpenText, updates: History, about: Info,
-};
-
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
-  const Icon = PAGE_ICONS[useStore((s) => s.page)];
+  const page = useStore((s) => s.page);
   return (
     <header className="page-head">
       <div className="page-title">
-        {Icon && (
-          <span className="page-icon" aria-hidden>
-            <Icon size={22} />
-          </span>
-        )}
+        <span className="page-icon" aria-hidden>
+          <Icon id={PAGE_ICON[page]} size={22} />
+        </span>
         <div>
           <h1>{title}</h1>
           {subtitle && <p className="muted">{subtitle}</p>}

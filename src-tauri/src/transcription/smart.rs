@@ -353,7 +353,10 @@ impl Style {
     fn accept(&self, raw: &str, out: &str, heard: bool) -> Option<String> {
         let out = out.replace("<phrase>", "").replace("</phrase>", "");
         let out = out.trim();
-        if out.is_empty() || (out.contains('<') && !raw.contains('<')) {
+        if out.is_empty()
+            || (out.contains('<') && !raw.contains('<'))
+            || (super::guard::leaks_reasoning(out) && !super::guard::leaks_reasoning(raw))
+        {
             return None;
         }
         let (a, b) = (length(raw), length(out));
@@ -662,7 +665,10 @@ impl Formatter {
         }
         let sound = sound
             .filter(|(pcm, rate)| {
-                !self.listen.is_empty() && !pcm.is_empty() && pcm.len() <= *rate as usize * 2 * MAX_SOUND_SECS
+                !self.listen.is_empty()
+                    && !pcm.is_empty()
+                    && pcm.len() <= *rate as usize * 2 * MAX_SOUND_SECS
+                    && !super::guard::too_quiet(pcm)
             })
             .map(|(pcm, rate)| crate::audio::wav::wav_bytes(&pcm, rate));
         // Every model is at its limit or too slow at the moment: do not keep the speaker waiting.
@@ -701,9 +707,6 @@ impl Formatter {
             let user = message_with(&before, &phrase, &other);
             let missed = |why: &str| {
                 tracing::info!("text step: {why}, kept the recognised words");
-                if translating {
-                    notice(&app, "warning", "A phrase could not be translated, so it was typed as you said it.");
-                }
                 None
             };
             let ask = |way: Way| {
@@ -768,6 +771,25 @@ impl Formatter {
                     }
                 }
                 Err(_) => missed("it took too long"),
+            };
+            // The chosen language is the point of a translation: before the words are typed as they were said, the text
+            // models are asked once more, without sound, with their own time.
+            let written = match written {
+                None if translating && !off.load(Ordering::Relaxed) => {
+                    let again = tokio::time::timeout(LONGEST_TRANSLATION, model.ask(&system, &user)).await;
+                    let again = again.ok().and_then(Result::ok).and_then(|out| {
+                        let (out, goes_on) = split_mark(&out);
+                        let text = style.accept(&phrase, &out, false).or_else(|| style.accept(&other, &out, false))?;
+                        Some(Written { text, goes_on })
+                    });
+                    if again.is_none() {
+                        notice(&app, "warning", "A phrase could not be translated, so it was typed as you said it.");
+                    } else {
+                        tracing::info!("text step: translated on the second try");
+                    }
+                    again
+                }
+                written => written,
             };
             written.or(as_heard)
         });

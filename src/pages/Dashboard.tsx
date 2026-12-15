@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AudioLines, BookText, ChevronRight, Clock3, FileAudio, FileText, Gauge, KeyRound, Mic, Sparkles, TriangleAlert, Zap } from "lucide-react";
+import { Gauge, KeyRound, Sparkles, TriangleAlert } from "lucide-react";
+import { ChevronRight, Icon, type IconId } from "../components/Icon";
 import { HeaderTools } from "../components/HeaderTools";
 import { api, errorMessage, type TranscriptSummary, type UsageSummary } from "../lib/tauri";
 import { formatDate, formatDuration, formatSpan, providerName, SOURCE_LABELS } from "../lib/formatting";
@@ -56,10 +57,10 @@ export default function Dashboard() {
     }
   };
 
-  const services: Array<{ name: string; provider: string; model: string; state: ReturnType<typeof taskState> }> = [
-    { name: "Voice typing", provider: settings.ai.liveProvider, model: modelFor(settings.ai, settings.ai.liveProvider, "live"), state: live },
-    { name: "File transcription", provider: settings.ai.fileProvider, model: modelFor(settings.ai, settings.ai.fileProvider, "file"), state: file },
-    { name: "Text enhancement", provider: settings.ai.enhanceProvider, model: modelFor(settings.ai, settings.ai.enhanceProvider, "text"), state: enhance },
+  const services: Array<{ icon: IconId; name: string; provider: string; model: string; state: ReturnType<typeof taskState> }> = [
+    { icon: "service-voice", name: "Voice typing", provider: settings.ai.liveProvider, model: modelFor(settings.ai, settings.ai.liveProvider, "live"), state: live },
+    { icon: "service-file", name: "File transcription", provider: settings.ai.fileProvider, model: modelFor(settings.ai, settings.ai.fileProvider, "file"), state: file },
+    { icon: "service-enhancement", name: "Text enhancement", provider: settings.ai.enhanceProvider, model: modelFor(settings.ai, settings.ai.enhanceProvider, "text"), state: enhance },
   ];
 
   return (
@@ -82,19 +83,19 @@ export default function Dashboard() {
       )}
       <div className="stat-strip" role="group" aria-label="The last 7 days">
         <div className="stat">
-          <span className="stat-icon"><AudioLines size={20} aria-hidden /></span>
+          <span className="stat-icon"><Icon id="stat-words" size={22} /></span>
           <div><strong>{(week?.words ?? 0).toLocaleString()}</strong><span>Words transcribed</span></div>
         </div>
         <div className="stat">
-          <span className="stat-icon"><Clock3 size={20} aria-hidden /></span>
+          <span className="stat-icon"><Icon id="stat-time" size={22} /></span>
           <div><strong>{formatSpan(week?.ms ?? 0)}</strong><span>Total time</span></div>
         </div>
         <div className="stat">
-          <span className="stat-icon"><FileText size={20} aria-hidden /></span>
+          <span className="stat-icon"><Icon id="stat-transcripts" size={22} /></span>
           <div><strong>{(week?.sessions ?? 0).toLocaleString()}</strong><span>Transcripts</span></div>
         </div>
         <div className="stat">
-          <span className="stat-icon"><Zap size={20} aria-hidden /></span>
+          <span className="stat-icon"><Icon id="stat-days" size={22} /></span>
           <div><strong>{week?.activeDays ?? 0}</strong><span>Days active</span></div>
         </div>
         <button type="button" className="stat-bars" aria-label="See statistics" title="See statistics" onClick={() => go("statistics")}>
@@ -167,7 +168,7 @@ export default function Dashboard() {
         <Card className="tile">
           <div className="row nowrap">
             <span className="tile-icon" aria-hidden>
-              <Mic size={18} />
+              <Icon id="dashboard-voice-typing" size={22} />
             </span>
             <h2>Voice typing</h2>
           </div>
@@ -187,7 +188,7 @@ export default function Dashboard() {
         <Card className="tile">
           <div className="row nowrap">
             <span className="tile-icon" aria-hidden>
-              <AudioLines size={18} />
+              <Icon id="dashboard-record-audio" size={22} />
             </span>
             <h2>Record audio</h2>
           </div>
@@ -199,7 +200,7 @@ export default function Dashboard() {
         <Card className="tile">
           <div className="row nowrap">
             <span className="tile-icon" aria-hidden>
-              <FileAudio size={18} />
+              <Icon id="dashboard-transcribe-files" size={22} />
             </span>
             <h2>Transcribe files</h2>
           </div>
@@ -212,7 +213,8 @@ export default function Dashboard() {
           <div className="grid-3">
             {services.map((s) => (
               <div key={s.name} className="row nowrap" style={{ justifyContent: "space-between" }}>
-                <div className="stack" style={{ gap: 0, minWidth: 0 }}>
+                <span className="service-icon" aria-hidden><Icon id={s.icon} size={22} /></span>
+                <div className="stack" style={{ gap: 0, minWidth: 0, flex: 1 }}>
                   <span>{s.name}</span>
                   <span className="hint wrap-any" style={{ marginTop: 0 }}>
                     {s.provider ? providerName(s.provider) : "No provider chosen"}
@@ -231,7 +233,7 @@ export default function Dashboard() {
             Loading…
           </p>
         ) : recent.length === 0 ? (
-          <Empty icon={<BookText size={22} />} title="Nothing here yet">
+          <Empty icon={<Icon id="library" size={22} />} title="Nothing here yet">
             Transcripts from voice typing, recordings and files appear here.
           </Empty>
         ) : (
@@ -246,7 +248,7 @@ export default function Dashboard() {
                 onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go("library", t.id))}
               >
                 <span className="doc-icon" aria-hidden>
-                  <FileText size={20} />
+                  <Icon id="recent-transcript" size={20} />
                 </span>
                 <div className="list-main">
                   <span className="list-title">{t.title}</span>

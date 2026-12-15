@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, RefreshCw, Search } from "lucide-react";
+import { Check, RefreshCw } from "lucide-react";
+import { Search } from "./Icon";
 import type { ModelUse, ProviderId, RegistryProvider } from "../lib/tauri";
 import { api, errorMessage } from "../lib/tauri";
 import { buildModels, CAPABILITY_LABELS, isStale, MODEL_PRICING_LABELS, searchModels, STREAMING_LABELS } from "../lib/catalogue";

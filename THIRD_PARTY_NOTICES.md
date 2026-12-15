@@ -15,6 +15,11 @@ These files are **not** part of the installer. Voiscription downloads them from 
 - **Vosk 0.3.45** (Windows 64-bit library and the MinGW runtime libraries shipped with it), Alpha Cephei Inc., Apache License 2.0: https://github.com/alphacep/vosk-api. The GCC runtime libraries are under the GPL with the GCC Runtime Library Exception.
 - **Models** (28), Apache License 2.0 unless noted, as stated on https://alphacephei.com/vosk/models: `vosk-model-small-ar-tn-0.1-linto`, `vosk-model-small-ca-0.4`, `vosk-model-small-cn-0.22`, `vosk-model-small-cs-0.4-rhasspy` (MIT), `vosk-model-small-de-0.15`, `vosk-model-small-en-in-0.4`, `vosk-model-small-en-us-0.15`, `vosk-model-small-eo-0.42`, `vosk-model-small-es-0.42`, `vosk-model-small-fa-0.42`, `vosk-model-small-fr-0.22`, `vosk-model-small-gu-0.42`, `vosk-model-small-hi-0.22`, `vosk-model-small-it-0.22`, `vosk-model-small-ja-0.22`, `vosk-model-small-ka-0.42`, `vosk-model-small-ko-0.22`, `vosk-model-small-ky-0.42`, `vosk-model-small-kz-0.42`, `vosk-model-small-nl-0.22`, `vosk-model-small-pl-0.22`, `vosk-model-small-pt-0.3`, `vosk-model-small-ru-0.22`, `vosk-model-small-te-0.42`, `vosk-model-small-tg-0.22`, `vosk-model-small-tr-0.3`, `vosk-model-small-uz-0.22`, `vosk-model-small-vn-0.4`
 
+## Icons and logos
+
+- **Font Awesome Free 6.7.2 (brand icons)**: the GitHub, Instagram, Telegram and Discord marks in the About page are based on Font Awesome Free brand SVG assets. License: CC BY 4.0 (https://fontawesome.com/license/free). Attribution: Fonticons, Inc. / Font Awesome. The brand names and marks remain trademarks of GitHub, Instagram, Telegram and Discord; their use here does not imply endorsement.
+- **Voiscription icon kit**: the interface icons (menu, page headings, dashboard, controls) are original glyphs made for this project.
+
 ## Platform components
 
 - **Microsoft Edge WebView2 Runtime**: provided by Windows / Microsoft; the installer may download its bootstrapper. Licensed by Microsoft.

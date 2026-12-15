@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Sparkles } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
+import { Copy } from "../components/Icon";
 import { api, errorMessage, type Preset, type TranscriptSummary } from "../lib/tauri";
 import { providerName, wordCount } from "../lib/formatting";
 import { modelFor, taskState, usable } from "../lib/providerState";

@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
-import { Activity, Copy, Keyboard, Mic, Pause, Play, RotateCcw, ShieldCheck, Square, X } from "lucide-react";
+import { Activity, Keyboard, Mic, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { Copy, Pause, Play, Stop as Square } from "../components/Icon";
 import { api, errorMessage, type LatencyMetrics } from "../lib/tauri";
 import { useInputDevices } from "../lib/devices";
 import { providerName } from "../lib/formatting";

@@ -1,6 +1,7 @@
 // Everything about using the app, in one place. The text is in lib/guide.ts.
 import { useState, type ReactNode } from "react";
-import { ArrowRight, Search } from "lucide-react";
+import { ArrowRight } from "lucide-react";
+import { Search } from "../components/Icon";
 import { searchGuide, type Topic } from "../lib/guide";
 import { useStore } from "../store";
 import { Button, Card, Empty, Kbd, PageHeader } from "../components/ui";

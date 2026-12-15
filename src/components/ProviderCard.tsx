@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ask } from "../lib/ask";
-import { Bot, CircleUserRound, CircleAlert, CircleCheck, CircleDashed, Cloud, CloudCog, ExternalLink, HardDrive, Route, Smile, Sparkles, Waves, Zap, type LucideIcon } from "lucide-react";
+import { Bot, CircleUserRound, CircleAlert, CircleDashed, Cloud, CloudCog, HardDrive, Route, Smile, Sparkles, Waves, Zap, type LucideIcon } from "lucide-react";
+import { CheckCircle as CircleCheck, ExternalLink } from "./Icon";
 import { api, errorMessage, type AppSettings, type ModelUse, type ProviderId, type ProviderLink, type RegistryProvider } from "../lib/tauri";
 import { buildModels, CAPABILITY_LABELS, isConnected, MODEL_PRICING_LABELS, PRICING_LABELS, supports } from "../lib/catalogue";
 import { apiKeySchema } from "../lib/validation";

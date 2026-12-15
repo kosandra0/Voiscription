@@ -3,6 +3,7 @@ pub mod compat;
 pub mod early;
 pub mod enhancement;
 pub mod gemini;
+pub mod guard;
 pub mod health;
 pub mod hearing;
 pub mod hosted;

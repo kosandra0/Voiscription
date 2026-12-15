@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
-import { BookText, Copy, Download, Folder, Languages, Play, RotateCcw, Search, Sparkles, Star, Trash2, X } from "lucide-react";
+import { BookText, Download, Folder, Languages, RotateCcw, Sparkles, Star, Trash2, X } from "lucide-react";
+import { Copy, Play, Search } from "../components/Icon";
 import { AudioPlayer } from "../components/AudioPlayer";
 import { api, errorMessage, type ListFilter, type TranscriptDetail, type TranscriptSummary } from "../lib/tauri";
 import { exportFileName, findMatches, formatDate, formatDuration, languageName, LATIN, providerName, SOURCE_LABELS, speakersOf, wordCount } from "../lib/formatting";

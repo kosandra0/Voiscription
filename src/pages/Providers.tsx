@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Cloud, HardDrive, Search, ShieldCheck } from "lucide-react";
+import { HardDrive, ShieldCheck } from "lucide-react";
+import { CloudIcon as Cloud, Search } from "../components/Icon";
 import type { ModelUse, RegistryProvider, TaskProvider } from "../lib/tauri";
 import { buildModels, CAPABILITY_LABELS, FILTERS, filterProviders, isConnected, supports, type Filter, type View } from "../lib/catalogue";
 import { modelFor, providerFor, taskState } from "../lib/providerState";

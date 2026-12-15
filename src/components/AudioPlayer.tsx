@@ -1,6 +1,7 @@
 // Plays a recording with controls in the colours of the theme. The browser's own player cannot be coloured.
 import { useEffect, useRef, useState } from "react";
-import { Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { Volume2, VolumeX } from "lucide-react";
+import { Pause, Play } from "./Icon";
 import { formatDuration } from "../lib/formatting";
 import { Range } from "./ui";
 

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { CircleCheck, CircleX, FileAudio, RotateCcw, TriangleAlert, Upload, X } from "lucide-react";
+import { CircleX, FileAudio, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { CheckCircle as CircleCheck, Upload } from "../components/Icon";
 import { api, errorMessage, type FfmpegStatus, type JobInfo } from "../lib/tauri";
 import { formatDuration, jobEstimate, providerName } from "../lib/formatting";
 import { modelFor, taskState, usable, writerOf } from "../lib/providerState";

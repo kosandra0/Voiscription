@@ -1,27 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  AudioLines,
-  ChartColumn,
-  Cloud as CloudIcon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  BookOpenText,
-  BookText,
-  FileAudio,
-  History,
-  KeyRound,
-  LayoutDashboard,
-  Mic,
-  Settings as SettingsIcon,
-  Sparkles,
-  X,
-  CircleDot,
-  CircleCheck,
-  CircleAlert,
-  Info,
-  TriangleAlert,
-  WifiOff,
-} from "lucide-react";
+import { CircleDot, CircleCheck, CircleAlert, Info, TriangleAlert, WifiOff, X } from "lucide-react";
+import { Icon, PAGE_ICON } from "./components/Icon";
 import { AnimatedLogo } from "./components/AnimatedLogo";
 import type { UpdateStatus } from "./lib/cloud";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -49,21 +28,21 @@ import Guide from "./pages/Guide";
 import Welcome from "./pages/Welcome";
 import { ListeningPill } from "./components/ListeningPill";
 
-const NAV: Array<{ id: Page; label: string; icon: typeof Mic } | "sep"> = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "voice", label: "Voice Typing", icon: Mic },
-  { id: "studio", label: "Recording Studio", icon: AudioLines },
-  { id: "files", label: "Transcribe Files", icon: FileAudio },
-  { id: "library", label: "Library", icon: BookText },
-  { id: "enhance", label: "AI Enhancement", icon: Sparkles },
-  { id: "statistics", label: "Statistics", icon: ChartColumn },
+const NAV: Array<{ id: Page; label: string } | "sep"> = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "voice", label: "Voice Typing" },
+  { id: "studio", label: "Recording Studio" },
+  { id: "files", label: "Transcribe Files" },
+  { id: "library", label: "Library" },
+  { id: "enhance", label: "AI Enhancement" },
+  { id: "statistics", label: "Statistics" },
   "sep",
-  { id: "cloud", label: "Account Management", icon: CloudIcon },
-  { id: "providers", label: "AI Providers", icon: KeyRound },
-  { id: "settings", label: "Settings", icon: SettingsIcon },
-  { id: "guide", label: "Guide", icon: BookOpenText },
-  { id: "updates", label: "Update Log", icon: History },
-  { id: "about", label: "About", icon: Info },
+  { id: "cloud", label: "Account Management" },
+  { id: "providers", label: "AI Providers" },
+  { id: "settings", label: "Settings" },
+  { id: "guide", label: "Guide" },
+  { id: "updates", label: "Update Log" },
+  { id: "about", label: "About" },
 ];
 
 function useBackendEvents() {
@@ -396,7 +375,7 @@ export default function App() {
               sideBefore.current = appRef.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? -1;
               updateSettings((s) => void (s.appearance.sidebarCollapsed = !collapsed));
             }}>
-            {collapsed ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
+            <Icon id={collapsed ? "sidebar-expand" : "sidebar-collapse"} size={18} />
           </button>
         </div>
         {NAV.map((n, i) =>
@@ -404,7 +383,7 @@ export default function App() {
             <div className="nav-sep" key={i} />
           ) : (
             <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => go(n.id)}>
-              <n.icon size={18} aria-hidden />
+              <Icon id={PAGE_ICON[n.id]} size={18} />
               <span>{n.label}</span>
             </button>
           ),

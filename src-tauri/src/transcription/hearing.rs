@@ -151,7 +151,7 @@ impl Ear {
     /// Starts to listen. `None` when there is nothing to hear, or the phrase is too long.
     pub fn start(&self, before: &str, pcm: &[u8], rate: u32) -> Option<Hearing> {
         let second = rate as usize * 2;
-        if pcm.len() < second * 3 / 10 || pcm.len() > second * MAX_SECS {
+        if pcm.len() < second * 3 / 10 || pcm.len() > second * MAX_SECS || super::guard::too_quiet(pcm) {
             return None;
         }
         let sound = print_of(pcm);
@@ -213,7 +213,7 @@ fn clean(text: &str, secs: f64) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let possible = text.chars().count() as f64 <= secs * 32.0 + 12.0;
     let words = text.chars().any(char::is_alphanumeric);
-    (words && possible && !text.contains(['<', '>'])).then_some(text)
+    (words && possible && !text.contains(['<', '>']) && !super::guard::leaks_reasoning(&text)).then_some(text)
 }
 
 #[cfg(test)]

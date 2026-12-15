@@ -306,9 +306,15 @@ mod win {
         }
     }
 
-    pub fn send_units(units: &[Unit]) -> AppResult<()> {
-        const CHUNK: usize = 64;
-        for chunk in units.chunks(CHUNK) {
+    /// Whether the app is a game client that drops characters sent quickly (Roblox chat took only some of them).
+    pub fn needs_slow_typing(t: WindowTarget) -> bool {
+        app_name(t).is_some_and(|n| n.to_lowercase().contains("roblox"))
+    }
+
+    pub fn send_units(units: &[Unit], slow: bool) -> AppResult<()> {
+        // A few characters at a time, with time between them, for apps that drop what comes too fast.
+        let (chunk_len, pause) = if slow { (2, 22) } else { (64, 4) };
+        for chunk in units.chunks(chunk_len) {
             let mut inputs = Vec::with_capacity(chunk.len() * 2);
             for u in chunk {
                 match *u {
@@ -333,7 +339,7 @@ mod win {
                     "Windows blocked the typed input (the target app may be running as administrator).".into(),
                 ));
             }
-            std::thread::sleep(std::time::Duration::from_millis(4));
+            std::thread::sleep(std::time::Duration::from_millis(pause));
         }
         Ok(())
     }
@@ -378,7 +384,7 @@ pub fn insert_text(target: Option<WindowTarget>, text: &str, goes_on: Option<Goe
         Some(_) => plan_units(&capitalised(text)),
         None => plan_units(text),
     };
-    win::send_units(&units)?;
+    win::send_units(&units, win::needs_slow_typing(t))?;
     // Windows notes the time of the last input a moment after it was sent.
     std::thread::sleep(std::time::Duration::from_millis(15));
     Ok(InsertOutcome::Inserted(Stamp { window: t, input_at: win::last_input() }))
