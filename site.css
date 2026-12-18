@@ -375,7 +375,7 @@ html { scrollbar-width: thin; scrollbar-color: #7d2450 #170d16; }
   background: linear-gradient(180deg, var(--pink-2), var(--pink)); box-shadow: 0 0 16px rgb(244 169 192 / 0.5);
 }
 .android-ico svg { width: 28px; height: 28px; }
-.android-text { display: grid; gap: 4px; min-width: 0; }
+.android-text { display: grid; gap: 4px; min-width: 0; flex: 1 1 0; overflow-wrap: anywhere; }
 .android-text b { font-size: clamp(1.2rem, 2.3vw, 1.5rem); letter-spacing: -0.01em; color: #fff; line-height: 1.15; }
 .android-text span { color: #e8cfdb; font-size: 0.98rem; line-height: 1.5; }
 .android-wide { max-width: none; margin: 0; }
@@ -383,7 +383,7 @@ html { scrollbar-width: thin; scrollbar-color: #7d2450 #170d16; }
 @keyframes androidGlow {
   50% { box-shadow: 0 0 0 1px rgb(244 169 192 / 0.14), 0 0 26px rgb(244 169 192 / 0.45), 0 0 64px rgb(244 169 192 / 0.22); border-color: rgb(255 210 226 / 0.8); }
 }
-@media (max-width: 640px) { .android { padding: 14px; gap: 14px; } .android-wide { flex-wrap: wrap; } .android-wide .btn { margin-left: 0; } }
+@media (max-width: 640px) { .android { padding: 14px; gap: 14px; } .android-wide { flex-wrap: wrap; } .android-wide .btn { margin-left: 0; } .android-wide .android-text { flex-basis: 100%; } }
 
 /* ---------- live numbers ---------- */
 .live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 rgb(143 214 168 / 0.6); animation: livePulse 1.8s ease-out infinite; flex: none; }
