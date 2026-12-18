@@ -5,7 +5,7 @@
 <p align="center"><strong>Website: <a href="https://kosandra0.github.io/Voiscription/">kosandra0.github.io/Voiscription</a></strong><br>Download, version history, features, privacy and contact, all in one place.</p>
 
 Voice typing and AI transcription for Windows. Speak in any app and your words are typed where your cursor is.
-**Coming soon: Android version.**
+**Android:** Voiscription for Android phones is downloaded from the [website](https://kosandra0.github.io/Voiscription/#android), with its own update log. The Android app is not in this repository's releases.
 Record audio, transcribe audio and video files, and clean up transcripts with AI. Transcribe offline on your PC without
 an account, or use your own API keys with a cloud provider.
 
