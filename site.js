@@ -155,7 +155,19 @@
   }
 
   /* ---------- version history ---------- */
-  var data = window.VOISCRIPTION_RELEASES || [], tl = $("#timeline"), filter = "all";
+  var windowsLog = window.VOISCRIPTION_RELEASES || [], androidLog = window.VOISCRIPTION_ANDROID_RELEASES || [];
+  // The Android download: android/latest.json names the APK beside it (the app reads the same file for updates).
+  (function () {
+    var dl = document.getElementById("and-dl"), ver = document.getElementById("and-ver"), sum = document.getElementById("and-sum");
+    if (!dl || !window.fetch) return;
+    fetch("android/latest.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j || !j.apk || !/^[\w.-]+\.apk$/.test(j.apk)) return;
+      dl.href = "android/" + j.apk;
+      if (ver) ver.textContent = j.version ? "v" + j.version : "";
+      if (sum && j.sha256) sum.textContent = (j.size ? (j.size / 1048576).toFixed(1) + " MB · " : "") + "SHA-256 " + j.sha256;
+    }).catch(function () {});
+  })();
+  var data = windowsLog, platform = "windows", tl = $("#timeline"), filter = "all";
   var GROUPS = [["added", "New"], ["improved", "Improved"], ["fixed", "Fixed"], ["known", "Still open"]];
   function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
@@ -175,7 +187,7 @@
         var box = el("div", ""); box.appendChild(el("h4", "", g[1]));
         var ul = el("ul"); r[g[0]].forEach(function (t) { ul.appendChild(el("li", "", esc(t))); }); box.appendChild(ul); pad.appendChild(box);
       });
-      var url = installerUrl(r), links = el("div", "vlinks");
+      var url = platform === "windows" ? installerUrl(r) : "", links = el("div", "vlinks");
       if (url) links.appendChild(el("a", "btn small", "Download " + esc(r.version)));
       if (url) links.lastChild.href = url;
       var notes = el("a", "btn small", "Release notes"); notes.href = "https://github.com/" + REPO + "/releases/tag/v" + r.version; if (url) links.appendChild(notes);
@@ -189,6 +201,16 @@
     b.addEventListener("click", function () { filter = b.getAttribute("data-filter"); $$("#vtools [data-filter]").forEach(function (x) { x.classList.toggle("on", x === b); }); render(); });
   });
   var expand = $("#expand"), allOpen = false;
+  // Windows and Android each have their own log and numbers: one list at a time, never mixed.
+  function count(log) { return log.length ? " · " + log.length + (log.length === 1 ? " version" : " versions") : ""; }
+  $("#plat-win").textContent = count(windowsLog); $("#plat-and").textContent = count(androidLog);
+  $$(".platforms [data-platform]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      platform = b.getAttribute("data-platform"); data = platform === "android" ? androidLog : windowsLog;
+      $$(".platforms [data-platform]").forEach(function (x) { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", String(x === b)); });
+      allOpen = false; expand.textContent = "Expand all"; render();
+    });
+  });
   expand.addEventListener("click", function () {
     allOpen = !allOpen; expand.textContent = allOpen ? "Collapse all" : "Expand all";
     $$("#timeline .ver").forEach(function (v) { v.classList.toggle("open", allOpen); v.firstChild.setAttribute("aria-expanded", String(allOpen)); });
@@ -196,8 +218,8 @@
 
   /* ---------- downloads: older versions, and the newest version from GitHub ---------- */
   var old = $("#old-list");
-  var seen = {}, newest = data.filter(function (r) { return r.installer; })[0];
-  data.forEach(function (r) {
+  var seen = {}, newest = windowsLog.filter(function (r) { return r.installer; })[0];
+  windowsLog.forEach(function (r) {
     if (!r.installer || seen[r.version] || r === newest) return; seen[r.version] = 1;
     var a = el("a", "", "Version " + esc(r.version) + "<span>" + dateText(r.date) + "</span>"); a.href = installerUrl(r); old.appendChild(a);
   });

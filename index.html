@@ -11,7 +11,7 @@
 <meta property="og:image" content="https://kosandra0.github.io/Voiscription/logo.png">
 <meta property="og:type" content="website">
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="site.css?v=1.10.1">
+<link rel="stylesheet" href="site.css?v=1.10.1-a1.2.0">
 </head>
 <body>
 <div class="progress" id="progress" aria-hidden="true"></div>
@@ -79,9 +79,9 @@
           <a class="btn" href="#preview">See how it looks</a>
         </div>
         <div class="android-slot">
-        <a class="android" href="#android" aria-label="Coming soon: Android version. Read more">
+        <a class="android" href="#android" aria-label="New: Voiscription for Android. Download it below">
           <span class="android-ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2" width="11" height="20" rx="2.8"/><path d="M10.5 18.5h3"/></svg></span>
-          <span class="android-text"><b>Coming soon: Android version</b><span>Voiscription is on its way to your phone. Watch this page and the GitHub releases for the news.</span></span>
+          <span class="android-text"><b>New: Voiscription for Android</b><span>Speak into any app on your phone with a small floating dot. Download it below.</span></span>
         </a>
         </div>
         <div class="hero-meta"><span id="hero-version">Version 1.10.1</span><span>Windows 10 and 11</span><span>No account needed</span><span>Source code is public</span></div>
@@ -258,7 +258,10 @@
 
   <section id="versions">
     <div class="wrap">
-      <div class="section-head" data-reveal="up"><p class="eyebrow">Version history</p><h2>Every release, with what changed</h2><p>The same update log you see inside the app. Open an entry to read it.</p></div>
+      <div class="section-head" data-reveal="up"><p class="eyebrow">Version history</p><h2>Every release, with what changed</h2><p>The same update logs you see inside the apps. The Windows and Android apps are numbered separately. Open an entry to read it.</p></div>
+      <div class="platforms" data-reveal="up" role="tablist" aria-label="Which app">
+        <button class="plat on" role="tab" aria-selected="true" data-platform="windows">Windows<small id="plat-win"></small></button><button class="plat" role="tab" aria-selected="false" data-platform="android">Android<small id="plat-and"></small></button>
+      </div>
       <div class="vtools" data-reveal="up" id="vtools">
         <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="added">New</button><button class="chip" data-filter="improved">Improved</button><button class="chip" data-filter="fixed">Fixed</button>
         <button class="chip" id="expand" style="margin-left:auto">Expand all</button>
@@ -271,8 +274,8 @@
     <div class="wrap">
       <div data-reveal="up"><div class="android android-wide">
         <span class="android-ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2" width="11" height="20" rx="2.8"/><path d="M10.5 18.5h3"/></svg></span>
-        <span class="android-text"><b>Coming soon: Android version</b><span>The Windows app is only the beginning. An Android version of Voiscription is being prepared. Follow the GitHub page to hear first.</span></span>
-        <a class="btn small" href="https://github.com/kosandra0/Voiscription">Follow on GitHub</a>
+        <span class="android-text"><b>Voiscription for Android <small id="and-ver"></small></b><span>For phones with Android 8 or newer. A small see-through dot floats over your apps: tap a text box, tap the dot and speak, and your words are written where the cursor is. Same account, library and statistics as on Windows; settings stay separate. Open the downloaded file to install it; Android asks once to allow installs from your browser, and Play Protect may warn because the app is not from the Play Store. New versions are announced inside the app. This version runs on phones that can run 32-bit apps, which is most of them; a few newer phones that only run 64-bit apps cannot install it yet.</span><span class="hint" id="and-sum"></span></span>
+        <a class="btn primary small" id="and-dl" href="android/Voiscription-1.2.0.apk" download>Download for Android</a>
       </div>
       </div>
     </div>
@@ -313,7 +316,7 @@
         <div class="card" data-reveal="left">
           <h3 style="margin-top:0">kosandra0</h3>
           <p>I am 20 years old and a BSc Computer Science student. I explore different kinds of AI models, I like to gather ideas for development, and I like to explore a lot of things. Most of all I like building software, websites and PC utilities, and Voiscription is my own project. I built it because typing was slower than thinking, and most voice tools were either online only or too heavy for my PC.</p>
-          <p><b>Coming soon:</b> an Android version of Voiscription.</p>
+          <p><b>New:</b> Voiscription is on Android too. <a href="#android">Download it here</a>.</p>
           <p>If something does not work, or you have an idea, write to me. Bug reports and ideas on GitHub get read first.</p>
           <p style="margin:0"><a class="btn primary small" href="https://github.com/kosandra0/Voiscription/issues/new">Report a problem or idea</a></p>
         </div>
@@ -363,8 +366,8 @@
 </footer>
 <button class="to-top" id="to-top" aria-label="Back to the top"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-up"/></svg></button>
 
-<script src="releases-data.js?v=1.10.1"></script>
-<script src="site.js?v=1.10.1"></script>
+<script src="releases-data.js?v=1.10.1-a1.2.0"></script>
+<script src="site.js?v=1.10.1-a1.2.0"></script>
 <script src="live.js?v=1.10.1"></script>
 </body>
 </html>

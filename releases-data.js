@@ -525,3 +525,79 @@ window.VOISCRIPTION_RELEASES = [
   "installer": "Voiscrption_1.0.0_x64-setup.exe"
  }
 ];
+
+// The Android app's own update log (its numbers start at 1.0.0). Generated from ANDROID_RELEASES; do not edit by hand.
+window.VOISCRIPTION_ANDROID_RELEASES = [
+ {
+  "version": "1.2.0",
+  "build": 3,
+  "date": "2026-12-18",
+  "title": "The dot stays when you close the app",
+  "added": [
+   "Keep the dot after closing Voiscription (on by default, under Voice typing): when you remove Voiscription from Recent apps, the floating dot stays and voice typing keeps working in every app.",
+   "Exit in the dot's notification closes the dot and Voiscription completely. Hide dot only hides the dot."
+  ],
+  "improved": [
+   "If the phone has closed Voiscription in the background, tapping the dot opens the app instead of doing nothing.",
+   "When you open Voiscription again after removing it from Recent apps, it starts fresh with all your data, and the dot comes back if it was on."
+  ],
+  "fixed": [
+   "The button under the floating dot now says \"Hide floating dot\" as soon as the dot is shown.",
+   "A few texts still said \"floating button\"; they now say \"floating dot\"."
+  ],
+  "known": [
+   "Some phones, Xiaomi among them, close apps in the background on their own. Allow Autostart and choose No restrictions in Battery settings for Voiscription so the dot keeps working."
+  ]
+ },
+ {
+  "version": "1.1.0",
+  "build": 2,
+  "date": "2026-12-18",
+  "title": "A glass dot, files in any format, and a real phone app",
+  "added": [
+   "The floating button is now a small see-through glass dot in the colours of your theme. While you speak it opens into a small pill with moving bars, then becomes a dot again. Choose its size, how visible it is and its style (glass dot, ring, or with a mic) under Voice typing.",
+   "The library shows where each transcript was made: PC or Mobile.",
+   "Transcribe Files reads MP3, M4A, AAC, MP4, OGG, FLAC and other formats with the phone's own decoders. Nothing extra to install.",
+   "Voiscription checks for a new Android version when it starts and asks whether to update now or later. Update now opens the download on the website.",
+   "Six new themes: Aurora, Nebula, Ocean, Graphite, Mint and Lavender."
+  ],
+  "improved": [
+   "Settings are now kept separately on the phone and on your PCs. Only transcripts, recordings and statistics are synced.",
+   "Tapping a transcript in the library opens it on its own page, with a button back to the list.",
+   "In the Recording Studio the buttons of a recording slide sideways, so Transcribe again is always within reach. The search field no longer touches the edge.",
+   "The open page in the menu is highlighted with a soft glass pill.",
+   "Buttons, menus and icons no longer flash blue when tapped or held, and they cannot be selected by mistake. Text you type stays selectable.",
+   "Only what works on a phone is shown: no keyboard shortcuts, tray, start with Windows, window buttons, FFmpeg or offline models. Texts say phone instead of PC.",
+   "The app icon on the home screen is the Voiscription logo."
+  ],
+  "fixed": [
+   "Dictating into an empty text box in some apps (Telegram, for example) put the box's grey hint, such as \"Message\", in front of your words.",
+   "Switches in Settings were drawn as stretched circles.",
+   "Files chosen in Transcribe Files could not be opened, and exports from the Library and the Recording Studio could not be saved. Both now work with Android's file window.",
+   "The Guide and the welcome pages spoke of keyboard shortcuts and Windows. The phone now has its own guide."
+  ],
+  "known": [
+   "Only in the Windows app: offline speech models, keyboard shortcuts and the tray icon.",
+   "Some apps and games do not let other apps write into their text boxes. The text then stays in Voiscription, ready to copy.",
+   "Transcripts made before this version have no PC or Mobile mark of their own; they are shown as PC."
+  ]
+ },
+ {
+  "version": "1.0.0",
+  "build": 1,
+  "date": "2026-12-18",
+  "title": "Voiscription on Android: the first version",
+  "added": [
+   "Voiscription for Android phones (Android 8 and newer), with the same account, statistics, library, providers and settings as on Windows. Signing in with Google syncs your settings and statistics with the Windows app.",
+   "Voice typing inside the app, with every cloud provider you connect with your own key. Keys are kept encrypted by Android, only on this phone.",
+   "A floating button over all your apps. Tap a text box in any app, tap the button and speak; your words are written where the cursor is. Tap again to stop. Drag it to move it, hold it to open Voiscription.",
+   "Typing into other apps uses an Android accessibility service that only writes at the cursor. It does not read, store or send what is on your screen, and it never writes into password fields.",
+   "A phone layout: the menu opens from the button at the top left, and buttons are bigger for fingers."
+  ],
+  "known": [
+   "Only in the Windows app for now: offline speech models, keyboard shortcuts, the tray icon and file conversion.",
+   "Some apps and games do not let other apps write into their text boxes. The text then stays in Voiscription, ready to copy.",
+   "New versions are not offered inside the Android app yet; download them from the website."
+  ]
+ }
+];
