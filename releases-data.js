@@ -529,6 +529,23 @@ window.VOISCRIPTION_RELEASES = [
 // The Android app's own update log (its numbers start at 1.0.0). Generated from ANDROID_RELEASES; do not edit by hand.
 window.VOISCRIPTION_ANDROID_RELEASES = [
  {
+  "version": "1.2.1",
+  "build": 4,
+  "date": "2026-12-18",
+  "title": "Typing works again, waves that follow your voice, and 64-bit phones",
+  "added": [
+   "Voiscription now installs on phones that only run 64-bit apps, such as the iQOO Z10x and Pixel 7 or newer."
+  ],
+  "improved": [
+   "While you speak, the pill's bars and a soft glow around it move with how loud you speak, and rest when you are quiet.",
+   "On Xiaomi phones the floating dot card has an Autostart button, so the phone does not stop Voiscription's voice typing.",
+   "Problems while you use the dot in another app, such as a missing key, are now shown over that app."
+  ],
+  "fixed": [
+   "Words were recognised but not written into other apps when the phone had stopped Voiscription's voice typing service in the background. The dot now checks this before listening: it tells you and opens Accessibility, where you turn Voiscription voice typing off and on again. The floating dot card shows the same warning."
+  ]
+ },
+ {
   "version": "1.2.0",
   "build": 3,
   "date": "2026-12-18",
