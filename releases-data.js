@@ -529,6 +529,24 @@ window.VOISCRIPTION_RELEASES = [
 // The Android app's own update log (its numbers start at 1.0.0). Generated from ANDROID_RELEASES; do not edit by hand.
 window.VOISCRIPTION_ANDROID_RELEASES = [
  {
+  "version": "1.4.0",
+  "build": 6,
+  "date": "2026-12-19",
+  "title": "Sign-in and layout on newer Android versions",
+  "improved": [
+   "Works by the rules of Android 8 up to the newest versions, on 32-bit and 64-bit phones.",
+   "The areas behind the clock and the navigation bar have the colour of your theme.",
+   "On Android 13 and newer, Voiscription asks once whether it may show notifications, so it can tell you about a new version."
+  ],
+  "fixed": [
+   "Signing in with Google, GitHub, Discord or Spotify could stay on a loading page in the browser on newer phones. The browser now opens Voiscription again by itself, or with one tap.",
+   "The ChatGPT sign-in had the same problem. Voiscription now stays awake while the browser is open, for up to three minutes on Android 14 and newer.",
+   "The top bar and its menu button were drawn under the clock and notification symbols, where they were hard to read and to tap. The page now keeps clear of them, of the camera and of the navigation bar.",
+   "Turning on the floating dot before allowing the microphone could close the app on Android 14 and newer.",
+   "The Dashboard said that the floating dot writes your words. The voice keyboard writes them; the dot copies them."
+  ]
+ },
+ {
   "version": "1.3.0",
   "build": 5,
   "date": "2026-12-19",
