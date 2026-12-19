@@ -1,6 +1,23 @@
 // Generated from the in-app update log (released versions only). Do not edit by hand.
 window.VOISCRIPTION_RELEASES = [
  {
+  "version": "1.11.0",
+  "build": 25,
+  "date": "2026-12-19",
+  "title": "Six new themes, living waves, all-time totals and the PC/Mobile tag",
+  "added": [
+   "Six new themes: Aurora, Nebula, Ocean and Graphite (dark), Mint and Lavender (light). Choose them in Settings under Appearance.",
+   "The library shows where each transcript was made: PC or Mobile. Voiscription for Android is available on the website, with its own update log."
+  ],
+  "improved": [
+   "The Dashboard shows everything since you started: words, total time, transcripts and days active, the same numbers as \"All time\" in Statistics. The small chart still shows the last days.",
+   "The soft lines at the bottom of the window now flow and swell slowly like waves. They stay still when animations are off or in low-resource mode.",
+   "Your name and profile picture also appear in Voiscription for Android, and changing them on the phone changes them here.",
+   "After you add your first API key, that provider is selected for voice typing, files and text by itself."
+  ],
+  "installer": "Voiscription_1.11.0_x64-setup.exe"
+ },
+ {
   "version": "1.10.1",
   "build": 24,
   "date": "2026-12-16",
