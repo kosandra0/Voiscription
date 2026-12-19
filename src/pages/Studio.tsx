@@ -11,6 +11,7 @@ import { exportFileName, formatBytes, formatDate, formatDuration, levelToUnit } 
 import { titleSchema } from "../lib/validation";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Empty, Modal, PageHeader } from "../components/ui";
+import { HERE, isAndroid } from "../lib/platform";
 
 const BARS = 48;
 
@@ -149,8 +150,8 @@ export default function Studio() {
   /** A copy in the format the user picks in the save window. */
   const exportCopy = async (r: Recording) => {
     const path = await save({
-      defaultPath: exportFileName(r.title, "mp3"),
-      filters: ["MP3", "M4A", "FLAC", "WAV"].map((name) => ({ name, extensions: [name.toLowerCase()] })),
+      defaultPath: exportFileName(r.title, isAndroid ? "wav" : "mp3"),
+      filters: (isAndroid ? ["WAV"] : ["MP3", "M4A", "FLAC", "WAV"]).map((name) => ({ name, extensions: [name.toLowerCase()] })),
     });
     if (!path) return;
     setExporting(r.id);
@@ -170,11 +171,11 @@ export default function Studio() {
       ? recording.device
       : selectedId
         ? (devices?.find((d) => d.id === selectedId)?.name ?? "Selected microphone")
-        : `Windows default${devices?.find((d) => d.isDefault) ? ` (${devices.find((d) => d.isDefault)!.name})` : ""}`;
+        : isAndroid ? "Phone microphone" : `Windows default${devices?.find((d) => d.isDefault) ? ` (${devices.find((d) => d.isDefault)!.name})` : ""}`;
 
   return (
     <div className="page">
-      <PageHeader title="Recording Studio" subtitle="Record from your microphone. Files are saved on this PC and never uploaded unless you transcribe them." />
+      <PageHeader title="Recording Studio" subtitle={`Record from your microphone. Files are saved on ${HERE} and never uploaded unless you transcribe them.`} />
 
       <Card>
         <div className={`rec-stage rec-state ${state}`}>
@@ -242,7 +243,7 @@ export default function Studio() {
         className="flush"
         actions={
           <>
-            <div className="input-icon" style={{ width: 220 }}>
+            <div className="input-icon studio-search" style={isAndroid ? undefined : { width: 220 }}>
               <Search size={15} aria-hidden />
               <input className="input" placeholder="Search recordings" aria-label="Search recordings" value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
@@ -290,10 +291,10 @@ export default function Studio() {
                   <button className="icon-btn" aria-label={`Rename ${r.title}`} title="Rename" onClick={() => setRenaming(r)}>
                     <Pencil size={16} />
                   </button>
-                  <button className="icon-btn" aria-label={`Show ${r.title} in folder`} title="Show in folder" disabled={!r.fileExists} onClick={() => run(() => api.openRecordingExternal(r.id, true))}>
+                  {!isAndroid && <button className="icon-btn" aria-label={`Show ${r.title} in folder`} title="Show in folder" disabled={!r.fileExists} onClick={() => run(() => api.openRecordingExternal(r.id, true))}>
                     <FolderOpen size={16} />
-                  </button>
-                  <button className="icon-btn" aria-label={`Save a copy of ${r.title}`} title={exporting === r.id ? "Saving the copy…" : "Save a copy as MP3, M4A, FLAC or WAV"} disabled={!r.fileExists || exporting !== null} onClick={() => exportCopy(r)}>
+                  </button>}
+                  <button className="icon-btn" aria-label={`Save a copy of ${r.title}`} title={exporting === r.id ? "Saving the copy…" : isAndroid ? "Save a copy as WAV" : "Save a copy as MP3, M4A, FLAC or WAV"} disabled={!r.fileExists || exporting !== null} onClick={() => exportCopy(r)}>
                     <Download size={16} />
                   </button>
                   {transcripts[r.id] && (

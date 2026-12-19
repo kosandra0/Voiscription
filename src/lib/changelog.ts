@@ -15,6 +15,22 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.11.0",
+    build: 25,
+    date: "2026-12-19",
+    title: "Six new themes, living waves, all-time totals and the PC/Mobile tag",
+    added: [
+      "Six new themes: Aurora, Nebula, Ocean and Graphite (dark), Mint and Lavender (light). Choose them in Settings under Appearance.",
+      "The library shows where each transcript was made: PC or Mobile. Voiscription for Android is available on the website, with its own update log.",
+    ],
+    improved: [
+      "The Dashboard shows everything since you started: words, total time, transcripts and days active, the same numbers as \"All time\" in Statistics. The small chart still shows the last days.",
+      "The soft lines at the bottom of the window now flow and swell slowly like waves. They stay still when animations are off or in low-resource mode.",
+      "Your name and profile picture also appear in Voiscription for Android, and changing them on the phone changes them here.",
+      "After you add your first API key, that provider is selected for voice typing, files and text by itself.",
+    ],
+  },
+  {
     version: "1.10.1",
     build: 24,
     date: "2026-12-16",
@@ -485,6 +501,137 @@ export const RELEASES: Release[] = [
       "The window went blank after switching pages.",
       "A short microphone glitch no longer stops a recording.",
       "A failed shortcut start is now shown on the widget when the window is hidden.",
+    ],
+  },
+];
+
+/** The Android app's own update log. Its numbers start again at 1.0.0 and are not those of the Windows app. */
+export const ANDROID_RELEASES: Release[] = [
+  {
+    version: "1.4.0",
+    build: 6,
+    date: "2026-12-19",
+    title: "Sign-in and layout on newer Android versions",
+    improved: [
+      "Works by the rules of Android 8 up to the newest versions, on 32-bit and 64-bit phones.",
+      "The areas behind the clock and the navigation bar have the colour of your theme.",
+      "On Android 13 and newer, Voiscription asks once whether it may show notifications, so it can tell you about a new version.",
+    ],
+    fixed: [
+      "Signing in with Google, GitHub, Discord or Spotify could stay on a loading page in the browser on newer phones. The browser now opens Voiscription again by itself, or with one tap.",
+      "The ChatGPT sign-in had the same problem. Voiscription now stays awake while the browser is open, for up to three minutes on Android 14 and newer.",
+      "The top bar and its menu button were drawn under the clock and notification symbols, where they were hard to read and to tap. The page now keeps clear of them, of the camera and of the navigation bar.",
+      "Turning on the floating dot before allowing the microphone could close the app on Android 14 and newer.",
+      "The Dashboard said that the floating dot writes your words. The voice keyboard writes them; the dot copies them.",
+    ],
+  },
+  {
+    version: "1.3.0",
+    build: 5,
+    date: "2026-12-19",
+    title: "The Voiscription voice keyboard, your name and picture, all-time totals and living waves",
+    added: [
+      "The Voiscription voice keyboard. Switch to it in any app, tap the microphone and speak: your words are typed where the cursor is. The globe key takes you back to your usual keyboard.",
+    ],
+    improved: [
+      "Voiscription now installs from the website on phones where Google Play Protect blocked it, such as many phones in India. It no longer uses an Accessibility service; typing into other apps goes through the voice keyboard instead.",
+      "Without the voice keyboard open, the floating dot copies your words when you stop, ready to paste.",
+      "The Dashboard shows everything since you started: words, total time, transcripts and days active, the same numbers as \"All time\" in Statistics. The small chart still shows the last days.",
+      "The soft lines at the bottom of the screen now flow and swell slowly like waves. They stay still when animations are off.",
+    ],
+    fixed: [
+      "After you add your first API key, that provider is selected for voice typing, files and text by itself. Before, voice typing did not start until you selected it under Models in use.",
+      "When voice typing cannot start, the keyboard and a short message say why.",
+      "The phone now shows the name and profile picture of your account, the same as on your PC. Changing them on the phone changes them on your PC too. All other settings still stay separate on each device.",
+    ],
+  },
+  {
+    version: "1.2.1",
+    build: 4,
+    date: "2026-12-18",
+    title: "Typing works again, waves that follow your voice, and 64-bit phones",
+    added: [
+      "Voiscription now installs on phones that only run 64-bit apps, such as the iQOO Z10x and Pixel 7 or newer.",
+    ],
+    improved: [
+      "While you speak, the pill's bars and a soft glow around it move with how loud you speak, and rest when you are quiet.",
+      "On Xiaomi phones the floating dot card has an Autostart button, so the phone does not stop Voiscription's voice typing.",
+      "Problems while you use the dot in another app, such as a missing key, are now shown over that app.",
+    ],
+    fixed: [
+      "Words were recognised but not written into other apps when the phone had stopped Voiscription's voice typing service in the background. The dot now checks this before listening: it tells you and opens Accessibility, where you turn Voiscription voice typing off and on again. The floating dot card shows the same warning.",
+    ],
+  },
+  {
+    version: "1.2.0",
+    build: 3,
+    date: "2026-12-18",
+    title: "The dot stays when you close the app",
+    added: [
+      "Keep the dot after closing Voiscription (on by default, under Voice typing): when you remove Voiscription from Recent apps, the floating dot stays and voice typing keeps working in every app.",
+      "Exit in the dot's notification closes the dot and Voiscription completely. Hide dot only hides the dot.",
+    ],
+    improved: [
+      "If the phone has closed Voiscription in the background, tapping the dot opens the app instead of doing nothing.",
+      "When you open Voiscription again after removing it from Recent apps, it starts fresh with all your data, and the dot comes back if it was on.",
+    ],
+    fixed: [
+      "The button under the floating dot now says \"Hide floating dot\" as soon as the dot is shown.",
+      "A few texts still said \"floating button\"; they now say \"floating dot\".",
+    ],
+    known: [
+      "Some phones, Xiaomi among them, close apps in the background on their own. Allow Autostart and choose No restrictions in Battery settings for Voiscription so the dot keeps working.",
+    ],
+  },
+  {
+    version: "1.1.0",
+    build: 2,
+    date: "2026-12-18",
+    title: "A glass dot, files in any format, and a real phone app",
+    added: [
+      "The floating button is now a small see-through glass dot in the colours of your theme. While you speak it opens into a small pill with moving bars, then becomes a dot again. Choose its size, how visible it is and its style (glass dot, ring, or with a mic) under Voice typing.",
+      "The library shows where each transcript was made: PC or Mobile.",
+      "Transcribe Files reads MP3, M4A, AAC, MP4, OGG, FLAC and other formats with the phone's own decoders. Nothing extra to install.",
+      "Voiscription checks for a new Android version when it starts and asks whether to update now or later. Update now opens the download on the website.",
+      "Six new themes: Aurora, Nebula, Ocean, Graphite, Mint and Lavender.",
+    ],
+    improved: [
+      "Settings are now kept separately on the phone and on your PCs. Only transcripts, recordings and statistics are synced.",
+      "Tapping a transcript in the library opens it on its own page, with a button back to the list.",
+      "In the Recording Studio the buttons of a recording slide sideways, so Transcribe again is always within reach. The search field no longer touches the edge.",
+      "The open page in the menu is highlighted with a soft glass pill.",
+      "Buttons, menus and icons no longer flash blue when tapped or held, and they cannot be selected by mistake. Text you type stays selectable.",
+      "Only what works on a phone is shown: no keyboard shortcuts, tray, start with Windows, window buttons, FFmpeg or offline models. Texts say phone instead of PC.",
+      "The app icon on the home screen is the Voiscription logo.",
+    ],
+    fixed: [
+      "Dictating into an empty text box in some apps (Telegram, for example) put the box's grey hint, such as \"Message\", in front of your words.",
+      "Switches in Settings were drawn as stretched circles.",
+      "Files chosen in Transcribe Files could not be opened, and exports from the Library and the Recording Studio could not be saved. Both now work with Android's file window.",
+      "The Guide and the welcome pages spoke of keyboard shortcuts and Windows. The phone now has its own guide.",
+    ],
+    known: [
+      "Only in the Windows app: offline speech models, keyboard shortcuts and the tray icon.",
+      "Some apps and games do not let other apps write into their text boxes. The text then stays in Voiscription, ready to copy.",
+      "Transcripts made before this version have no PC or Mobile mark of their own; they are shown as PC.",
+    ],
+  },
+  {
+    version: "1.0.0",
+    build: 1,
+    date: "2026-12-18",
+    title: "Voiscription on Android: the first version",
+    added: [
+      "Voiscription for Android phones (Android 8 and newer), with the same account, statistics, library, providers and settings as on Windows. Signing in with Google syncs your settings and statistics with the Windows app.",
+      "Voice typing inside the app, with every cloud provider you connect with your own key. Keys are kept encrypted by Android, only on this phone.",
+      "A floating button over all your apps. Tap a text box in any app, tap the button and speak; your words are written where the cursor is. Tap again to stop. Drag it to move it, hold it to open Voiscription.",
+      "Typing into other apps uses an Android accessibility service that only writes at the cursor. It does not read, store or send what is on your screen, and it never writes into password fields.",
+      "A phone layout: the menu opens from the button at the top left, and buttons are bigger for fingers.",
+    ],
+    known: [
+      "Only in the Windows app for now: offline speech models, keyboard shortcuts, the tray icon and file conversion.",
+      "Some apps and games do not let other apps write into their text boxes. The text then stays in Voiscription, ready to copy.",
+      "New versions are not offered inside the Android app yet; download them from the website.",
     ],
   },
 ];

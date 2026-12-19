@@ -32,6 +32,10 @@ pub struct Transcript {
     pub folder: Option<String>,
     #[serde(default)]
     pub deleted_at: Option<String>,
+    /// "pc" or "mobile"; None for transcripts made before this was recorded. Sent as a key in every row (null when
+    /// unknown), because one upload must give all rows the same keys.
+    #[serde(default)]
+    pub device: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -218,7 +222,8 @@ fn bundle_in(conn: &Connection, id: &str) -> AppResult<Option<Bundle>> {
     let transcript = conn
         .query_row(
             "SELECT id, title, source_type, source_id, original_text, enhanced_text, selected_text_version,
-                    detected_language, provider, model, duration_ms, status, created_at, updated_at, is_favorite, folder
+                    detected_language, provider, model, duration_ms, status, created_at, updated_at, is_favorite, folder,
+                    device
              FROM transcripts WHERE id = ?1",
             params![id],
             |r| {
@@ -240,6 +245,7 @@ fn bundle_in(conn: &Connection, id: &str) -> AppResult<Option<Bundle>> {
                     is_favorite: r.get::<_, i64>(14)? != 0,
                     folder: r.get(15)?,
                     deleted_at: None,
+                    device: r.get(16)?,
                 })
             },
         )
@@ -361,11 +367,12 @@ fn write_bundle(conn: &Connection, b: &Bundle) -> AppResult<()> {
     conn.execute(
         "INSERT INTO transcripts (id, title, source_type, source_id, original_text, enhanced_text,
              selected_text_version, detected_language, provider, model, duration_ms, status, created_at, updated_at,
-             is_favorite, folder)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             is_favorite, folder, device)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(id) DO UPDATE SET title = ?2, source_type = ?3, source_id = ?4, original_text = ?5,
              enhanced_text = ?6, selected_text_version = ?7, detected_language = ?8, provider = ?9, model = ?10,
-             duration_ms = ?11, status = ?12, created_at = ?13, updated_at = ?14, is_favorite = ?15, folder = ?16",
+             duration_ms = ?11, status = ?12, created_at = ?13, updated_at = ?14, is_favorite = ?15, folder = ?16,
+             device = COALESCE(?17, device)",
         params![
             t.id,
             t.title,
@@ -382,7 +389,8 @@ fn write_bundle(conn: &Connection, b: &Bundle) -> AppResult<()> {
             t.created_at,
             t.updated_at,
             t.is_favorite,
-            t.folder
+            t.folder,
+            t.device
         ],
     )?;
     conn.execute("DELETE FROM transcript_segments WHERE transcript_id = ?1", params![t.id])?;

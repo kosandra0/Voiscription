@@ -1,5 +1,6 @@
 // The first pages: sign in (or go on without an email), choose a name, get started. They always use the plum theme.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isAndroid } from "../lib/platform";
 import { ArrowRight, Check, Mail, Pencil, User, ChevronLeft } from "lucide-react";
 import { AnimatedLogo } from "../components/AnimatedLogo";
 import { api, errorMessage } from "../lib/tauri";
@@ -305,7 +306,13 @@ export default function Welcome() {
             <AnimatedLogo className="welcome-logo" size={96} />
             <h1>{settings.general.profileName ? `You are all set, ${settings.general.profileName}` : "You are all set"}</h1>
             <p className="welcome-sub">
-              Press <kbd>{settings.voice.shortcuts.toggle}</kbd> in any app to type with your voice. Add a speech model or an AI provider under AI Providers to get going.
+              {isAndroid ? (
+                "Connect an AI provider under AI Providers, then turn on the Voiscription voice keyboard in Voice Typing to type with your voice in any app."
+              ) : (
+                <>
+                  Press <kbd>{settings.voice.shortcuts.toggle}</kbd> in any app to type with your voice. Add a speech model or an AI provider under AI Providers to get going.
+                </>
+              )}
             </p>
             <button type="button" className="cta" onClick={() => void finish()}>
               Open Voiscription <ArrowRight size={18} aria-hidden />

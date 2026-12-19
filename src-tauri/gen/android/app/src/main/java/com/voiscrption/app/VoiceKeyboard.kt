@@ -1,0 +1,195 @@
+package com.voiscrption.app
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.inputmethodservice.InputMethodService
+import android.os.Build
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+/**
+ * The Voiscription voice keyboard. Text from voice typing goes into the text box through the keyboard's own
+ * connection, the way every Android keyboard writes. It reads nothing on the screen; password fields are never
+ * written to. It replaces the accessibility service of 1.2.1 and earlier, which Google Play Protect blocks for apps
+ * installed from a website.
+ */
+class VoiceKeyboard : InputMethodService() {
+  companion object {
+    @Volatile var instance: VoiceKeyboard? = null
+    private val STOPS = charArrayOf('.', '।', '。')
+  }
+
+  private var mic: Button? = null
+  private var label: TextView? = null
+  /** The app whose text box the keyboard is writing into, or null when no text box is open. */
+  @Volatile private var editorPackage: String? = null
+  @Volatile private var password = false
+
+  override fun onCreate() {
+    super.onCreate()
+    instance = this
+  }
+
+  override fun onDestroy() {
+    if (instance === this) instance = null
+    super.onDestroy()
+  }
+
+  override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+    super.onStartInput(attribute, restarting)
+    editorPackage = attribute?.packageName
+    val v = attribute?.inputType ?: 0
+    val variation = v and InputType.TYPE_MASK_VARIATION
+    password = (v and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+      (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) ||
+      (v and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+  }
+
+  override fun onFinishInput() {
+    editorPackage = null
+    super.onFinishInput()
+  }
+
+  override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+    super.onStartInputView(info, restarting)
+    show(BubbleService.lastState)
+  }
+
+  fun focusedPackage(): String? = editorPackage
+
+  /** 0 written, 1 no text box, 2 password field, 3 the text box belongs to another app now. */
+  fun insert(pkg: String, text: String, dropStop: Boolean): Int {
+    val ic = currentInputConnection ?: return 1
+    val now = editorPackage ?: return 1
+    if (now != pkg) return 3
+    if (password) return 2
+    ic.beginBatchEdit()
+    if (dropStop) {
+      val before = ic.getTextBeforeCursor(1, 0)
+      if (!before.isNullOrEmpty() && before.last() in STOPS) ic.deleteSurroundingText(1, 0)
+    }
+    val ok = ic.commitText(text, 1)
+    ic.endBatchEdit()
+    return if (ok) 0 else 1
+  }
+
+  private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+  private fun colours(): Pair<Int, Int> {
+    val p = getSharedPreferences(BubbleService.PREFS, Context.MODE_PRIVATE)
+    return p.getInt("accent", Color.rgb(232, 121, 160)) to p.getInt("accent2", Color.rgb(167, 139, 250))
+  }
+
+  private fun key(text: String, desc: String, onTap: () -> Unit): Button = Button(this).apply {
+    this.text = text
+    contentDescription = desc
+    isAllCaps = false
+    setTextColor(Color.WHITE)
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.argb(40, 255, 255, 255)) }
+    setOnClickListener { onTap() }
+  }
+
+  override fun onCreateInputView(): View {
+    val (accent, accent2) = colours()
+    val root = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      setPadding(dp(10), dp(8), dp(10), dp(10))
+      setBackgroundColor(Color.rgb(24, 18, 28))
+    }
+    // Android 15 and newer draw the keyboard behind the navigation bar.
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+      val bar = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+      v.setPadding(dp(10) + bar.left, dp(8), dp(10) + bar.right, dp(10) + bar.bottom)
+      insets
+    }
+    label = TextView(this).apply {
+      setTextColor(Color.argb(210, 255, 255, 255))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+      gravity = Gravity.CENTER
+      setPadding(0, dp(2), 0, dp(8))
+    }
+    root.addView(label)
+    mic = Button(this).apply {
+      text = "🎙"
+      contentDescription = "Start or stop voice typing"
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+      setTextColor(Color.WHITE)
+      background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(accent, accent2)).apply {
+        shape = GradientDrawable.OVAL
+      }
+      setOnClickListener { toggle() }
+    }
+    root.addView(mic, LinearLayout.LayoutParams(dp(84), dp(84)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+    val row = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      setPadding(0, dp(10), 0, 0)
+    }
+    val weight = { w: Float -> LinearLayout.LayoutParams(0, dp(48), w).apply { setMargins(dp(3), 0, dp(3), 0) } }
+    row.addView(key("🌐", "Switch keyboard") { switchKeyboard() }, weight(1f))
+    row.addView(key("space", "Space") { currentInputConnection?.commitText(" ", 1) }, weight(3f))
+    row.addView(key("⌫", "Delete") { sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL) }, weight(1f))
+    row.addView(key("↵", "Enter") { enter() }, weight(1f))
+    root.addView(row)
+    show(BubbleService.lastState)
+    return root
+  }
+
+  private fun enter() {
+    val info = currentInputEditorInfo
+    val action = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+    if (info != null && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED &&
+      (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+    ) {
+      currentInputConnection?.performEditorAction(action)
+    } else {
+      sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+    }
+  }
+
+  /** Back to the keyboard used before, or Android's keyboard list. */
+  private fun switchKeyboard() {
+    val switched = if (Build.VERSION.SDK_INT >= 28) switchToPreviousInputMethod() else false
+    if (!switched) (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+  }
+
+  private fun toggle() {
+    // Voice typing runs in Voiscription's core, which starts with the app. When the phone closed it, open the app.
+    if (runCatching { Native.toggle() }.isFailure) {
+      label?.text = "Opening Voiscription… then come back and tap the microphone"
+      startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+
+  /** A message for the user, such as why voice typing could not start. It stays until the next state. */
+  fun note(text: String) {
+    label?.text = text
+  }
+
+  /** Voice typing changed its state (see BubbleService.show). */
+  fun show(state: String) {
+    label?.text = when (state) {
+      "connecting" -> "Connecting…"
+      "listening" -> "Listening… tap to stop"
+      "finishing" -> "Writing your words…"
+      "error" -> "Something went wrong. Open Voiscription to see why."
+      else -> "Tap the microphone and speak"
+    }
+    mic?.alpha = if (state == "listening") 1f else 0.85f
+    mic?.scaleX = if (state == "listening") 1.08f else 1f
+    mic?.scaleY = mic?.scaleX ?: 1f
+  }
+}

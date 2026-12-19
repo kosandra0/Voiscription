@@ -163,6 +163,10 @@ const MIGRATIONS: &[&str] = &[
       INSERT INTO sync_queue (kind, id, at) VALUES ('usage', CAST(OLD.id AS TEXT), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
     END;
     "#,
+    // v5: where a transcript was made, "pc" or "mobile". NULL for transcripts made before this, all on a PC.
+    r#"
+    ALTER TABLE transcripts ADD COLUMN device TEXT;
+    "#,
 ];
 
 pub struct Db {

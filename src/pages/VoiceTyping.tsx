@@ -11,6 +11,8 @@ import { CopyDiagnosticsButton, LiveLevels, LiveTestButton } from "../components
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
 import { EngineSelect, LanguageSuggestion, LearnedCard, ModelSuggestion, OutputFields } from "../components/Output";
 import { useLevel, useStore } from "../store";
+import { FloatingButtonCard } from "../components/FloatingButtonCard";
+import { HERE, isAndroid } from "../lib/platform";
 import { Badge, Button, Card, Kbd, LevelMeter, PageHeader } from "../components/ui";
 
 function LiveMeter({ active }: { active: boolean }) {
@@ -100,7 +102,7 @@ export default function VoiceTyping() {
     ? dictation.device
     : selectedId
       ? (devices?.find((d) => d.id === selectedId)?.name ?? (devices ? "Selected microphone (not connected)" : "Selected microphone"))
-      : `Windows default${devices?.find((d) => d.isDefault) ? ` (${devices.find((d) => d.isDefault)!.name})` : ""}`;
+      : isAndroid ? "Phone microphone" : `Windows default${devices?.find((d) => d.isDefault) ? ` (${devices.find((d) => d.isDefault)!.name})` : ""}`;
 
   const toggle = async () => {
     setBusy(true);
@@ -118,7 +120,7 @@ export default function VoiceTyping() {
   const privacyNote = ready && !active ? (
             <span className="hint row" style={{ gap: 6 }}>
               <ShieldCheck size={14} aria-hidden />{" "}
-              {isLocal ? "Audio stays on this PC. Nothing is uploaded." : `Audio streams to ${providerName(provider)} only while you dictate. Free limits or charges depend on your account.`}
+              {isLocal ? `Audio stays on ${HERE}. Nothing is uploaded.` : `Audio streams to ${providerName(provider)} only while you dictate. Free limits or charges depend on your account.`}
             </span>
           ) : null;
 
@@ -126,7 +128,7 @@ export default function VoiceTyping() {
     <div className="page">
       <PageHeader
         title="Voice Typing"
-        subtitle="Speak anywhere in Windows. Your words are typed into the text box you have selected."
+        subtitle={isAndroid ? "Speak in any app. With the Voiscription voice keyboard your words are written into the text box you are typing in." : "Speak anywhere in Windows. Your words are typed into the text box you have selected."}
         actions={provider ? <Badge tone={pstate.tone}>{pstate.label}</Badge> : null}
       />
 
@@ -135,7 +137,7 @@ export default function VoiceTyping() {
           <Mic size={18} />
           <div>
             <strong>Voice typing needs a provider.</strong>
-            <p className="muted">Download a speech model to work offline without an API key, or connect a cloud provider with your own key.</p>
+            <p className="muted">{isAndroid ? "Connect a cloud provider with your own key under AI Providers." : "Download a speech model to work offline without an API key, or connect a cloud provider with your own key."}</p>
             <div className="row">
               <Button size="sm" variant="primary" onClick={() => go("providers")}>
                 Set up voice typing
@@ -144,6 +146,8 @@ export default function VoiceTyping() {
           </div>
         </div>
       )}
+
+      {isAndroid && <FloatingButtonCard />}
 
       <Card>
         <div className="mic-hero">
@@ -174,7 +178,7 @@ export default function VoiceTyping() {
               </Button>
               {alternatives.map((p) => (
                 <Button key={p.id} onClick={() => update((s) => void (s.ai.liveProvider = p.id as typeof provider))}>
-                  Switch to {p.id === "local" ? "offline on this PC" : shortProvider(p.id)}
+                  Switch to {p.id === "local" ? `offline on ${HERE}` : shortProvider(p.id)}
                 </Button>
               ))}
               <CopyDiagnosticsButton />
@@ -254,10 +258,11 @@ export default function VoiceTyping() {
         </Card>
       )}
 
-      <ShortcutsCard />
+      {/* A phone has no keyboard shortcuts for the whole system, and Android decides how text is written. */}
+      {!isAndroid && <ShortcutsCard />}
 
       <div className="grid-2">
-        <TypingCard />
+        {!isAndroid && <TypingCard />}
         <Card title="Languages you speak and vocabulary">
           {!isLocal && <LanguageSuggestion />}
           <label className="field">
@@ -329,7 +334,7 @@ export default function VoiceTyping() {
             </div>
           </div>
           <p className="hint">
-            Measured from pressing start on this PC. {last.utterances} phrase(s); {last.droppedAudioChunks} audio chunk(s) dropped. Only timings are kept, never your words.
+            Measured from pressing start on {HERE}. {last.utterances} phrase(s); {last.droppedAudioChunks} audio chunk(s) dropped. Only timings are kept, never your words.
           </p>
         </Card>
       )}

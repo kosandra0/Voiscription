@@ -8,6 +8,7 @@ import { useStore } from "../store";
 import { ProfileCard } from "../components/ProfileCard";
 import { ProviderMark } from "../components/BrandIcons";
 import { Badge, Button, Card, Field, Modal, PageHeader, Toggle } from "../components/ui";
+import { HERE } from "../lib/platform";
 
 type Toast = ReturnType<typeof useStore.getState>["toast"];
 
@@ -265,9 +266,9 @@ function SyncCard({ status, reload }: { status: CloudStatus; reload: () => void 
             </>
           }
         >
-          <p>The transcripts on this PC were synced with a different account.</p>
+          <p>The transcripts on {HERE} were synced with a different account.</p>
           <p>
-            <strong>Add it to this account</strong> keeps them and uploads them here too. <strong>Replace it</strong> removes them from this PC and shows this account's data instead. A safety copy is saved first.
+            <strong>Add it to this account</strong> keeps them and uploads them here too. <strong>Replace it</strong> removes them from {HERE} and shows this account's data instead. A safety copy is saved first.
           </p>
         </Modal>
       )}
@@ -390,7 +391,7 @@ function ConnectDialog({ step, email, onStep }: { step: ConnectResult; email: st
         <Counts title={email || "This account"} s={step.mine} />
         <Counts title={step.theirEmail || "The other account"} s={step.theirs} />
       </div>
-      <p>The data you do not keep is removed from the cloud for good. A copy of it is saved on this PC first.</p>
+      <p>The data you do not keep is removed from the cloud for good. A copy of it is saved on {HERE} first.</p>
       <p className="muted">Both sign-ins then open the data you kept. An email and password of the other account stop working.</p>
     </Modal>
   );
@@ -597,7 +598,7 @@ function YourData({ reload }: { reload: () => void }) {
           busy={busy === "data"}
           disabled={!!busy}
           onClick={async () => {
-            if (!(await ask("Everything stored in your account is deleted and sync is turned off. What is on this PC stays.", { title: "Delete cloud data?", kind: "warning", okLabel: "Delete cloud data" }))) return;
+            if (!(await ask(`Everything stored in your account is deleted and sync is turned off. What is on ${HERE} stays.`, { title: "Delete cloud data?", kind: "warning", okLabel: "Delete cloud data" }))) return;
             run("data", async () => {
               await cloud.deleteData();
               toast("success", "Your cloud data is deleted.");
@@ -612,7 +613,7 @@ function YourData({ reload }: { reload: () => void }) {
           busy={busy === "account"}
           disabled={!!busy}
           onClick={async () => {
-            if (!(await ask("Your account and everything stored in it are deleted for good. What is on this PC stays.", { title: "Delete your account?", kind: "warning", okLabel: "Delete account" }))) return;
+            if (!(await ask(`Your account and everything stored in it are deleted for good. What is on ${HERE} stays.`, { title: "Delete your account?", kind: "warning", okLabel: "Delete account" }))) return;
             run("account", async () => {
               await cloud.deleteAccount();
               toast("success", "Your account is deleted.");

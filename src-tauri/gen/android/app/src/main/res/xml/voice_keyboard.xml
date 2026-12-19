@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Voiscription voice keyboard: a microphone button that writes dictated text at the cursor. -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:isDefault="false">
+    <subtype
+        android:label="@string/keyboard_label"
+        android:imeSubtypeMode="keyboard"
+        android:isAuxiliary="false" />
+</input-method>

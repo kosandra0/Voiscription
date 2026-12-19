@@ -118,6 +118,13 @@
 :root[data-theme="ember"] { --bg: #1c1510; --glow-1: #53331f; --glow-2: #442326; --glow-3: #3a361c; --pop: #30241b; --accent: #f0be85; --accent-strong: #f8d6ad; }
 :root[data-theme="mist"] { --bg: #e3ebf4; --glow-1: #bfd5f0; --glow-2: #d6d0f0; --glow-3: #c6e5e3; --pop: #f8fbfe; --accent: #2f5c92; --accent-strong: #234a79; }
 :root[data-theme="blossom"] { --bg: #f7ebe9; --glow-1: #f3c8d1; --glow-2: #f8dfc2; --glow-3: #dfd1ef; --pop: #fffafa; --accent: #8f3d57; --accent-strong: #733046; }
+/* Added with Android 1.1: the same glass, six more moods. */
+:root[data-theme="aurora"] { --bg: #0a191b; --glow-1: #1b5a4d; --glow-2: #2c2f62; --glow-3: #164443; --pop: #13292b; --accent: #8ee6c4; --accent-strong: #b6f1da; }
+:root[data-theme="nebula"] { --bg: #110e23; --glow-1: #4a2a6d; --glow-2: #5a2450; --glow-3: #22285c; --pop: #201a3a; --accent: #e0a8f0; --accent-strong: #efcdf7; }
+:root[data-theme="ocean"] { --bg: #07152a; --glow-1: #15456d; --glow-2: #123659; --glow-3: #0f4a5a; --pop: #10233d; --accent: #8cc8f2; --accent-strong: #b6dcf7; }
+:root[data-theme="graphite"] { --bg: #131416; --glow-1: #33363c; --glow-2: #2a2c31; --glow-3: #3a3934; --pop: #202226; --accent: #c9ced8; --accent-strong: #e3e6ec; }
+:root[data-theme="mint"] { --bg: #e8f3ee; --glow-1: #c2e5d4; --glow-2: #d6ecdf; --glow-3: #cfe4ef; --pop: #fbfefc; --accent: #2d6b55; --accent-strong: #215341; }
+:root[data-theme="lavender"] { --bg: #eeeaf6; --glow-1: #d7caf0; --glow-2: #ecd3e8; --glow-3: #cfd8f2; --pop: #fcfbff; --accent: #5a4592; --accent-strong: #463577; }
 
 /* accents: one restrained hue per preset, with separate dark/light values for contrast */
 :root[data-accent="slate"] { --accent: #93b6de; --accent-strong: #bcd5f2; }
@@ -960,6 +967,23 @@ button.model-row[aria-pressed="true"] { border-color: var(--accent); background:
 }
 :root[data-tone="light"] .frame-body::before { opacity: 0.4; }
 :root[data-tone="light"] .frame-body::after { opacity: 0.55; }
+/* The ribbons are alive: each layer drifts sideways and swells slowly at its own pace, so the lines flow like waves.
+   Wider than the window so the edges never show; on the graphics card only (transform). Still when animations are
+   off, with reduced motion and in low-resource mode. */
+.frame-body::before, .frame-body::after { left: -6%; right: -6%; transform-origin: 50% 100%; will-change: transform; }
+.frame-body::before { animation: ribbon-a 17s ease-in-out infinite alternate; }
+.frame-body::after { animation: ribbon-b 11s ease-in-out infinite alternate; }
+@keyframes ribbon-a {
+  0% { transform: translateX(-3%) scaleY(0.9); }
+  50% { transform: translateX(1%) scaleY(1.08) skewX(-2deg); }
+  100% { transform: translateX(3%) scaleY(0.96) skewX(1deg); }
+}
+@keyframes ribbon-b {
+  0% { transform: translateX(2.5%) scaleY(1.06) skewX(1.5deg); }
+  50% { transform: translateX(-1.5%) scaleY(0.88); }
+  100% { transform: translateX(-3%) scaleY(1.1) skewX(-1.5deg); }
+}
+:root[data-lowres="on"] .frame-body::before, :root[data-lowres="on"] .frame-body::after { animation: none; }
 .app, .welcome { position: relative; z-index: 1; }
 
 /* ---- sidebar ---- */
@@ -1154,3 +1178,80 @@ h1 { font-size: 1.95rem; font-weight: 650; letter-spacing: -0.02em; }
 .provider-mark { display: inline-flex; align-items: center; flex: none; }
 .btn .provider-mark { margin-right: 8px; }
 .btn .provider-mark svg { display: block; }
+
+/* Android: one column, a bar at the top with the menu button, and the sidebar as a menu that slides in over the page. */
+html[data-mobile] .app,
+html[data-mobile] .app[data-collapsed] { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+html[data-mobile] .frame, html[data-mobile] .frame-body { border-radius: 0; }
+html[data-mobile] .name-nudge { align-self: stretch; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 18px; border-radius: 18px; text-align: left; }
+.mobile-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 52px; border-bottom: 1px solid var(--border); background: var(--sidebar); }
+.mobile-bar .icon-btn { width: 44px; height: 44px; }
+.mobile-title { font-weight: 600; font-size: 1.05rem; }
+html[data-mobile] .sidebar {
+  position: fixed; inset: 0 auto 0 0; width: min(82vw, 300px); z-index: 60; overflow-y: auto;
+  transform: translateX(-105%); transition: transform 0.22s ease; box-shadow: 0 0 40px rgb(0 0 0 / 0.4);
+  /* Solid: the theme's see-through sidebar tint over its own background colour, so the page never shows through. */
+  background: linear-gradient(var(--sidebar), var(--sidebar)), var(--bg);
+  backdrop-filter: none;
+}
+html[data-mobile] .app[data-drawer] .sidebar { transform: none; }
+html[data-mobile] .nav-item { min-height: 46px; }
+html[data-mobile] .nav-indicator { display: none; }
+.drawer-scrim { position: fixed; inset: 0; z-index: 55; background: rgb(0 0 0 / 0.6); }
+html[data-mobile] .main { min-height: 0; }
+html[data-mobile] .page { padding: 16px 14px 40px; }
+html[data-mobile] .grid-2, html[data-mobile] .grid-3 { grid-template-columns: 1fr; }
+html[data-mobile] button:not(.switch), html[data-mobile] select, html[data-mobile] input:not([type="range"]):not([type="checkbox"]):not([type="radio"]) { min-height: 40px; }
+/* A phone app, not a web page: no blue flash on tap, no long-press selection of buttons, menus or icons.
+   Text you type or read in an editor can still be selected. */
+html[data-mobile] { -webkit-tap-highlight-color: transparent; }
+html[data-mobile] body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+html[data-mobile] input, html[data-mobile] textarea, html[data-mobile] [contenteditable="true"], html[data-mobile] .selectable {
+  -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+}
+html[data-mobile] img, html[data-mobile] svg, html[data-mobile] video { -webkit-user-drag: none; }
+html[data-mobile] :focus:not(:focus-visible) { outline: none; }
+/* The open page in the menu: the same soft glass pill as the sliding highlight on Windows. */
+html[data-mobile] .sidebar .nav-item[aria-current="page"] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 10%, transparent));
+  border-color: var(--accent-line);
+  box-shadow: inset 0 1px 0 var(--edge), 0 6px 18px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+html[data-mobile] .sidebar .nav-item { transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, transform 0.15s ease; }
+html[data-mobile] .sidebar .nav-item:active { transform: scale(0.98); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+@media (prefers-reduced-motion: reduce) { html[data-mobile] .sidebar { transition: none; } }
+/* Android: the steps before the floating button can be used. */
+.phone-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+.phone-step { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.phone-step p { margin: 2px 0 0; font-size: 0.9rem; }
+.phone-stopped { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 12px; background: var(--warn-soft); }
+.phone-stopped p { margin: 0 0 8px; font-size: 0.9rem; }
+.phone-step[data-done] strong { color: var(--good, inherit); }
+.dot-look { display: grid; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.dot-look h3 { margin: 0; font-size: 1rem; }
+.dot-look p { margin: 0; }
+
+/* Where a transcript was made. */
+.device-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em; border: 1px solid var(--border-strong); color: var(--text-2); background: var(--surface); }
+.device-tag.mobile { border-color: var(--accent-line); color: var(--accent-strong); background: var(--accent-soft); }
+
+/* Phone library: the list, or one transcript with a way back. */
+html[data-mobile] .library > .card.flush { max-height: none; position: static; }
+html[data-mobile] .library[data-open] > .card.flush { display: none; }
+.lib-back { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 12px; padding: 8px 14px 8px 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.lib-back:active { transform: scale(0.98); }
+
+/* Phone: a recording's buttons sit in one row under it that slides sideways, so all of them fit,
+   "Transcribe again" included. The search field takes the whole width, away from the card's edge. */
+html[data-mobile] .list-item { flex-wrap: wrap; }
+html[data-mobile] .list-item > .list-main { flex: 1 1 0; }
+html[data-mobile] .list-actions {
+  flex: 1 1 100%; overflow-x: auto; gap: 6px; padding: 2px 0 2px 2px; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scroll-snap-type: x proximity;
+  mask-image: linear-gradient(90deg, #000 88%, transparent);
+}
+html[data-mobile] .list-actions::-webkit-scrollbar { display: none; }
+html[data-mobile] .list-actions > * { flex: none; scroll-snap-align: start; }
+html[data-mobile] .card.flush > .card-head { flex-wrap: wrap; padding: var(--pad) var(--pad) 4px; }
+html[data-mobile] .card-head > .card-actions { flex: 1 1 100%; flex-wrap: nowrap; }
+html[data-mobile] .studio-search { flex: 1 1 auto; }

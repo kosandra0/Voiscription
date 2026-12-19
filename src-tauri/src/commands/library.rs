@@ -137,6 +137,18 @@ pub async fn export_recording(state: State<'_, AppState>, id: String, path: Stri
     if !source.is_file() {
         return Err(AppError::NotFound("The recording file is missing on disk.".into()));
     }
+    // Android: the save window gives a link; the copy is the WAV itself (no FFmpeg on a phone).
+    if cfg!(target_os = "android") && path.starts_with("content://") {
+        let (s, l) = (source.to_string_lossy().to_string(), path.clone());
+        let ok = tauri::async_runtime::spawn_blocking(move || crate::phone::imp::write_uri(&s, &l))
+            .await
+            .map_err(|_| AppError::Internal("copying the recording crashed".into()))?;
+        return if ok {
+            Ok(())
+        } else {
+            Err(AppError::Io("The copy could not be saved there. Choose another place.".into()))
+        };
+    }
     let target = PathBuf::from(&path);
     let format = target.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !target.is_absolute() || !ffmpeg::EXPORT_FORMATS.contains(&format.as_str()) {
@@ -222,6 +234,38 @@ pub fn strip_verbatim(path: &str) -> String {
 }
 
 /// Checks one import candidate and returns its cleaned path and title.
+/// Android gives content:// links, not paths: each is copied into the app's cache first. Elsewhere unchanged.
+fn on_phone(paths: Vec<String>) -> AppResult<Vec<String>> {
+    if !cfg!(target_os = "android") {
+        return Ok(paths);
+    }
+    paths
+        .into_iter()
+        .map(|p| {
+            if !p.starts_with("content://") {
+                return Ok(p);
+            }
+            crate::phone::imp::import_uri(&p).ok_or_else(|| {
+                AppError::Validation("This file could not be read. Choose it again or pick another.".into())
+            })
+        })
+        .collect()
+}
+
+/// Android: writes `bytes` into the document chosen in the save window (a content:// link).
+fn save_to_link(temp_dir: &std::path::Path, name: &str, bytes: &[u8], link: &str) -> AppResult<()> {
+    std::fs::create_dir_all(temp_dir)?;
+    let temp = temp_dir.join(name);
+    std::fs::write(&temp, bytes)?;
+    let ok = crate::phone::imp::write_uri(&temp.to_string_lossy(), link);
+    let _ = std::fs::remove_file(&temp);
+    if ok {
+        Ok(())
+    } else {
+        Err(AppError::Io("The file could not be saved there. Choose another place.".into()))
+    }
+}
+
 fn validate_import(p: &str) -> AppResult<(PathBuf, String)> {
     let path = std::fs::canonicalize(p).map_err(|_| AppError::Validation(format!("File not found: {p}")))?;
     let meta = std::fs::metadata(&path)?;
@@ -256,6 +300,7 @@ pub async fn import_files(app: AppHandle, state: State<'_, AppState>, paths: Vec
     }
     let (provider, model) = file_provider(&state)?;
     // Validate every file first, so one bad file does not leave half of a selection queued.
+    let paths = on_phone(paths)?;
     let checked = paths.iter().map(|p| validate_import(p)).collect::<AppResult<Vec<_>>>()?;
     let mut jobs = Vec::new();
     for (clean, title) in checked {
@@ -644,6 +689,7 @@ pub async fn enhance_text(
 
 #[tauri::command]
 pub async fn export_transcript(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     format: String,
@@ -655,6 +701,11 @@ pub async fn export_transcript(
         t = crate::media::export::translated(t, &language)?;
     }
     let body = crate::media::export::render(&t, &format)?;
+    if cfg!(target_os = "android") && path.starts_with("content://") {
+        use tauri::Manager;
+        let dir = app.path().app_cache_dir().map_err(|e| AppError::Io(e.to_string()))?.join("exports");
+        return save_to_link(&dir, &format!("export.{format}"), body.as_bytes(), &path);
+    }
     let target = PathBuf::from(&path);
     if !target.is_absolute() {
         return Err(AppError::Validation("Choose a full output path.".into()));

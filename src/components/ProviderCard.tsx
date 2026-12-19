@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HERE, isAndroid } from "../lib/platform";
 import { ask } from "../lib/ask";
 import { Bot, CircleUserRound, CircleAlert, CircleDashed, Cloud, CloudCog, HardDrive, Route, Smile, Sparkles, Waves, Zap, type LucideIcon } from "lucide-react";
 import { CheckCircle as CircleCheck, ExternalLink } from "./Icon";
@@ -279,7 +280,7 @@ function Setup({ p }: { p: RegistryProvider }) {
           />
         </Field>
       )}
-      <Field label={present ? "Replace API key" : "API key"} hint="Stored in Windows Credential Manager and never shown again." error={error}>
+      <Field label={present ? "Replace API key" : "API key"} hint={isAndroid ? "Stored encrypted on this phone by Android and never shown again." : "Stored in Windows Credential Manager and never shown again."} error={error}>
         <form
           className="row nowrap"
           onSubmit={(e) => {
@@ -314,7 +315,7 @@ function Setup({ p }: { p: RegistryProvider }) {
               busy={busy === "remove"}
               disabled={busy !== null}
               onClick={async () => {
-                if (!(await ask(`Remove the ${p.name} API key from this PC?`, { title: "Remove key", kind: "warning", okLabel: "Remove", cancelLabel: "Keep" }))) return;
+                if (!(await ask(`Remove the ${p.name} API key from ${HERE}?`, { title: "Remove key", kind: "warning", okLabel: "Remove", cancelLabel: "Keep" }))) return;
                 setBusy("remove");
                 try {
                   await api.removeApiKey(id);

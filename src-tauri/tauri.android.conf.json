@@ -1,0 +1,9 @@
+{
+  "version": "1.4.0",
+  "identifier": "com.voiscrption.app",
+  "bundle": {
+    "android": {
+      "minSdkVersion": 26
+    }
+  }
+}

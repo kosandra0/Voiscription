@@ -9,6 +9,7 @@ import { supports } from "../lib/catalogue";
 import { modelFor, providerFor, taskState, usable, writerOf } from "../lib/providerState";
 import { useStore } from "../store";
 import { Button, Card, Field, Segmented, Select, Toggle } from "./ui";
+import { HERE } from "../lib/platform";
 
 /** Switches a task between the cloud providers and the offline models. Nothing has to be removed for that. */
 export function EngineSelect({ use }: { use: ModelUse }) {
@@ -22,12 +23,12 @@ export function EngineSelect({ use }: { use: ModelUse }) {
     .filter((p) => supports(p, use))
     .map((p) => {
       const ready = usable(taskState(providers, local, settings.ai, use, p.id));
-      const name = p.id === "local" ? "Offline, on this PC" : providerName(p.id);
+      const name = p.id === "local" ? `Offline, on ${HERE}` : providerName(p.id);
       const missing = p.id === "local" ? "download a model first" : "connect it first";
       return { value: p.id as TaskProvider, label: ready ? name : `${name} (${missing})`, disabled: !ready };
     });
   return (
-    <Field label="Transcribe with" hint={value === "local" ? "Choose a cloud provider here to switch back. The offline model stays on this PC." : "Switch to offline and back at any time."}>
+    <Field label="Transcribe with" hint={value === "local" ? `Choose a cloud provider here to switch back. The offline model stays on ${HERE}.` : "Switch to offline and back at any time."}>
       <Select
         ariaLabel="Transcribe with"
         value={value}
@@ -225,7 +226,7 @@ export function LearnedCard() {
           <GraduationCap size={17} aria-hidden /> What Voiscription has learned from you
         </>
       }
-      description="Correct a misheard word in the Library: Voiscription remembers it. It also notes the names and languages you use often. This stays on this PC; a short list goes along with your speech or text to the provider you chose, so that it understands you better. Under Names and terms are the capitalised words you often say; under Languages you speak are the languages you use regularly. If one is wrong, click the x beside it: it is forgotten and not learned again."
+      description={`Correct a misheard word in the Library: Voiscription remembers it. It also notes the names and languages you use often. This stays on ${HERE}; a short list goes along with your speech or text to the provider you chose, so that it understands you better. Under Names and terms are the capitalised words you often say; under Languages you speak are the languages you use regularly. If one is wrong, click the x beside it: it is forgotten and not learned again.`}
       actions={
         empty ? null : (
           <Button

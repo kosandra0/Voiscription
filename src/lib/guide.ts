@@ -496,9 +496,9 @@ export function topicText(t: Topic): string {
 }
 
 /** Sections with only the topics that contain every word of the query. A matching section title keeps all of its topics. */
-export function searchGuide(query: string): Section[] {
+export function searchGuide(query: string, guide: Section[] = GUIDE): Section[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return GUIDE;
+  if (!words.length) return guide;
   const has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
-  return GUIDE.map((s) => (has(s.title) ? s : { ...s, topics: s.topics.filter((t) => has(topicText(t))) })).filter((s) => s.topics.length);
+  return guide.map((s) => (has(s.title) ? s : { ...s, topics: s.topics.filter((t) => has(topicText(t))) })).filter((s) => s.topics.length);
 }

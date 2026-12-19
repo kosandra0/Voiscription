@@ -4,6 +4,7 @@ import { AudioLines } from "lucide-react";
 import { Pause, Play, Stop as Square } from "./Icon";
 import { api, errorMessage } from "../lib/tauri";
 import { useStore } from "../store";
+import { HERE } from "../lib/platform";
 
 function clock(ms: number): string {
   const s = Math.floor(ms / 1000);
@@ -52,7 +53,7 @@ export function ListeningPill() {
         <strong>
           {title} · {clock(Date.now() - since.current)}
         </strong>
-        <span>{dictating ? (words ? `… ${words}` : "Speak now") : "Saving to this PC"}</span>
+        <span>{dictating ? (words ? `… ${words}` : "Speak now") : `Saving to ${HERE}`}</span>
       </div>
       {dictating && dictation!.state === "listening" && (
         <button type="button" className="round-btn" aria-label={paused ? "Resume" : "Pause"} title={paused ? "Resume" : "Pause"} onClick={() => run(() => api.pauseDictation(!paused))}>

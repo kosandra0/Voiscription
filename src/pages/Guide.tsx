@@ -3,6 +3,8 @@ import { useState, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { Search } from "../components/Icon";
 import { searchGuide, type Topic } from "../lib/guide";
+import { ANDROID_GUIDE } from "../lib/guide-android";
+import { isAndroid } from "../lib/platform";
 import { useStore } from "../store";
 import { Button, Card, Empty, Kbd, PageHeader } from "../components/ui";
 
@@ -49,7 +51,7 @@ function TopicView({ t }: { t: Topic }) {
 
 export default function Guide() {
   const [query, setQuery] = useState("");
-  const sections = searchGuide(query);
+  const sections = isAndroid ? searchGuide(query, ANDROID_GUIDE) : searchGuide(query);
   const jump = (id: string) => document.getElementById(`guide-${id}`)?.scrollIntoView({ block: "start" });
   return (
     <div className="page">

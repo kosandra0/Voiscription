@@ -278,8 +278,28 @@ pub async fn sign_in_with_provider(
     open: impl FnOnce(&str) -> AppResult<()>,
 ) -> AppResult<()> {
     let cloud = app.state::<CloudState>();
-    let fresh = auth::with_provider(&cloud.api, provider, open).await?;
+    let fresh = auth::with_provider(&cloud.api, provider, true, open).await?;
     signed_in(app, fresh).await
+}
+
+/// Android ended the app while the browser was open: the link that started it again finishes the sign-in.
+#[cfg(target_os = "android")]
+pub async fn finish_app_link(app: &AppHandle) {
+    let api = app.state::<CloudState>().api.clone();
+    let done = match auth::app_link::finish(&api).await {
+        Ok(Some(fresh)) => signed_in(app, fresh).await,
+        Ok(None) => return,
+        Err(e) => Err(e),
+    };
+    match done {
+        // The page may already show the sign-in step: load it again, now signed in.
+        Ok(()) => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.eval("location.reload()");
+            }
+        }
+        Err(e) => crate::phone::toast(&format!("Sign-in failed. {e}")),
+    }
 }
 
 /// Returns true when a confirmation mail was sent: its link confirms the address, then the person signs in.
@@ -478,7 +498,70 @@ fn take_settings(app: &AppHandle, value: &Value) -> AppResult<()> {
     Ok(())
 }
 
+/// The profile's name and picture out of a settings value (the account's or this phone's).
+fn profile_of(value: &Value) -> Value {
+    let general = &value["general"];
+    let mut out = serde_json::json!({ "general": {} });
+    for key in ["profileName", "profilePicture"] {
+        if !general[key].is_null() {
+            out["general"][key] = general[key].clone();
+        }
+    }
+    out
+}
+
+/// The phone's part of the settings sync: only the profile's name and picture. A change made on the phone is written
+/// into the account's settings without touching the PC's other settings there.
+async fn sync_profile(app: &AppHandle, me: Me<'_>, kept: &mut SyncState) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let mine = profile_of(&local::portable(&state.settings()));
+    let remote = sync::settings(me).await?;
+    let changed_here = kept.settings.as_ref().is_some_and(|base| *base != mine);
+    let send = |base: Option<&Value>| {
+        let mut value = base.cloned().unwrap_or_else(|| serde_json::json!({}));
+        if !value["general"].is_object() {
+            value["general"] = serde_json::json!({});
+        }
+        for key in ["profileName", "profilePicture"] {
+            value["general"][key] = mine["general"][key].clone();
+        }
+        value
+    };
+    match remote {
+        None => {
+            if changed_here {
+                sync::send_settings(me, &send(None)).await?;
+                kept.settings = Some(mine);
+                kept.settings_seen = None;
+            }
+        }
+        Some(r) if kept.settings_seen.as_deref() != Some(r.updated_at.as_str()) => {
+            if changed_here && settings_saved_at(&state)? > local::normal_time(&r.updated_at) {
+                sync::send_settings(me, &send(Some(&r.value))).await?;
+                kept.settings = Some(mine);
+                kept.settings_seen = None;
+            } else {
+                take_settings(app, &profile_of(&r.value))?;
+                kept.settings = Some(profile_of(&local::portable(&state.settings())));
+                kept.settings_seen = Some(r.updated_at);
+            }
+        }
+        Some(r) if changed_here => {
+            sync::send_settings(me, &send(Some(&r.value))).await?;
+            kept.settings = Some(mine);
+            kept.settings_seen = None;
+        }
+        Some(_) => {}
+    }
+    Ok(())
+}
+
 async fn sync_settings(app: &AppHandle, me: Me<'_>, kept: &mut SyncState) -> AppResult<()> {
+    // The phone keeps its own settings: how Voiscription works on Android and on a PC is chosen separately. Only
+    // the name and the picture of the profile travel with the account, like transcripts, recordings and statistics.
+    if cfg!(mobile) {
+        return sync_profile(app, me, kept).await;
+    }
     let state = app.state::<AppState>();
     let mine = local::portable(&state.settings());
     let remote = sync::settings(me).await?;
@@ -654,7 +737,7 @@ pub async fn connect_provider(
 ) -> AppResult<Connect> {
     require_sync(app, &session(app).await?)?;
     let api = app.state::<CloudState>().api.clone();
-    let other = auth::with_provider(&api, provider, open).await?;
+    let other = auth::with_provider(&api, provider, false, open).await?;
     with_other(app, other).await
 }
 
@@ -876,7 +959,7 @@ pub fn update_status(app: &AppHandle) -> UpdateStatus {
     let snoozed = available
         .as_ref()
         .is_some_and(|r| r.version == snooze.version && chrono::Utc::now().timestamp() < snooze.until);
-    UpdateStatus { current: env!("CARGO_PKG_VERSION"), available, snoozed }
+    UpdateStatus { current: crate::APP_VERSION, available, snoozed }
 }
 
 pub fn remind_later(app: &AppHandle) -> AppResult<()> {
@@ -896,15 +979,24 @@ fn idle(state: &AppState) -> bool {
 }
 
 pub async fn check_update(app: &AppHandle, at_start: bool) -> AppResult<UpdateStatus> {
-    let found = update::latest(update::OFFICIAL, env!("CARGO_PKG_VERSION")).await?;
+    // The releases on GitHub are the Windows app; the Android app has its own numbers and is published on the
+    // website, so it asks the website.
+    let found = if cfg!(mobile) {
+        update::latest_android(update::ANDROID_SITE, crate::APP_VERSION).await?
+    } else {
+        update::latest(update::OFFICIAL, env!("CARGO_PKG_VERSION")).await?
+    };
     if let Ok(mut u) = app.state::<CloudState>().update.lock() {
         u.clone_from(&found);
     }
     let status = update_status(app);
     emit(app, events::UPDATE_CHANGED, status.clone());
     let Some(release) = found else { return Ok(status) };
+    if cfg!(mobile) {
+        crate::phone::imp::notify_update(&release.version, &release.url);
+    }
     let state = app.state::<AppState>();
-    if at_start && state.settings().general.auto_update && idle(&state) {
+    if !cfg!(mobile) && at_start && state.settings().general.auto_update && idle(&state) {
         notice(app, "info", format!("Installing Voiscription {}…", release.version));
         match install_update(app).await {
             Ok(()) => return Ok(status),
@@ -923,7 +1015,14 @@ pub async fn check_update(app: &AppHandle, at_start: bool) -> AppResult<UpdateSt
     Ok(status)
 }
 
+/// On Android a new version is a new APK from the release page; the app cannot replace itself.
+#[cfg(mobile)]
+pub async fn install_update(_app: &AppHandle) -> AppResult<()> {
+    Err(cloud_error("Download the new version from the release page."))
+}
+
 /// Downloads the new version, checks its signature against the key built into this app, and installs it.
+#[cfg(desktop)]
 pub async fn install_update(app: &AppHandle) -> AppResult<()> {
     use tauri_plugin_updater::UpdaterExt;
     let failed = |_| cloud_error("The update could not be installed. Download it from the release page instead.");

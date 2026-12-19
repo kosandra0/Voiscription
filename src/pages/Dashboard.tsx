@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { HERE, isAndroid } from "../lib/platform";
 import { Gauge, KeyRound, Sparkles, TriangleAlert } from "lucide-react";
 import { ChevronRight, Icon, type IconId } from "../components/Icon";
 import { HeaderTools } from "../components/HeaderTools";
@@ -24,11 +25,14 @@ export default function Dashboard() {
   const libraryVersion = useStore((s) => s.libraryVersion);
   const shortcutProblems = useStore((s) => s.shortcutProblems);
   const [week, setWeek] = useState<UsageSummary | null>(null);
+  // Everything since the first use: the same numbers as "All time" in Statistics.
+  const [total, setTotal] = useState<UsageSummary | null>(null);
   const [recent, setRecent] = useState<TranscriptSummary[] | null>(null);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     api.usageSummary("7").then(setWeek).catch(() => {});
+    api.usageSummary("0").then(setTotal).catch(() => {});
     api
       .listTranscripts({ limit: 5, sort: "newest" })
       .then(setRecent)
@@ -68,8 +72,8 @@ export default function Dashboard() {
       <PageHeader
         title={settings.general.profileName ? `${greeting()}, ${settings.general.profileName}` : greeting()}
         subtitle={
-          week && week.words > 0
-            ? `You dictated and transcribed ${week.words.toLocaleString()} words in ${formatSpan(week.ms)} over the last 7 days.`
+          total && total.words > 0
+            ? `Altogether you dictated and transcribed ${total.words.toLocaleString()} words in ${formatSpan(total.ms)} on ${total.activeDays} ${total.activeDays === 1 ? "day" : "days"}.`
             : "Voice typing, recordings and transcripts in one calm place."
         }
         actions={<HeaderTools />}
@@ -81,24 +85,24 @@ export default function Dashboard() {
           <small>so the greeting says “{greeting()}, your name”</small>
         </button>
       )}
-      <div className="stat-strip" role="group" aria-label="The last 7 days">
+      <div className="stat-strip" role="group" aria-label="All time">
         <div className="stat">
           <span className="stat-icon"><Icon id="stat-words" size={22} /></span>
-          <div><strong>{(week?.words ?? 0).toLocaleString()}</strong><span>Words transcribed</span></div>
+          <div><strong>{(total?.words ?? 0).toLocaleString()}</strong><span>Words transcribed</span></div>
         </div>
         <div className="stat">
           <span className="stat-icon"><Icon id="stat-time" size={22} /></span>
-          <div><strong>{formatSpan(week?.ms ?? 0)}</strong><span>Total time</span></div>
+          <div><strong>{formatSpan(total?.ms ?? 0)}</strong><span>Total time</span></div>
         </div>
         <div className="stat">
           <span className="stat-icon"><Icon id="stat-transcripts" size={22} /></span>
-          <div><strong>{(week?.sessions ?? 0).toLocaleString()}</strong><span>Transcripts</span></div>
+          <div><strong>{(total?.sessions ?? 0).toLocaleString()}</strong><span>Transcripts</span></div>
         </div>
         <div className="stat">
           <span className="stat-icon"><Icon id="stat-days" size={22} /></span>
-          <div><strong>{week?.activeDays ?? 0}</strong><span>Days active</span></div>
+          <div><strong>{total?.activeDays ?? 0}</strong><span>Days active</span></div>
         </div>
-        <button type="button" className="stat-bars" aria-label="See statistics" title="See statistics" onClick={() => go("statistics")}>
+        <button type="button" className="stat-bars" aria-label="The last 14 days. See statistics" title="The last 14 days. See statistics" onClick={() => go("statistics")}>
           {(week?.days ?? []).slice(-14).map((d, _i, all) => {
             const top = Math.max(1, ...all.map((x) => x.words));
             return <i key={d.date} style={{ height: `${Math.max(8, Math.round((d.words / top) * 100))}%` }} />;
@@ -107,12 +111,12 @@ export default function Dashboard() {
       </div>
 
       {(!anySource || !liveReady) && (
-        <Card title="Get started" description="Three short steps. Work offline for free, or use your own cloud account.">
+        <Card title="Get started" description={isAndroid ? "Three short steps, with your own AI provider account." : "Three short steps. Work offline for free, or use your own cloud account."}>
           <ol className="steps">
             <li className={anySource ? "done" : ""}>
               <div>
-                <strong>Download a speech model or connect a provider</strong>
-                <p className="muted">A speech model works offline without an API key. Cloud providers need a key, which is stored in Windows Credential Manager.</p>
+                <strong>{isAndroid ? "Connect a provider" : "Download a speech model or connect a provider"}</strong>
+                <p className="muted">{isAndroid ? "Add your API key. It is stored encrypted on this phone and stays there after updates." : "A speech model works offline without an API key. Cloud providers need a key, which is stored in Windows Credential Manager."}</p>
               </div>
             </li>
             <li className={liveReady ? "done" : ""}>
@@ -125,7 +129,13 @@ export default function Dashboard() {
               <div>
                 <strong>Try it</strong>
                 <p className="muted">
-                  Click into any text box in another app and press <Kbd accel={settings.voice.shortcuts.toggle} />.
+                  {isAndroid ? (
+                    "Turn on the Voiscription voice keyboard in Voice Typing. Then tap a text box in any app, switch to that keyboard, tap the microphone and speak."
+                  ) : (
+                    <>
+                      Click into any text box in another app and press <Kbd accel={settings.voice.shortcuts.toggle} />.
+                    </>
+                  )}
                 </p>
               </div>
             </li>
@@ -138,7 +148,7 @@ export default function Dashboard() {
         </Card>
       )}
 
-      {shortcutProblems.length > 0 && (
+      {!isAndroid && shortcutProblems.length > 0 && (
         <div className="notice warn" role="alert">
           <TriangleAlert size={18} />
           <div>
@@ -172,15 +182,19 @@ export default function Dashboard() {
             </span>
             <h2>Voice typing</h2>
           </div>
-          <p className="muted">
-            Press <Kbd accel={settings.voice.shortcuts.toggle} /> in any app
-            {settings.voice.pushToTalkEnabled && (
-              <>
-                , or hold <Kbd accel={settings.voice.shortcuts.pushToTalk} />
-              </>
-            )}
-            .
-          </p>
+          {isAndroid ? (
+            <p className="muted">Switch to the Voiscription voice keyboard in any app, tap the microphone and speak; your words are written where the cursor is.</p>
+          ) : (
+            <p className="muted">
+              Press <Kbd accel={settings.voice.shortcuts.toggle} /> in any app
+              {settings.voice.pushToTalkEnabled && (
+                <>
+                  , or hold <Kbd accel={settings.voice.shortcuts.pushToTalk} />
+                </>
+              )}
+              .
+            </p>
+          )}
           <Button variant="primary" onClick={() => go("voice")}>
             Open voice typing
           </Button>
@@ -192,7 +206,7 @@ export default function Dashboard() {
             </span>
             <h2>Record audio</h2>
           </div>
-          <p className="muted">Lossless WAV from your microphone, saved on this PC.</p>
+          <p className="muted">Lossless WAV from your microphone, saved on {HERE}.</p>
           <Button busy={starting} onClick={startRecording}>
             {recActive ? "Go to the recording" : "Start recording"}
           </Button>

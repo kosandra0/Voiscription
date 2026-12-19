@@ -405,6 +405,11 @@ impl SessionCtx {
 /// Records the state in the snapshot, then emits it to all windows.
 fn emit_state(app: &AppHandle, p: DictationStatePayload) {
     app.state::<AppState>().dictation.update_snapshot(|s| s.apply_state(&p));
+    crate::phone::dictation_state(p.state);
+    if let (true, "error", Some(why)) = (cfg!(target_os = "android"), p.state, p.error.as_deref()) {
+        // The dot and the keyboard are used over other apps, where Voiscription's own window cannot say what is wrong.
+        crate::phone::toast(why);
+    }
     emit(app, events::DICTATION_STATE, p);
 }
 
@@ -532,6 +537,7 @@ fn start_inner(app: &AppHandle, state: &AppState, origin: &str) -> AppResult<Str
         stream: Some(StreamTarget { rate, frame_ms, tx: audio_tx, vad, noise: Noise::parse(&settings.audio.noise) }),
         level_interval_ms: interval,
         on_level: Some(Box::new(move |rms, peak| {
+            crate::phone::dictation_level(rms);
             events::emit_visible(
                 &level_app,
                 events::AUDIO_LEVEL,
@@ -1041,6 +1047,9 @@ async fn run_session(
     if clipboard_at_end(ending, &ctx.mode, t.insertion_failed, untyped_finals, ctx.clipboard_fallback, !text.is_empty())
     {
         copy_to_clipboard(&app, &text);
+    } else if cfg!(target_os = "android") && ending == Ending::Finished && !t.inserted_any && !text.is_empty() {
+        // Android without the Voiscription keyboard open: the words are copied, ready to paste where they belong.
+        copy_on_phone(&app, &text);
     }
     let languages = languages_of(&ctx, &t, &recognised);
     if !text.is_empty() {
@@ -2299,7 +2308,8 @@ async fn insert_with_policy(
             }
         }
         Ok(Ok(InsertOutcome::FocusChanged | InsertOutcome::NoTarget)) => {
-            if !t.preview_notice_sent {
+            // On Android the words are copied at the end instead (copy_on_phone), so no notice here.
+            if !t.preview_notice_sent && !cfg!(target_os = "android") {
                 t.preview_notice_sent = true;
                 let msg = if ctx.target_policy == "current" {
                     "These words are shown here only. Click into a text box in another app and the next words are typed there."
@@ -2360,6 +2370,17 @@ fn copy_to_clipboard(app: &AppHandle, text: &str) {
             "The dictated text could not be typed, so it was copied to the clipboard. Paste it with Ctrl+V.",
         ),
         Err(_) => notice(app, "error", "Typing and clipboard copy both failed; the text is kept in Voiscription."),
+    }
+}
+
+/// Android, when no text box could be written into: the session text goes to the clipboard, with a short message over
+/// whatever app is on the screen.
+fn copy_on_phone(app: &AppHandle, text: &str) {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    if app.clipboard().write_text(text.to_string()).is_ok() {
+        crate::phone::toast(
+            "Copied. Hold the text box and tap Paste, or switch to the Voiscription keyboard to type straight into it.",
+        );
     }
 }
 

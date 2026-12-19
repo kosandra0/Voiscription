@@ -7,11 +7,14 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import CloudPage from "./pages/Cloud";
 import { api, errorMessage, EVENTS, on, onVisible, type DictationStatePayload, type InstallProgress, type JobInfo, type LevelPayload, type NoticePayload, type RecordingStatus, type TextPayload, type TranslationProgress, type AppSettings } from "./lib/tauri";
 import { applyAppearance } from "./lib/appearance";
+import { paintBars, recolourDot } from "./lib/phone";
 import { offlineMessage } from "./lib/connection";
 import { joinPhrase } from "./lib/formatting";
+import { firstChoice } from "./lib/catalogue";
 import { useLevel, useStore, type Page } from "./store";
 import { Button, Modal } from "./components/ui";
 import { WindowFrame } from "./components/WindowFrame";
+import { isAndroid } from "./lib/platform";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import Dashboard from "./pages/Dashboard";
 import VoiceTyping from "./pages/VoiceTyping";
@@ -259,6 +262,8 @@ function Toasts() {
 export default function App() {
   const page = useStore((s) => s.page);
   const go = useStore((s) => s.go);
+  /** The menu on a phone is open. */
+  const [drawer, setDrawer] = useState(false);
   const settings = useStore((s) => s.settings);
   const dictation = useStore((s) => s.dictation);
   const paused = useStore((s) => s.dictationPaused);
@@ -267,6 +272,23 @@ export default function App() {
   const online = useStore((s) => s.online);
   const [loadError, setLoadError] = useState<string | null>(null);
   const updateSettings = useStore((s) => s.updateSettings);
+  const providers = useStore((s) => s.providers);
+  const registry = useStore((s) => s.registry);
+  const ai = settings?.ai;
+  // A key alone does nothing until a provider is selected, so the first connected one is selected for the user.
+  const choosing = useRef(false);
+  useEffect(() => {
+    const first = ai && !choosing.current ? firstChoice(registry, providers, ai) : null;
+    if (!first) return;
+    choosing.current = true;
+    void updateSettings((s) => {
+      s.ai.liveProvider = first.live as typeof s.ai.liveProvider;
+      s.ai.fileProvider = first.file as typeof s.ai.fileProvider;
+      s.ai.enhanceProvider = first.text as typeof s.ai.enhanceProvider;
+    }).finally(() => {
+      choosing.current = false;
+    });
+  }, [ai, providers, registry, updateSettings]);
   const mainRef = useRef<HTMLElement>(null);
   const appRef = useRef<HTMLDivElement>(null);
   /** Width of the sidebar before its button was pressed; -1 = no change to show. */
@@ -316,6 +338,11 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (settings) applyAppearance(settings.appearance);
+    // The floating dot over other apps follows the theme.
+    if (settings && isAndroid) {
+      void recolourDot();
+      void paintBars(document.documentElement.dataset.tone === "light");
+    }
   }, [settings?.appearance]); // eslint-disable-line react-hooks/exhaustive-deps
   // Low-resource mode also drops decorative motion in the UI (see styles.css).
   useEffect(() => {
@@ -360,29 +387,42 @@ export default function App() {
 
   const listening = dictation && ["connecting", "listening", "finishing"].includes(dictation.state);
   const isRec = recording && recording.state !== "idle";
-  const collapsed = settings.appearance.sidebarCollapsed;
+  // On a phone the sidebar is a menu that slides in over the page, and it is never narrowed to icons.
+  const collapsed = settings.appearance.sidebarCollapsed && !isAndroid;
+  const current = NAV.find((n): n is { id: Page; label: string } => n !== "sep" && n.id === page);
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
     <WindowFrame titleBar={settings.appearance.titleBar}>
-    <div className="app" data-collapsed={collapsed || undefined} ref={appRef}>
+    <div className="app" data-collapsed={collapsed || undefined} data-drawer={drawer || undefined} ref={appRef}>
+      {isAndroid && (
+        <header className="mobile-bar">
+          <button type="button" className="icon-btn" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}>
+            <Icon id="sidebar-expand" size={22} />
+          </button>
+          <span className="mobile-title">{current?.label ?? "Voiscription"}</span>
+        </header>
+      )}
+      {isAndroid && drawer && <div className="drawer-scrim" aria-hidden onClick={() => setDrawer(false)} />}
       <nav className="sidebar" aria-label="Main" ref={sideRef}>
         <span className="nav-indicator" ref={indRef} aria-hidden />
         <div className="brand">
           <AnimatedLogo className="brand-mark" size={42} />
           <span>Voiscription</span>
-          <button type="button" className="icon-btn sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} onClick={() => {
-              sideBefore.current = appRef.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? -1;
-              updateSettings((s) => void (s.appearance.sidebarCollapsed = !collapsed));
-            }}>
-            <Icon id={collapsed ? "sidebar-expand" : "sidebar-collapse"} size={18} />
-          </button>
+          {!isAndroid && (
+            <button type="button" className="icon-btn sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} onClick={() => {
+                sideBefore.current = appRef.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? -1;
+                updateSettings((s) => void (s.appearance.sidebarCollapsed = !collapsed));
+              }}>
+              <Icon id={collapsed ? "sidebar-expand" : "sidebar-collapse"} size={18} />
+            </button>
+          )}
         </div>
         {NAV.map((n, i) =>
           n === "sep" ? (
             <div className="nav-sep" key={i} />
           ) : (
-            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => go(n.id)}>
+            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => { setDrawer(false); go(n.id); }}>
               <Icon id={PAGE_ICON[n.id]} size={18} />
               <span>{n.label}</span>
             </button>

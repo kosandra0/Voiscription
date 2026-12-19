@@ -9,6 +9,7 @@ import { modelFor, taskState, usable, writerOf } from "../lib/providerState";
 import { useStore } from "../store";
 import { Badge, Button, Card, Empty, PageHeader, Progress, Toggle } from "../components/ui";
 import { EngineSelect, ModelSuggestion, OutputFields } from "../components/Output";
+import { HERE, isAndroid } from "../lib/platform";
 
 const AUDIO = ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "wma", "webm"];
 const VIDEO = ["mp4", "mov", "mkv", "avi", "webm", "m4v"];
@@ -204,8 +205,8 @@ export default function TranscribeFiles() {
         title="Transcribe Files"
         subtitle={
           isLocal
-            ? "Audio and video files are converted and transcribed on this PC. Nothing is uploaded."
-            : "Audio and video files are converted to speech-only audio on this PC, split into parts and sent to your provider."
+            ? `Audio and video files are converted and transcribed on ${HERE}. Nothing is uploaded.`
+            : `Audio and video files are converted to speech-only audio on ${HERE}, split into parts and sent to your provider.`
         }
         actions={
           ready ? (
@@ -226,7 +227,7 @@ export default function TranscribeFiles() {
           <TriangleAlert size={18} />
           <div>
             <strong>Choose a file transcription provider and model.</strong>
-            <p className="muted">Work offline with a downloaded speech model, or connect a cloud provider with your own key.</p>
+            <p className="muted">{isAndroid ? "Connect a cloud provider with your own key under AI Providers." : "Work offline with a downloaded speech model, or connect a cloud provider with your own key."}</p>
             <div className="row">
               <Button size="sm" variant="primary" onClick={() => go("providers")}>
                 Set up AI providers
@@ -236,7 +237,7 @@ export default function TranscribeFiles() {
         </div>
       )}
 
-      {ffmpeg && !ffmpeg.found && (
+      {!isAndroid && ffmpeg && !ffmpeg.found && (
         <div className="notice warn">
           <TriangleAlert size={18} />
           <div>
@@ -291,7 +292,7 @@ export default function TranscribeFiles() {
         <Upload size={28} className="muted" aria-hidden />
         <strong>Drop audio or video files here</strong>
         <div className="formats" aria-label="Supported formats">
-          <Badge tone="good">WAV · no FFmpeg needed</Badge>
+          <Badge tone="good">{isAndroid ? "WAV" : "WAV · no FFmpeg needed"}</Badge>
           {[...new Set([...AUDIO, ...VIDEO])]
             .filter((e) => e !== "wav")
             .map((e) => (
@@ -300,11 +301,11 @@ export default function TranscribeFiles() {
               </Badge>
             ))}
         </div>
-        {ffmpeg && !ffmpeg.found && <span className="hint">Formats other than WAV need FFmpeg.</span>}
+        {!isAndroid && ffmpeg && !ffmpeg.found && <span className="hint">Formats other than WAV need FFmpeg.</span>}
         <Button variant="primary" busy={busy} disabled={!ready} onClick={pick}>
           Choose files
         </Button>
-        {ffmpeg?.found && <span className="hint">FFmpeg {ffmpeg.version ?? ""} ({ffmpeg.source})</span>}
+        {!isAndroid && ffmpeg?.found && <span className="hint">FFmpeg {ffmpeg.version ?? ""} ({ffmpeg.source})</span>}
       </div>
 
       {jobs.length === 0 && queue}

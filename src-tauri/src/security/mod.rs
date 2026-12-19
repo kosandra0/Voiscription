@@ -214,7 +214,90 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// Android: the Kotlin `SecretStore` encrypts with a key in the Android Keystore (see gen/android). Rust reaches it
+/// through JNI; the app's own class loader is used, because this thread was not started by Java.
+#[cfg(target_os = "android")]
+mod imp {
+    use jni::objects::{JObject, JString, JValue};
+    use jni::JNIEnv;
+
+    use crate::error::{AppError, AppResult};
+
+    const CLASS: &str = "com.voiscrption.app.SecretStore";
+
+    fn failed() -> AppError {
+        AppError::Credential("the Android key store did not answer".into())
+    }
+
+    /// Runs `f` with the app's context and the SecretStore class. A Java exception becomes an error, never a crash.
+    fn with_store<T>(f: impl FnOnce(&mut JNIEnv, &JObject, &JObject) -> jni::errors::Result<T>) -> AppResult<T> {
+        let ctx = ndk_context::android_context();
+        // SAFETY: the pointers come from the Android runtime and stay valid while the app runs.
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|_| failed())?;
+        let mut env = vm.attach_current_thread().map_err(|_| failed())?;
+        // SAFETY: a global reference to the app context, kept by the runtime.
+        let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let result = (|| {
+            let loader = env.call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+            let name = env.new_string(CLASS)?;
+            let class = env
+                .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?
+                .l()?;
+            f(&mut env, &context, &class)
+        })();
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        std::mem::forget(context);
+        result.map_err(|_| failed())
+    }
+
+    pub fn write(target: &str, secret: &str) -> AppResult<()> {
+        with_store(|env, ctx, class| {
+            let (t, s) = (env.new_string(target)?, env.new_string(secret)?);
+            env.call_static_method(
+                <&jni::objects::JClass>::from(class),
+                "write",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+                &[JValue::Object(ctx), JValue::Object(&t), JValue::Object(&s)],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn read(target: &str) -> AppResult<Option<String>> {
+        with_store(|env, ctx, class| {
+            let t = env.new_string(target)?;
+            let v = env
+                .call_static_method(
+                    <&jni::objects::JClass>::from(class),
+                    "read",
+                    "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                    &[JValue::Object(ctx), JValue::Object(&t)],
+                )?
+                .l()?;
+            if v.is_null() {
+                return Ok(None);
+            }
+            Ok(Some(env.get_string(&JString::from(v))?.into()))
+        })
+    }
+
+    pub fn delete(target: &str) -> AppResult<()> {
+        with_store(|env, ctx, class| {
+            let t = env.new_string(target)?;
+            env.call_static_method(
+                <&jni::objects::JClass>::from(class),
+                "delete",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[JValue::Object(ctx), JValue::Object(&t)],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 mod imp {
     use crate::error::{AppError, AppResult};
     pub fn write(_t: &str, _s: &str) -> AppResult<()> {

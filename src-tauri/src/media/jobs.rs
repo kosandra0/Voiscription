@@ -553,6 +553,33 @@ async fn process(app: &AppHandle, id: &str, cancel: &CancellationToken) -> AppRe
                 Err(e) => tracing::info!("native WAV read failed ({}), trying FFmpeg", e.kind()),
             }
         }
+        // Android has no FFmpeg: the phone's own decoders turn the file into a WAV first.
+        #[cfg(target_os = "android")]
+        if !done_natively {
+            mgr.update(app, id, |i| i.stage = "Reading media".into());
+            let decoded = temp_dir.join("decoded.wav");
+            let (src, dst) = (source.to_string_lossy().to_string(), decoded.to_string_lossy().to_string());
+            let code = tauri::async_runtime::spawn_blocking(move || crate::phone::imp::decode(&src, &dst))
+                .await
+                .map_err(|_| AppError::Internal("audio conversion crashed".into()))?;
+            match code {
+                0 => {}
+                1 => return Err(AppError::Media("This file has no audio track to transcribe.".into())),
+                _ => {
+                    return Err(AppError::Media(
+                        "This phone cannot read this file type. Try MP3, M4A, MP4, OGG, FLAC or WAV.".into(),
+                    ))
+                }
+            }
+            mgr.update(app, id, |i| i.stage = "Extracting audio".into());
+            let (src, dst, c) = (decoded.clone(), normalized.clone(), cancel.clone());
+            let ms = tauri::async_runtime::spawn_blocking(move || wav::normalize_wav(&src, &dst, &|| c.is_cancelled()))
+                .await
+                .map_err(|_| AppError::Internal("audio conversion crashed".into()))??;
+            let _ = std::fs::remove_file(&decoded);
+            mgr.update(app, id, |i| i.duration_ms = Some(ms));
+            done_natively = true;
+        }
         if !done_natively {
             let (tools, _) = ffmpeg::locate(settings.media.ffmpeg_dir.as_deref()).ok_or_else(|| {
                 AppError::Media(

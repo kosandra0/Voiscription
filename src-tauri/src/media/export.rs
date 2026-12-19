@@ -225,6 +225,7 @@ mod tests {
             updated_at: "2026-12-11T10:00:00Z".into(),
             is_favorite: false,
             folder: None,
+            device: None,
             segments,
             translations: Vec::new(),
             has_timestamps: has,

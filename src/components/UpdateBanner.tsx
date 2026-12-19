@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { cloud } from "../lib/cloud";
 import { errorMessage } from "../lib/tauri";
+import { isAndroid } from "../lib/platform";
 import { useStore } from "../store";
 import { Button, Modal } from "./ui";
 
@@ -16,6 +17,10 @@ export function UpdateBanner() {
   const version = update.available.version;
   const failed = (e: unknown) => toast("error", errorMessage(e));
   const install = async () => {
+    if (isAndroid) {
+      cloud.openUpdatePage().catch(failed);
+      return;
+    }
     setInstalling(true);
     try {
       // The app closes and opens again when this succeeds.
@@ -38,9 +43,11 @@ export function UpdateBanner() {
           onClose={() => !installing && close()}
           footer={
             <>
-              <Button variant="ghost" disabled={installing} onClick={() => cloud.openUpdatePage().catch(failed)}>
-                Download page
-              </Button>
+              {!isAndroid && (
+                <Button variant="ghost" disabled={installing} onClick={() => cloud.openUpdatePage().catch(failed)}>
+                  Download page
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 disabled={installing}
@@ -61,7 +68,9 @@ export function UpdateBanner() {
             <strong>Voiscription {version}</strong> is ready. You have {update.current}.
           </p>
           <p className="muted">
-            Update now downloads it, checks its signature and installs it. The app closes and opens again; your settings, transcripts and recordings stay as they are. Finish any recording or voice typing first.
+            {isAndroid
+              ? "Update now opens the download on the Voiscription website. Open the downloaded file to install it over this version; your settings, transcripts and recordings stay as they are."
+              : "Update now downloads it, checks its signature and installs it. The app closes and opens again; your settings, transcripts and recordings stay as they are. Finish any recording or voice typing first."}
           </p>
         </Modal>
       )}
@@ -73,9 +82,11 @@ export function UpdateBanner() {
           <Button size="sm" variant="primary" busy={installing} onClick={install}>
             Update now
           </Button>
-          <Button size="sm" onClick={() => cloud.openUpdatePage().catch(failed)}>
-            Download
-          </Button>
+          {!isAndroid && (
+            <Button size="sm" onClick={() => cloud.openUpdatePage().catch(failed)}>
+              Download
+            </Button>
+          )}
           <Button size="sm" variant="ghost" disabled={installing} onClick={() => cloud.remindLater().catch(failed)}>
             Remind me later
           </Button>

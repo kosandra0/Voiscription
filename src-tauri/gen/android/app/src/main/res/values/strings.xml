@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"Voiscription"</string>
+    <string name="main_activity_title">"Voiscription"</string>
+    <string name="keyboard_label">"Voiscription voice"</string>
+</resources>

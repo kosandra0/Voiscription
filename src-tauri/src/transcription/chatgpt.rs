@@ -175,9 +175,15 @@ async fn serve(mut stream: TcpStream, door: Door, found: mpsc::Sender<Reply>) {
         Reply::Refused => ("200 OK", "Not signed in", "You can close this tab and return to Voiscription."),
         Reply::Code { .. } => ("200 OK", "Almost done", "You can close this tab. Voiscription finishes the sign-in."),
     };
+    // On a phone, one tap leads back to the app.
+    let back = if cfg!(target_os = "android") && reply != Reply::Other {
+        "<p><a href=\"com.voiscrption.app://auth\">Open Voiscription</a></p>"
+    } else {
+        ""
+    };
     let page = format!(
         "<!doctype html><meta charset=utf-8><title>Voiscription</title><style>body{{font:16px system-ui;display:grid;\
-         place-content:center;height:90vh;text-align:center;color-scheme:light dark}}</style><h1>{title}</h1><p>{message}</p>"
+         place-content:center;height:90vh;text-align:center;color-scheme:light dark}}</style><h1>{title}</h1><p>{message}</p>{back}"
     );
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
@@ -230,6 +236,8 @@ pub async fn sign_in(open: impl FnOnce(&str) -> AppResult<()>) -> AppResult<()> 
         start: format!("/start/{}", random()),
         forward: authorize_url(&attempt, &session),
     };
+    // Until the sign-in is complete: Android pauses apps that are behind the browser.
+    let _awake = crate::phone::StayAwake::start();
     open(&format!("http://127.0.0.1:{port}{}", door.start))?;
     let reply = tokio::select! {
         r = wait_for_browser(listener, &door) => r,

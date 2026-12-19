@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- The plum of the Voiscription logo, behind it on round and shaped launcher icons. -->
+  <color name="ic_launcher_background">#5A1E3B</color>
+</resources>

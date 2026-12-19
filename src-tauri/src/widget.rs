@@ -80,6 +80,8 @@ pub fn resize(app: &AppHandle, voice: &crate::storage::settings::VoiceSettings) 
         let (Ok(pos), Ok(old)) = (win.outer_position(), win.outer_size()) else { return };
         let new = wanted.to_physical::<i32>(win.scale_factor().unwrap_or(1.0));
         let (x, y) = (pos.x + (old.width as i32 - new.width) / 2, pos.y + (old.height as i32 - new.height) / 2);
+        #[cfg(not(windows))]
+        let _ = (x, y);
         #[cfg(windows)]
         if let Ok(hwnd) = win.hwnd() {
             use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
@@ -90,6 +92,13 @@ pub fn resize(app: &AppHandle, voice: &crate::storage::settings::VoiceSettings) 
     });
 }
 
+/// Android has one window per app; the floating bubble there is drawn by Android itself, not by a second webview.
+#[cfg(mobile)]
+fn build(_app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    Err(tauri::Error::WindowNotFound)
+}
+
+#[cfg(desktop)]
 fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let first = size(&app.state::<crate::state::AppState>().settings().voice);
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("widget.html".into()))
@@ -225,6 +234,10 @@ fn handle(app: &AppHandle, req: Request) {
 }
 
 fn dispatch(app: &AppHandle, req: Request) {
+    // Nothing to show on Android (see `build`), and no error notice about it either.
+    if cfg!(mobile) {
+        return;
+    }
     let app2 = app.clone();
     if let Err(e) = app.run_on_main_thread(move || handle(&app2, req)) {
         tracing::warn!("widget request could not be scheduled: {e}");

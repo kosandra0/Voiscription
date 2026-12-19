@@ -21,6 +21,12 @@ export const THEMES: ThemeInfo[] = [
   { value: "light", label: "Daylight", tone: "light", preview: ["#f2f1ed", "#ffffff", "#3d6896"] },
   { value: "mist", label: "Mist", tone: "light", preview: ["#e2eaf3", "#c3d6f0", "#2f5c92"] },
   { value: "blossom", label: "Blossom", tone: "light", preview: ["#f6e9e8", "#f2c9d2", "#8f3d57"] },
+  { value: "aurora", label: "Aurora", tone: "dark", preview: ["#0b1a1c", "#1d5a4f", "#8ee6c4"] },
+  { value: "nebula", label: "Nebula", tone: "dark", preview: ["#120f24", "#4b2a6e", "#e0a8f0"] },
+  { value: "ocean", label: "Ocean", tone: "dark", preview: ["#08162a", "#16466e", "#8cc8f2"] },
+  { value: "graphite", label: "Graphite", tone: "dark", preview: ["#141517", "#34373d", "#c9ced8"] },
+  { value: "mint", label: "Mint", tone: "light", preview: ["#e9f4ef", "#c4e6d6", "#2d6b55"] },
+  { value: "lavender", label: "Lavender", tone: "light", preview: ["#efebf7", "#d8ccf0", "#5a4592"] },
 ];
 
 export const ACCENTS: Array<{ value: Accent; label: string; color: string | null }> = [

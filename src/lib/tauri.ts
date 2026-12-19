@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
-export type Theme = "plum" | "dark" | "light" | "system" | "lagoon" | "dusk" | "forest" | "rosewood" | "ember" | "mist" | "blossom";
+export type Theme = "plum" | "dark" | "light" | "system" | "lagoon" | "dusk" | "forest" | "rosewood" | "ember" | "mist" | "blossom" | "aurora" | "nebula" | "ocean" | "graphite" | "mint" | "lavender";
 /** Buttons of the window; "system": the title bar of Windows. */
 export type TitleBar = "windows" | "traffic" | "pill" | "minimal" | "system";
 export type Accent = "theme" | "slate" | "sage" | "amber" | "rose" | "violet";
@@ -272,6 +272,8 @@ export interface TranscriptSummary {
   folder: string | null;
   /** ISO 639-1 codes: named by the provider, otherwise estimated from the text on this PC. */
   languages: string[];
+  /** Where it was made: "pc" or "mobile"; null for transcripts made before this was recorded (all on a PC). */
+  device: "pc" | "mobile" | null;
 }
 export interface Segment { id: string; sequence: number; text: string; startMs: number | null; endMs: number | null; speaker: string | null; isFinal: boolean }
 export interface Translation { language: string; text: string; outdated: boolean; createdAt: string }
@@ -295,6 +297,7 @@ export interface TranscriptDetail {
   updatedAt: string;
   isFavorite: boolean;
   folder: string | null;
+  device: "pc" | "mobile" | null;
   segments: Segment[];
   translations: Translation[];
   hasTimestamps: boolean;
@@ -392,7 +395,34 @@ export interface DictationSnapshot { state: DictationStatePayload | null; finalT
 export interface LevelPayload { source: "recording" | "dictation" | "monitor"; rms: number; peak: number }
 export interface NoticePayload { level: "info" | "warning" | "error"; message: string }
 
+/** Android only: what the floating button needs, and whether it is on. */
+export interface PhoneStatus {
+  android: boolean;
+  overlay: boolean;
+  /** The Voiscription voice keyboard is turned on in Android's keyboard settings. */
+  keyboard: boolean;
+  bubble: boolean;
+  /** The dot stays after Voiscription is removed from Recent apps. */
+  keep: boolean;
+  /** The Voiscription keyboard is the keyboard in use. */
+  chosen: boolean;
+}
+
+/** Android only: how the floating dot looks. */
+export interface DotLook {
+  size: number;
+  opacity: number;
+  style: "glass" | "ring" | "mic";
+}
+
 export const api = {
+  phoneStatus: () => invoke<PhoneStatus>("phone_status"),
+  phoneOpenSetting: (which: "overlay" | "keyboard" | "pick" | "battery" | "autostart") => invoke<void>("phone_open_setting", { which }),
+  phoneSetBubble: (on: boolean) => invoke<PhoneStatus>("phone_set_bubble", { on }),
+  phoneSetKeepDot: (on: boolean) => invoke<PhoneStatus>("phone_set_keep_dot", { on }),
+  phoneSetBars: (colour: string, light: boolean) => invoke<void>("phone_set_bars", { colour, light }),
+  phoneDotLook: () => invoke<DotLook>("phone_dot_look"),
+  phoneSetDotLook: (look: DotLook, accent: string, accent2: string) => invoke<void>("phone_set_dot_look", { look, accent, accent2 }),
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<{ settings: AppSettings; shortcuts: ShortcutResult[]; lowResourceActive: boolean }>("save_settings", { settings }),

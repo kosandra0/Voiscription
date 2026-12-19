@@ -1,6 +1,8 @@
 //! Sending and fetching. A round first takes what changed in the account since the last round, then sends what
 //! changed here. The newer change wins; deletions travel as marks (`deleted_at`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use reqwest::Method;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -140,6 +142,16 @@ async fn remove(me: Me<'_>, table: &str, column: &str, ids: &[&str]) -> AppResul
 }
 
 /// A row with the owner's id added.
+static CLOUD_HAS_DEVICE: AtomicBool = AtomicBool::new(true);
+
+fn without_device(rows: &mut [Value]) {
+    for r in rows {
+        if let Some(o) = r.as_object_mut() {
+            o.remove("device");
+        }
+    }
+}
+
 fn owned<T: Serialize>(me: Me<'_>, row: &T) -> AppResult<Value> {
     let mut v = serde_json::to_value(row)?;
     v["user_id"] = json!(me.user);
@@ -297,8 +309,21 @@ async fn send_bundles(me: Me<'_>, db: &Db, part: &[(Bundle, i64)], out: &mut Out
     let ids: Vec<&str> = part.iter().map(|(b, _)| b.transcript.id.as_str()).collect();
     remove(me, "transcript_segments", "transcript_id", &ids).await?;
     remove(me, "transcript_translations", "transcript_id", &ids).await?;
-    let transcripts = part.iter().map(|(b, _)| owned(me, &b.transcript)).collect::<AppResult<Vec<_>>>()?;
-    upsert(me, "transcripts", "user_id,id", transcripts).await?;
+    let mut transcripts = part.iter().map(|(b, _)| owned(me, &b.transcript)).collect::<AppResult<Vec<_>>>()?;
+    // The account may not have the `device` column yet (it came with Android). Then the transcripts go without it,
+    // and the next start of the app tries again.
+    if !CLOUD_HAS_DEVICE.load(Ordering::Relaxed) {
+        without_device(&mut transcripts);
+    }
+    match upsert(me, "transcripts", "user_id,id", transcripts.clone()).await {
+        Err(e) if CLOUD_HAS_DEVICE.load(Ordering::Relaxed) && e.to_string().contains("device") => {
+            tracing::info!("cloud: transcripts have no device column yet; sending without it");
+            CLOUD_HAS_DEVICE.store(false, Ordering::Relaxed);
+            without_device(&mut transcripts);
+            upsert(me, "transcripts", "user_id,id", transcripts).await?;
+        }
+        other => other?,
+    }
     let segments = part.iter().flat_map(|(b, _)| &b.segments).map(|s| owned(me, s)).collect::<AppResult<Vec<_>>>()?;
     for chunk in segments.chunks(PAGE) {
         upsert(me, "transcript_segments", "user_id,id", chunk.to_vec()).await?;

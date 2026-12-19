@@ -1,4 +1,4 @@
-//! Voiscription: voice typing and AI transcription for Windows.
+//! Voiscription: voice typing and AI transcription for Windows and Android.
 
 pub mod audio;
 pub mod cloud;
@@ -6,6 +6,10 @@ pub mod commands;
 pub mod error;
 pub mod events;
 pub mod frame;
+#[cfg(desktop)]
+pub mod hotkeys;
+#[cfg(mobile)]
+#[path = "hotkeys/mobile.rs"]
 pub mod hotkeys;
 pub mod insertion;
 pub mod language;
@@ -13,6 +17,14 @@ pub mod logging;
 pub mod media;
 pub mod network;
 pub mod paths;
+pub mod phone;
+
+/// The version people see. The Android app counts on its own (1.0.0 is its first release); the Windows app uses the
+/// crate version. Keep the Android one equal to `version` in tauri.android.conf.json.
+/// Where this copy runs, stored with every transcript it makes: "mobile" on Android, "pc" on Windows.
+pub const DEVICE: &str = if cfg!(target_os = "android") { "mobile" } else { "pc" };
+
+pub const APP_VERSION: &str = if cfg!(target_os = "android") { "1.4.0" } else { env!("CARGO_PKG_VERSION") };
 pub mod recording;
 pub mod romanise;
 pub mod security;
@@ -20,6 +32,10 @@ pub mod state;
 pub mod storage;
 pub mod system;
 pub mod transcription;
+#[cfg(desktop)]
+pub mod tray;
+#[cfg(mobile)]
+#[path = "tray_mobile.rs"]
 pub mod tray;
 pub mod widget;
 
@@ -41,26 +57,31 @@ pub fn is_quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     if !system::may_start("com.voiscrption.desktop") {
         return;
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Shortcuts for the whole system, one running copy and updates from GitHub exist on the desktop only.
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(hotkeys::handle).build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(hotkeys::HotkeyRegistry::default())
         .setup(|app| {
             let handle = app.handle().clone();
             let paths = AppPaths::resolve(&handle)?;
             logging::init(paths.log_dir.clone());
-            tracing::info!("Voiscription {} starting", env!("CARGO_PKG_VERSION"));
+            tracing::info!("Voiscription {} starting", APP_VERSION);
             paths::clean_stale_job_dirs(&paths.temp_jobs_dir);
             transcription::local::SpeechDir(paths.speech_dir.clone()).clean_tmp();
             let db = Db::open(&paths.db_file)?;
@@ -114,6 +135,7 @@ pub fn run() {
             // Created only now: the page asks for the settings as soon as it is loaded, and the Windows question about
             // administrator rights above can stay open for minutes.
             build_main(&handle, own_frame)?;
+            phone::init(&handle);
             // The entry that starts the app with Windows asks for the tray only: the window stays closed until opened.
             if system::started_with_windows() && handle.state::<AppState>().settings().general.start_with_windows {
                 if let Some(w) = handle.get_webview_window("main") {
@@ -293,13 +315,30 @@ pub fn run() {
             commands::cloud::install_update,
             commands::cloud::remind_update_later,
             commands::cloud::open_update_page,
+            phone::phone_status,
+            phone::phone_open_setting,
+            phone::phone_set_bubble,
+            phone::phone_dot_look,
+            phone::phone_set_bars,
+            phone::phone_set_dot_look,
+            phone::phone_set_keep_dot,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Voiscription");
+        .build(tauri::generate_context!())
+        .expect("error while running Voiscription")
+        .run(|_app, event| {
+            // Android: removing Voiscription from Recent apps closes its window. With the dot kept, the app goes on
+            // without a window, so the dot keeps typing; the dot's Exit ends everything.
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = &event {
+                if cfg!(mobile) && phone::keep_running() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 /// The main window. With its own frame it is transparent, so that the page can round its corners; the page also draws
 /// the title bar then.
+#[cfg(desktop)]
 fn build_main(app: &AppHandle, own_frame: bool) -> tauri::Result<()> {
     let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Voiscription")
@@ -315,8 +354,18 @@ fn build_main(app: &AppHandle, own_frame: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+/// On Android the window fills the screen and has no frame.
+#[cfg(mobile)]
+fn build_main(app: &AppHandle, _own_frame: bool) -> tauri::Result<()> {
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())).build()?;
+    Ok(())
+}
+
 /// Changes between the title bar of Windows and the app's own.
 pub(crate) fn set_frame(app: &AppHandle, own_frame: bool) {
+    #[cfg(mobile)]
+    let _ = (app, own_frame);
+    #[cfg(desktop)]
     if let Some(w) = app.get_webview_window("main") {
         if let Err(e) = w.set_decorations(!own_frame).and_then(|()| w.set_shadow(!own_frame)) {
             tracing::warn!("title bar not changed: {e}");
@@ -329,6 +378,7 @@ pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         set_awake(&w, true);
         let _ = w.show();
+        #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.set_focus();
         #[cfg(windows)]
@@ -345,6 +395,8 @@ pub(crate) fn show_main(app: &AppHandle) {
 /// Takes away what belongs to a browser and not to an app: the right-click menu (Back, Refresh, Print) and, in the
 /// finished app, keys such as Ctrl+R and Ctrl+P. Copy, paste and undo keep working.
 pub(crate) fn no_browser_menu(w: &tauri::WebviewWindow) {
+    #[cfg(not(windows))]
+    let _ = w;
     #[cfg(windows)]
     {
         use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;

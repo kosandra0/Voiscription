@@ -2,7 +2,8 @@ import { Copy, ExternalLink } from "../components/Icon";
 import { AnimatedLogo } from "../components/AnimatedLogo";
 import { SocialIcon, type Brand } from "../components/SocialIcon";
 import { Button, Card, PageHeader } from "../components/ui";
-import { RELEASES } from "../lib/changelog";
+import { ANDROID_RELEASES, RELEASES } from "../lib/changelog";
+import { HERE, isAndroid } from "../lib/platform";
 import { api, errorMessage } from "../lib/tauri";
 import { useStore } from "../store";
 
@@ -18,7 +19,7 @@ export default function About() {
   const go = useStore((s) => s.go);
   const toast = useStore((s) => s.toast);
   const open = (link: string) => api.openAboutLink(link).catch((e) => toast("error", errorMessage(e)));
-  const build = RELEASES.find((r) => r.version === version)?.build;
+  const build = (isAndroid ? ANDROID_RELEASES : RELEASES).find((r) => r.version === version)?.build;
   return (
     <div className="page">
       <PageHeader title="About" subtitle="The app and the person who makes it." />
@@ -34,8 +35,8 @@ export default function About() {
             </p>
           </div>
         </div>
-        <p>Voice typing in any Windows program, a recording studio, and transcripts of audio and video files in many languages, also mixed ones.</p>
-        <p className="muted">Recordings, transcripts and settings stay on this PC. Sound and text go only to the AI providers you connect yourself, or to none if you use an offline model.</p>
+        <p>Voice typing in {isAndroid ? "any app on your phone" : "any Windows program"}, a recording studio, and transcripts of audio and video files in many languages, also mixed ones.</p>
+        <p className="muted">Recordings, transcripts and settings stay on {HERE}. Sound and text go only to the AI providers you connect yourself, or to none if you use an offline model.</p>
         <div className="row">
           <Button onClick={() => go("updates")}>What is new</Button>
           <Button onClick={() => go("guide")}>Open the guide</Button>

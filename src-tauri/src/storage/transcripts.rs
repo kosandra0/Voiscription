@@ -38,6 +38,8 @@ pub struct TranscriptSummary {
     pub folder: Option<String>,
     /// ISO 639-1 codes: named by the provider, otherwise estimated from the text on this PC.
     pub languages: Vec<String>,
+    /// "pc" or "mobile"; None when made before transcripts were tagged.
+    pub device: Option<String>,
 }
 
 /// The transcript in another language, next to the original.
@@ -72,6 +74,7 @@ pub struct TranscriptDetail {
     pub updated_at: String,
     pub is_favorite: bool,
     pub folder: Option<String>,
+    pub device: Option<String>,
     pub segments: Vec<Segment>,
     pub translations: Vec<Translation>,
     /// True when at least one segment carries real provider timestamps (enables SRT/VTT).
@@ -116,8 +119,8 @@ pub fn insert_completed(db: &Db, t: &NewTranscript) -> AppResult<String> {
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO transcripts (id, title, source_type, source_id, source_path, original_text, detected_language,
-            provider, model, duration_ms, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'completed', ?11, ?11)",
+            provider, model, duration_ms, status, created_at, updated_at, device)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'completed', ?11, ?11, ?12)",
         params![
             id,
             t.title,
@@ -129,7 +132,8 @@ pub fn insert_completed(db: &Db, t: &NewTranscript) -> AppResult<String> {
             t.provider,
             t.model,
             t.duration_ms,
-            now
+            now,
+            crate::DEVICE
         ],
     )?;
     {
@@ -199,6 +203,7 @@ fn summary_from_row(r: &Row) -> rusqlite::Result<TranscriptSummary> {
         has_enhanced: enhanced.is_some(),
         folder: r.get("folder")?,
         languages,
+        device: r.get("device")?,
     })
 }
 
@@ -213,7 +218,8 @@ pub fn list(db: &Db, f: &ListFilter) -> AppResult<Vec<TranscriptSummary>> {
     let pattern = if q.is_empty() { String::new() } else { format!("%{}%", escape_like(q)) };
     let sql = format!(
         "SELECT id, title, source_type, provider, model, duration_ms, status, created_at, updated_at, is_favorite,
-                folder, selected_text_version, detected_language, substr(original_text, 1, 600) AS original_text,
+                folder, device, selected_text_version, detected_language,
+                substr(original_text, 1, 600) AS original_text,
                 substr(enhanced_text, 1, 600) AS enhanced_text,
                 CASE WHEN provider = 'gemini' AND source_type <> 'dictation' THEN substr(original_text, 1, 4000) END
                   AS language_sample
@@ -275,6 +281,7 @@ pub fn get(db: &Db, id: &str) -> AppResult<TranscriptDetail> {
                 updated_at: r.get("updated_at")?,
                 is_favorite: r.get::<_, i64>("is_favorite")? != 0,
                 folder: r.get("folder")?,
+                device: r.get("device")?,
                 segments: Vec::new(),
                 translations: Vec::new(),
                 has_timestamps: false,

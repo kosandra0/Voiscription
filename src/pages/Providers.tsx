@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HERE, isAndroid } from "../lib/platform";
 import { HardDrive, ShieldCheck } from "lucide-react";
 import { CloudIcon as Cloud, Search } from "../components/Icon";
 import type { ModelUse, RegistryProvider, TaskProvider } from "../lib/tauri";
@@ -133,17 +134,17 @@ export default function Providers() {
 
   return (
     <div className="page">
-      <PageHeader title="AI Providers & Models" subtitle="Connect a provider with your own key, or transcribe on this PC without one." />
+      <PageHeader title="AI Providers & Models" subtitle={isAndroid ? "Connect a provider with your own key." : `Connect a provider with your own key, or transcribe on ${HERE} without one.`} />
 
-      <div className="grid-2">
-        <Card className="tile">
+      <div className={isAndroid ? undefined : "grid-2"}>
+        {!isAndroid && <Card className="tile">
           <div className="row nowrap">
             <div className="tile-icon">
               <HardDrive size={19} aria-hidden />
             </div>
             <h2>Use local transcription</h2>
           </div>
-          <p className="muted">No API key, works offline. Download one speech model; audio never leaves this PC.</p>
+          <p className="muted">No API key, works offline. Download one speech model; audio never leaves {HERE}.</p>
           <div className="row">
             {installed && !allLocal ? (
               <Button
@@ -164,7 +165,7 @@ export default function Providers() {
             )}
             {allLocal && installed && <Badge tone="good">In use</Badge>}
           </div>
-        </Card>
+        </Card>}
         <Card className="tile">
           <div className="row nowrap">
             <div className="tile-icon">
@@ -198,7 +199,7 @@ export default function Providers() {
         />
       </Card>
 
-      <LocalModels />
+      {!isAndroid && <LocalModels />}
 
       <section className="stack" id="catalogue" aria-label="Providers" style={{ scrollMarginTop: 16 }}>
         <div className="row">
@@ -251,7 +252,7 @@ export default function Providers() {
       <div className="notice info">
         <ShieldCheck size={18} aria-hidden />
         <p>
-          Keys are stored in Windows Credential Manager under your Windows account, never in the app database, settings or logs, and are sent only to the provider they belong to. {CAPABILITY_LABELS.liveTranscription} and file
+          Keys are stored {isAndroid ? "encrypted by Android on this phone" : "in Windows Credential Manager under your Windows account"}, never in the app database, settings or logs, and are sent only to the provider they belong to. {CAPABILITY_LABELS.liveTranscription} and file
           transcription send audio only after you start them.
         </p>
       </div>

@@ -12,13 +12,33 @@ pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
 pub fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        let builder = reqwest::Client::builder();
+        #[cfg(target_os = "android")]
+        let builder = builder.use_preconfigured_tls(android_tls());
+        builder
             .connect_timeout(Duration::from_secs(15))
             .pool_idle_timeout(Duration::from_secs(60))
-            .user_agent(concat!("Voiscription/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("Voiscription/{}", crate::APP_VERSION))
             .build()
             .expect("HTTP client")
     })
+}
+
+/// TLS for Android: rustls with Mozilla's root certificates. Certificates and host names are fully checked.
+// ring has no post-quantum key exchange; aws-lc-rs has, but needs cmake to build for Android.
+#[cfg(target_os = "android")]
+#[allow(deprecated)]
+fn android_tls() -> rustls::ClientConfig {
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("TLS versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config
 }
 
 /// Sends a request and returns the body as text, mapping HTTP errors to `ProviderError`.

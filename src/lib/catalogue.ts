@@ -1,5 +1,6 @@
 // Pure helpers behind the AI Providers page: labels, filters and the model picker's list (unit tested).
 import type { Capability, LocalStatus, ModelUse, PricingClass, ProviderStatus, ProviderTestRecord, RegistryProvider } from "./tauri";
+import { isAndroid } from "./platform";
 
 export const PRICING_LABELS: Record<PricingClass, string> = {
   freeLocal: "Free · local and offline",
@@ -63,6 +64,22 @@ export function isConnected(p: RegistryProvider, providers: ProviderStatus[], lo
   return providers.some((s) => s.provider === p.id && s.hasKey);
 }
 
+/**
+ * What to select after the first connection: for each task the connected provider that can do it. Nothing (null) when
+ * the user has already selected a provider for any task, so a choice of theirs is never changed.
+ */
+export function firstChoice(
+  registry: RegistryProvider[],
+  providers: ProviderStatus[],
+  ai: { liveProvider: string; fileProvider: string; enhanceProvider: string },
+): { live: string; file: string; text: string } | null {
+  if (ai.liveProvider || ai.fileProvider || ai.enhanceProvider) return null;
+  const connected = registry.filter((p) => p.auth !== "none" && isConnected(p, providers, null));
+  const pick = (use: ModelUse) => connected.find((p) => supports(p, use))?.id ?? "";
+  const choice = { live: pick("live"), file: pick("file"), text: pick("text") };
+  return choice.live || choice.file || choice.text ? choice : null;
+}
+
 /** A trial is not "free": it ends. Providers without an adapter only appear in the unfiltered list. */
 export function filterProviders(
   registry: RegistryProvider[],
@@ -70,6 +87,8 @@ export function filterProviders(
 ): RegistryProvider[] {
   const words = opts.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return registry.filter((p) => {
+    // The offline speech engine is a Windows program; the Android app does not have it.
+    if (isAndroid && p.auth === "none") return false;
     if (p.integration !== "available" && (opts.view !== "all" || opts.filters.size > 0)) return false;
     if (opts.view === "free" && !["freeLocal", "freeTier", "freeModelRouterKey"].includes(p.pricing)) return false;
     if (opts.view === "connected" && !isConnected(p, opts.providers, opts.local)) return false;

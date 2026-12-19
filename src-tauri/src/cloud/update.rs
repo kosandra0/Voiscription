@@ -29,6 +29,38 @@ pub fn newer(candidate: &str, current: &str) -> bool {
     matches!((numbers(candidate), numbers(current)), (Some(a), Some(b)) if a > b)
 }
 
+/// Where the Android app is published: the website only, never the GitHub releases (those are the Windows app).
+pub const ANDROID_SITE: &str = "https://kosandra0.github.io/Voiscription/";
+
+/// The newest Android version, from `android/latest.json` on the website, if it is newer than `current`.
+/// The file is `{"version": "1.1.0", "url": "https://kosandra0.github.io/Voiscription/#android"}`; a link anywhere
+/// else is not followed.
+pub async fn latest_android(site: &str, current: &str) -> AppResult<Option<Release>> {
+    let failed = || AppError::Cloud("Could not check for a new version.".into());
+    let response = client()
+        .get(format!("{site}android/latest.json"))
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|_| failed())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(failed());
+    }
+    let v: Value = serde_json::from_str(&response.text().await.map_err(|_| failed())?).map_err(|_| failed())?;
+    let version = v["version"].as_str().unwrap_or("");
+    if !newer(version, current) {
+        return Ok(None);
+    }
+    let url = v["url"].as_str().filter(|u| u.starts_with(ANDROID_SITE)).map(str::to_string);
+    Ok(Some(Release {
+        version: version.trim_start_matches('v').to_string(),
+        url: url.unwrap_or(format!("{ANDROID_SITE}#android")),
+    }))
+}
+
 /// The latest release, if it is newer than `current`.
 pub async fn latest(base: &str, current: &str) -> AppResult<Option<Release>> {
     let failed = || AppError::Cloud("Could not check for a new version.".into());

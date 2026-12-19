@@ -274,6 +274,22 @@ fn random() -> String {
     URL_SAFE_NO_PAD.encode(hash.finalize())
 }
 
+/// The sign-in page of `provider`, which comes back to `redirect` with a code that only `verifier` can use.
+fn authorize(api: &Api, provider: &str, redirect: &str, verifier: &str) -> AppResult<String> {
+    if !PROVIDERS.contains(&provider) {
+        return Err(AppError::Validation("Unknown way of signing in.".into()));
+    }
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let mut url =
+        Url::parse(&format!("{}/auth/v1/authorize", api.base)).map_err(|e| AppError::Internal(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("provider", provider)
+        .append_pair("redirect_to", redirect)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "s256");
+    Ok(url.into())
+}
+
 /// The way back from the browser: a server on this PC for one sign-in.
 pub struct Loopback {
     listener: TcpListener,
@@ -302,23 +318,9 @@ impl Loopback {
         format!("http://127.0.0.1:{}{}", self.port, self.path)
     }
 
-    fn challenge(&self) -> String {
-        URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()))
-    }
-
     /// Where the browser starts for this provider.
     fn authorize_url(&self, api: &Api, provider: &str) -> AppResult<String> {
-        if !PROVIDERS.contains(&provider) {
-            return Err(AppError::Validation("Unknown way of signing in.".into()));
-        }
-        let mut url =
-            Url::parse(&format!("{}/auth/v1/authorize", api.base)).map_err(|e| AppError::Internal(e.to_string()))?;
-        url.query_pairs_mut()
-            .append_pair("provider", provider)
-            .append_pair("redirect_to", &self.redirect())
-            .append_pair("code_challenge", &self.challenge())
-            .append_pair("code_challenge_method", "s256");
-        Ok(url.into())
+        authorize(api, provider, &self.redirect(), &self.verifier)
     }
 
     /// Waits for the browser and turns its code into a sign-in. `forward` is where the start page sends it.
@@ -341,13 +343,32 @@ impl Loopback {
 
 /// Stops waiting for the browser.
 pub fn cancel() {
+    #[cfg(target_os = "android")]
+    app_link::forget();
     CANCEL.notify_waiters();
 }
 
 /// The whole sign-in with Google, GitHub, Discord or Spotify. `open` shows an address in the user's browser.
-pub async fn with_provider(api: &Api, provider: &str, open: impl FnOnce(&str) -> AppResult<()>) -> AppResult<Session> {
+/// `keep` (Android): the sign-in may be finished after Android has ended and restarted the app.
+pub async fn with_provider(
+    api: &Api,
+    provider: &str,
+    keep: bool,
+    open: impl FnOnce(&str) -> AppResult<()>,
+) -> AppResult<Session> {
     // A second click starts again.
     cancel();
+    #[cfg(target_os = "android")]
+    return app_link::sign_in(api, provider, keep, open).await.map_err(|e| add_hint(provider, e));
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = keep;
+        through_this_pc(api, provider, open).await
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+async fn through_this_pc(api: &Api, provider: &str, open: impl FnOnce(&str) -> AppResult<()>) -> AppResult<Session> {
     let back = Loopback::new().await?;
     let forward = back.authorize_url(api, provider)?;
     open(&format!("http://127.0.0.1:{}{}", back.port, back.start))?;
@@ -371,6 +392,139 @@ fn add_hint(provider: &str, e: AppError) -> AppError {
     AppError::Cloud(format!("{}. {hint}", message.trim_end_matches('.')))
 }
 
+/// Android: the browser comes back through a page of the website that opens a link of the app. Android 11 and newer
+/// freeze an app that is behind the browser, so a server inside the app (as on a PC) would never answer.
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub mod app_link {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// Must be on the account service's list of allowed addresses (every page of the website is).
+    const RETURN_PAGE: &str = "https://kosandra0.github.io/Voiscription/app.html";
+    const SCHEME: &str = "com.voiscrption.app";
+    const STORE: &str = "browser-sign-in";
+    const TIME: Duration = Duration::from_secs(10 * 60);
+
+    static LINK: Mutex<Option<String>> = Mutex::new(None);
+    static ARRIVED: Notify = Notify::const_new();
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+    /// A sign-in that is open in the browser.
+    #[derive(Serialize, Deserialize)]
+    struct Open {
+        state: String,
+        verifier: String,
+        until: i64,
+    }
+
+    struct Waits;
+    impl Waits {
+        fn new() -> Waits {
+            WAITING.fetch_add(1, Ordering::SeqCst);
+            Waits
+        }
+    }
+    impl Drop for Waits {
+        fn drop(&mut self) {
+            WAITING.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    fn take() -> Option<String> {
+        LINK.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    /// The app was opened by a link. True: nobody is waiting for it, so `finish` must be called.
+    pub fn arrived(link: String) -> bool {
+        *LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(link);
+        ARRIVED.notify_one();
+        WAITING.load(Ordering::SeqCst) == 0
+    }
+
+    pub fn unread() -> bool {
+        LINK.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    pub fn forget() {
+        let _ = security::store_long(STORE, "");
+    }
+
+    async fn next() -> String {
+        loop {
+            if let Some(link) = take() {
+                return link;
+            }
+            ARRIVED.notified().await;
+        }
+    }
+
+    /// Only the answer to the sign-in with this `state` counts: any app or page can open the link.
+    pub(super) fn read(link: &str, state: &str) -> Reply {
+        let Ok(url) = Url::parse(link) else { return Reply::Other };
+        let same = url.query_pairs().any(|(k, v)| k == "s" && v == state);
+        if url.scheme() != SCHEME || url.host_str() != Some("auth") || state.is_empty() || !same {
+            return Reply::Other;
+        }
+        answer(&url)
+    }
+
+    pub async fn sign_in(
+        api: &Api,
+        provider: &str,
+        keep: bool,
+        open: impl FnOnce(&str) -> AppResult<()>,
+    ) -> AppResult<Session> {
+        let now = Open { state: random(), verifier: random(), until: chrono::Utc::now().timestamp() + 600 };
+        let start = authorize(api, provider, &format!("{RETURN_PAGE}?s={}", now.state), &now.verifier)?;
+        if keep {
+            security::store_long(STORE, &serde_json::to_string(&now).unwrap_or_default())?;
+        }
+        let _waits = Waits::new();
+        open(&start)?;
+        let answered = async {
+            loop {
+                match read(&next().await, &now.state) {
+                    Reply::Code(code) => return Ok(code),
+                    Reply::Refused(why) => return Err(refused(why)),
+                    Reply::Other => {}
+                }
+            }
+        };
+        let code = tokio::select! {
+            code = answered => code,
+            _ = CANCEL.notified() => return Err(AppError::Cancelled),
+            _ = tokio::time::sleep(TIME) => Err(refused("No answer from the browser in time. Try again.")),
+        };
+        forget();
+        exchange(api, &code?, &now.verifier).await
+    }
+
+    /// Finishes a sign-in whose app was ended by Android while the browser was open.
+    pub async fn finish(api: &Api) -> AppResult<Option<Session>> {
+        let Some(link) = take() else { return Ok(None) };
+        let saved = security::read_long(STORE)?.unwrap_or_default();
+        let Ok(open) = serde_json::from_str::<Open>(&saved) else { return Ok(None) };
+        if open.until < chrono::Utc::now().timestamp() {
+            forget();
+            return Ok(None);
+        }
+        match read(&link, &open.state) {
+            Reply::Other => Ok(None),
+            Reply::Refused(why) => {
+                forget();
+                Err(refused(why))
+            }
+            Reply::Code(code) => {
+                forget();
+                exchange(api, &code, &open.verifier).await.map(Some)
+            }
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Reply {
     /// Not the answer we wait for: another page, an icon, or a wrong path.
@@ -387,6 +541,11 @@ fn read_reply(line: &str, path: &str) -> Reply {
     if url.path() != path {
         return Reply::Other;
     }
+    answer(&url)
+}
+
+/// The code or the refusal in the address the browser came back with.
+fn answer(url: &Url) -> Reply {
     let get = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
     if get("error").is_some() || get("error_code").is_some() {
         let why = get("error_description").unwrap_or_default();
@@ -495,6 +654,25 @@ mod tests {
     }
 
     #[test]
+    fn a_link_into_the_app_must_belong_to_this_sign_in() {
+        use app_link::read;
+        assert_eq!(read("com.voiscrption.app://auth?s=abc&code=c1", "abc"), Reply::Code("c1".into()));
+        for other in [
+            "com.voiscrption.app://auth?s=zzz&code=c1",
+            "com.voiscrption.app://auth?code=c1",
+            "com.voiscrption.app://else?s=abc&code=c1",
+            "https://auth?s=abc&code=c1",
+            "com.voiscrption.app://auth?s=abc",
+            "nonsense",
+        ] {
+            assert_eq!(read(other, "abc"), Reply::Other, "{other}");
+        }
+        assert_eq!(read("com.voiscrption.app://auth?s=&code=c1", ""), Reply::Other);
+        let no = read("com.voiscrption.app://auth?s=abc&error=access_denied&error_description=No+thanks", "abc");
+        assert_eq!(no, Reply::Refused("The sign-in was refused: No thanks".into()));
+    }
+
+    #[test]
     fn emails_and_passwords_are_checked_before_sending() {
         assert_eq!(check_email("  a@b.co ").unwrap(), "a@b.co");
         for bad in ["", "a", "a@b", "@b.co", "a b@c.de"] {
@@ -510,7 +688,7 @@ mod tests {
             "/auth/v1/token?grant_type=pkce" => (200, reply("aal1")),
             _ => (404, "{}".into()),
         });
-        let session = with_provider(&api, "github", |start| {
+        let session = with_provider(&api, "github", false, |start| {
             let start = start.to_string();
             tokio::spawn(async move {
                 // What the browser does: the start page, then back with a code.

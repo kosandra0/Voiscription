@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { isAndroid } from "../lib/platform";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
-import { BookText, Download, Folder, Languages, RotateCcw, Sparkles, Star, Trash2, X } from "lucide-react";
+import { BookText, ChevronLeft, Download, Folder, Languages, Monitor, RotateCcw, Smartphone, Sparkles, Star, Trash2, X } from "lucide-react";
 import { Copy, Play, Search } from "../components/Icon";
 import { AudioPlayer } from "../components/AudioPlayer";
 import { api, errorMessage, type ListFilter, type TranscriptDetail, type TranscriptSummary } from "../lib/tauri";
@@ -438,6 +439,7 @@ function Editor({ id, folders, onDeleted }: { id: string; folders: string[]; onD
           {providerName(t.provider)} · {t.model}
         </span>
         {t.folder && <Badge>{t.folder}</Badge>}
+        <DeviceBadge device={t.device} />
         <span>{wordCount(text)} words</span>
         {t.languages.length > 0 && (
           <span className="row" style={{ gap: 6 }}>
@@ -655,7 +657,7 @@ export default function Library() {
     <div className="page wide">
       <PageHeader
         title="Library"
-        subtitle="Every dictation, recording transcript and file transcript, stored only on this PC."
+        subtitle={`Every dictation, recording transcript and file transcript, stored on this ${isAndroid ? "phone" : "PC"}. PC and Mobile show where each was made.`}
         actions={
           <Button
             variant="danger"
@@ -677,7 +679,12 @@ export default function Library() {
           </Button>
         }
       />
-      <div className="library">
+      {isAndroid && selected && (
+        <button type="button" className="lib-back" onClick={() => { setSelected(null); go("library", null); }}>
+          <ChevronLeft size={18} aria-hidden /> All transcripts
+        </button>
+      )}
+      <div className="library" data-open={isAndroid && selected ? "" : undefined}>
         <Card className="flush">
           <div className="filters">
             <div className="input-icon">
@@ -777,6 +784,7 @@ export default function Library() {
                         <Badge key={l}>{languageName(l)}</Badge>
                       ))}
                       {t.hasEnhanced && <Badge tone="accent">Enhanced</Badge>}
+                      <DeviceBadge device={t.device} />
                     </span>
                   </div>
                 </div>
@@ -786,7 +794,7 @@ export default function Library() {
         </Card>
         {selected ? (
           <Editor key={selected} id={selected} folders={folders} onDeleted={() => { setSelected(null); go("library", null); }} />
-        ) : (
+        ) : isAndroid ? null : (
           <Card>
             <Empty icon={<BookText size={26} />} title="Select a transcript">
               Open a transcript to read, edit, enhance or export it.
@@ -795,5 +803,15 @@ export default function Library() {
         )}
       </div>
     </div>
+  );
+}
+
+/** Where a transcript was made. Untagged transcripts date from before Android, when every transcript was made on a PC. */
+export function DeviceBadge({ device }: { device: "pc" | "mobile" | null }) {
+  const mobile = device === "mobile";
+  return (
+    <span className={`device-tag ${mobile ? "mobile" : "pc"}`} title={mobile ? "Made on a phone" : "Made on a PC"}>
+      {mobile ? <Smartphone size={11} aria-hidden /> : <Monitor size={11} aria-hidden />} {mobile ? "Mobile" : "PC"}
+    </span>
   );
 }

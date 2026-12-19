@@ -67,8 +67,10 @@ pub const FONTS: &[&str] = &[
     "trebuchet",
 ];
 
-pub const THEMES: &[&str] =
-    &["plum", "dark", "light", "system", "lagoon", "dusk", "forest", "rosewood", "ember", "mist", "blossom"];
+pub const THEMES: &[&str] = &[
+    "plum", "dark", "light", "system", "lagoon", "dusk", "forest", "rosewood", "ember", "mist", "blossom", "aurora",
+    "nebula", "ocean", "graphite", "mint", "lavender",
+];
 pub const TITLE_BARS: &[&str] = &["windows", "traffic", "pill", "minimal", "system"];
 
 fn lenient_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {

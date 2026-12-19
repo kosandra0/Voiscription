@@ -399,23 +399,95 @@ pub fn insert_text(target: Option<WindowTarget>, text: &str, goes_on: Option<Goe
     Ok(InsertOutcome::Inserted(Stamp { window: t, input_at: win::last_input() }))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn insert_text(_target: Option<WindowTarget>, _text: &str, _goes_on: Option<Goes>) -> AppResult<InsertOutcome> {
     Err(AppError::Insertion("text insertion is only implemented on Windows".into()))
 }
+
+/// Android: the text goes into the text box of another app through the Voiscription voice keyboard.
+/// A target is the package of that app; the ids stand for packages in the order they were first seen.
+#[cfg(target_os = "android")]
+mod droid {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    const OWN: &str = "com.voiscrption.app";
+    static PACKAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn id(package: String) -> WindowTarget {
+        let Ok(mut list) = PACKAGES.lock() else { return WindowTarget(0) };
+        let at = list.iter().position(|p| *p == package).unwrap_or_else(|| {
+            list.push(package);
+            list.len() - 1
+        });
+        WindowTarget(at as isize + 1)
+    }
+
+    pub fn package(t: WindowTarget) -> Option<String> {
+        PACKAGES.lock().ok()?.get(usize::try_from(t.0).ok()?.checked_sub(1)?).cloned()
+    }
+
+    pub fn foreground() -> Option<WindowTarget> {
+        crate::phone::imp::focused_app().map(id)
+    }
+
+    pub fn belongs_to_current_process(t: WindowTarget) -> bool {
+        package(t).is_some_and(|p| p == OWN)
+    }
+
+    pub fn insert_text(target: Option<WindowTarget>, text: &str, goes_on: Option<Goes>) -> AppResult<InsertOutcome> {
+        let Some((t, pkg)) = target.and_then(|t| package(t).map(|p| (t, p))) else {
+            return Ok(InsertOutcome::NoTarget);
+        };
+        if pkg == OWN {
+            return Ok(InsertOutcome::NoTarget);
+        }
+        // Continuing the last sentence: Android checks that the character before the cursor is a full stop.
+        let (text, drop_stop) = match goes_on {
+            Some(Goes::After(s)) if s.window == t => (text.to_string(), true),
+            Some(_) => (capitalised(text), false),
+            None => (text.to_string(), false),
+        };
+        match crate::phone::imp::insert(&pkg, &text, drop_stop)? {
+            0 => Ok(InsertOutcome::Inserted(Stamp { window: t, input_at: 0 })),
+            2 => Ok(InsertOutcome::SkippedPassword),
+            3 => Ok(InsertOutcome::FocusChanged),
+            _ => Ok(InsertOutcome::NoTarget),
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use droid::{belongs_to_current_process, foreground, insert_text};
+
+#[cfg(target_os = "android")]
+pub fn app_name(t: WindowTarget) -> Option<String> {
+    droid::package(t)
+}
+
+#[cfg(target_os = "android")]
+pub fn is_valid(t: WindowTarget) -> bool {
+    droid::package(t).is_some()
+}
 #[cfg(not(windows))]
+pub fn blocked_by_elevation(_t: WindowTarget) -> bool {
+    false
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn app_name(_t: WindowTarget) -> Option<String> {
     None
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn foreground() -> Option<WindowTarget> {
     None
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn is_valid(_t: WindowTarget) -> bool {
     false
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn belongs_to_current_process(_t: WindowTarget) -> bool {
     false
 }

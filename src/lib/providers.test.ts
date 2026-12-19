@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AppSettings, LocalStatus, ProviderStatus, RegistryModel, RegistryProvider } from "./tauri";
-import { buildModels, filterProviders, isStale, searchModels, type Filter } from "./catalogue";
+import { buildModels, filterProviders, firstChoice, isStale, searchModels, type Filter } from "./catalogue";
 import { liveLevels, modelFor, taskState, usable } from "./providerState";
 import { stateHint, stateTitle } from "./live";
 import { RELEASES } from "./changelog";
@@ -117,5 +117,16 @@ describe("update log", () => {
   });
   it("holds no paths, checksums or addresses", () => {
     expect(JSON.stringify(RELEASES)).not.toMatch(/[A-Z]:\\\\|%APPDATA%|https?:|[0-9a-f]{32}|\.md\b/i);
+  });
+});
+
+describe("the first provider", () => {
+  const all = [provider({ id: "local", auth: "none" }), provider({ id: "openai" }), provider({})];
+  const none = { liveProvider: "", fileProvider: "", enhanceProvider: "" };
+  it("is selected for every task once it is connected, and never replaces a choice", () => {
+    const first = firstChoice(all, [status({})], none);
+    expect(first?.live).toBe("gemini");
+    expect(firstChoice(all, [status({ hasKey: false })], none)).toBeNull();
+    expect(firstChoice(all, [status({})], { ...none, fileProvider: "openai" })).toBeNull();
   });
 });

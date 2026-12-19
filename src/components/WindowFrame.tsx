@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { TitleBar } from "../lib/tauri";
+import { isAndroid } from "../lib/platform";
 
 const ICONS = {
   minimize: <path d="M2 6h8" />,
@@ -36,6 +37,7 @@ function Buttons({ style, maximized }: { style: TitleBar; maximized: boolean }) 
 export function WindowFrame({ titleBar, children }: { titleBar: TitleBar; children: ReactNode }) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
+    if (isAndroid) return;
     const win = getCurrentWindow();
     const check = () => win.isMaximized().then(setMaximized).catch(() => {});
     check();
@@ -44,7 +46,8 @@ export function WindowFrame({ titleBar, children }: { titleBar: TitleBar; childr
       un.then((f) => f());
     };
   }, []);
-  const own = titleBar !== "system";
+  // A phone has no window to move, resize or close: Android draws its own bars.
+  const own = titleBar !== "system" && !isAndroid;
   return (
     <div className="frame" data-own={own || undefined} data-maximized={maximized || undefined}>
       {own && (

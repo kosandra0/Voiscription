@@ -63,5 +63,10 @@ pub fn emit_visible<T: Serialize + Clone>(app: &AppHandle, event: &str, payload:
 }
 
 pub fn notice(app: &AppHandle, level: &'static str, message: impl Into<String>) {
-    emit(app, NOTICE, NoticePayload { level, message: message.into() });
+    let message = message.into();
+    // On the phone Voiscription is usually behind another app while the dot is used: problems are shown over it too.
+    if cfg!(target_os = "android") && matches!(level, "warning" | "error") {
+        crate::phone::toast(&message);
+    }
+    emit(app, NOTICE, NoticePayload { level, message });
 }

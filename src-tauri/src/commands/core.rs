@@ -132,7 +132,7 @@ pub async fn suspend_shortcuts(app: AppHandle) -> AppResult<()> {
 #[tauri::command]
 pub async fn app_info(state: State<'_, AppState>) -> AppResult<AppInfo> {
     Ok(AppInfo {
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::APP_VERSION,
         data_dir: state.paths.data_dir.to_string_lossy().into(),
         default_recordings_dir: state.paths.default_recordings_dir.to_string_lossy().into(),
         log_dir: state.paths.log_dir.to_string_lossy().into(),
@@ -322,7 +322,7 @@ pub async fn test_live_session(app: AppHandle, provider: String) -> AppResult<()
 /// Plain-text facts about the last live session. No key, audio, transcript text or file path.
 #[tauri::command]
 pub async fn live_diagnostics_report(state: State<'_, AppState>) -> AppResult<Option<String>> {
-    Ok(state.dictation.diagnostics().map(|d| d.report(env!("CARGO_PKG_VERSION"), &system::windows_version())))
+    Ok(state.dictation.diagnostics().map(|d| d.report(crate::APP_VERSION, &system::windows_version())))
 }
 
 /// Restarts Voiscrption with administrator rights after the Windows question was accepted.

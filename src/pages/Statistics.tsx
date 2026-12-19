@@ -6,6 +6,7 @@ import { formatDay, formatSpan, languageName, providerName, SOURCE_LABELS } from
 import { bars, niceMax, savedMs, slotBars, TYPING_WPM, type Bar } from "../lib/usage";
 import { useStore } from "../store";
 import { Badge, Button, Card, Empty, PageHeader, Segmented, Toggle } from "../components/ui";
+import { HERE } from "../lib/platform";
 
 type Range = "hour" | "today" | "7" | "30" | "365" | "0";
 const num = (n: number) => n.toLocaleString();
@@ -218,7 +219,7 @@ export default function Statistics() {
       <Card title="What is counted">
         <Toggle
           label="Count words, time, languages and apps"
-          hint="Only numbers, languages and names of apps, never your words or the title of a window. They stay on this PC. Transcripts from before version 1.3 are included, without the app."
+          hint={`Only numbers, languages and names of apps, never your words or the title of a window. They stay on ${HERE}. Transcripts from before version 1.3 are included, without the app.`}
           checked={on}
           onChange={(v) => update((s) => void (s.general.statistics = v))}
         />

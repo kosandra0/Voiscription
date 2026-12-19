@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Android only: the notification plugin checks on start whether it may show notifications (update reminders).",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": ["notification:default"]
+}

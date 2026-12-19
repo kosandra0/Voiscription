@@ -11,6 +11,7 @@ import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Field, LevelMeter, PageHeader, Range, Segmented, Select, Toggle } from "../components/ui";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
 import { LearnedCard } from "../components/Output";
+import { HERE, isAndroid } from "../lib/platform";
 
 const TITLE_BARS: Array<{ value: TitleBar; label: string }> = [
   { value: "windows", label: "Windows" },
@@ -22,7 +23,7 @@ const TITLE_BARS: Array<{ value: TitleBar; label: string }> = [
 
 const APPEARANCE_DEFAULTS = { theme: "dark", accent: "violet", cornerRadius: 10, windowRadius: 10, titleBar: "windows", density: "comfortable", fontScale: 1, fontFamily: "segoe", animations: true, animationSpeed: "normal" } as const;
 
-const SECTIONS = [
+const ALL_SECTIONS = [
   ["appearance", "Appearance"],
   ["shortcuts", "Shortcuts"],
   ["voice-typing", "Voice typing"],
@@ -33,6 +34,8 @@ const SECTIONS = [
   ["performance", "Performance"],
   ["general", "General and privacy"],
 ] as const;
+/** On Android there are no shortcuts, no typing methods of Windows, no FFmpeg and no PC performance options. */
+const SECTIONS = isAndroid ? ALL_SECTIONS.filter(([id]) => !["shortcuts", "voice-typing", "media", "performance"].includes(id)) : ALL_SECTIONS;
 
 function MonitorMeter({ active }: { active: boolean }) {
   const { rms, peak, source } = useLevel();
@@ -128,14 +131,14 @@ function AudioCard() {
 
   return (
     <Card title="Microphone" id="microphone">
-      <Field label="Input device" hint={missing ? "The selected microphone is not connected. The Windows default is used if automatic fallback is on." : undefined}>
+      <Field label="Input device" hint={missing ? `The selected microphone is not connected. The ${isAndroid ? "phone microphone" : "Windows default"} is used if automatic fallback is on.` : undefined}>
         <div className="row" style={{ flexWrap: "nowrap" }}>
           <Select
             ariaLabel="Input device"
             value={selected}
             onChange={(v) => update((s) => void (s.audio.inputDeviceId = v || null))}
             options={[
-              { value: "", label: "Windows default microphone" },
+              { value: "", label: isAndroid ? "Phone microphone" : "Windows default microphone" },
               ...(missing ? [{ value: selected, label: "Disconnected microphone" }] : []),
               ...(devices ?? []).map((d) => ({ value: d.id, label: `${d.name}${d.isDefault ? " (default)" : ""}` })),
             ]}
@@ -143,7 +146,7 @@ function AudioCard() {
           <Button icon={<RefreshCw size={15} />} busy={loading} aria-label="Refresh microphone list" title="Refresh microphone list" onClick={reload} />
         </div>
       </Field>
-      {devices && devices.length === 0 && <p className="field-error">No microphones found. Check that one is connected and that Windows microphone privacy settings allow desktop apps.</p>}
+      {devices && devices.length === 0 && <p className="field-error">{isAndroid ? "No microphone found. Allow Voiscription to use the microphone in the phone's app settings." : "No microphones found. Check that one is connected and that Windows microphone privacy settings allow desktop apps."}</p>}
       {(stereo || settings.audio.channel !== "mix") && (
         <Field label="Sides of the microphone" hint="This microphone has two sides. Choose one if the other is silent or noisy; both together then sound weaker or worse.">
           <Segmented
@@ -160,7 +163,7 @@ function AudioCard() {
       )}
       <Toggle
         label="Fall back to the default microphone"
-        hint="If the chosen microphone is unplugged, use the Windows default instead of failing."
+        hint={isAndroid ? "If the chosen microphone is unplugged, use the phone microphone instead of failing." : "If the chosen microphone is unplugged, use the Windows default instead of failing."}
         checked={settings.audio.autoFallback}
         onChange={(v) => update((s) => void (s.audio.autoFallback = v))}
       />
@@ -171,7 +174,7 @@ function AudioCard() {
             ? "Removes noise and turns down voices much quieter than yours at the microphone, so speak close to it. Somebody as loud as you is still heard."
             : settings.audio.noise === "noise"
               ? "For fans, hiss and other steady noise. If people are talking around you, choose Focus on my voice instead: this would make their words clearer too."
-              : "Cleans what is sent for voice typing, on this PC. Recordings keep the sound of the microphone."
+              : `Cleans what is sent for voice typing, on ${HERE}. Recordings keep the sound of the microphone.`
         }
       >
         <Segmented
@@ -289,7 +292,7 @@ function AppearanceCard() {
           {THEMES.map((t) => (
             <ThemeButton key={t.value} {...t} active={a.theme === t.value} onClick={() => choose(t.value)} />
           ))}
-          <ThemeButton value="system" label="Match Windows" preview={["#12161c", "#f2f1ed", "#82a6cf"]} active={a.theme === "system"} onClick={() => choose("system")} />
+          <ThemeButton value="system" label={isAndroid ? "Match phone" : "Match Windows"} preview={["#12161c", "#f2f1ed", "#82a6cf"]} active={a.theme === "system"} onClick={() => choose("system")} />
         </div>
       </Field>
       <Field label="Accent colour">
@@ -300,7 +303,7 @@ function AppearanceCard() {
         </div>
       </Field>
       <div className="grid-2">
-        <RadiusField
+        {!isAndroid && <RadiusField
           id="window-radius"
           label="Window corners"
           variable="--win-radius"
@@ -309,7 +312,7 @@ function AppearanceCard() {
           disabled={a.titleBar === "system"}
           onSave={(v) => set((x) => void (x.windowRadius = v))}
           hint={a.titleBar === "system" ? "Not used with the original Windows bar." : "The outline of the app window itself. Square while the window is maximised."}
-        />
+        />}
         <RadiusField
           id="corner-radius"
           label="Corner radius inside"
@@ -317,7 +320,7 @@ function AppearanceCard() {
           value={a.cornerRadius}
           fallback={APPEARANCE_DEFAULTS.cornerRadius}
           onSave={(v) => set((x) => void (x.cornerRadius = v))}
-          hint="Buttons, cards and fields, and the widget. 0 is square, 24 is very round."
+          hint={isAndroid ? "Buttons, cards and fields. 0 is square, 24 is very round." : "Buttons, cards and fields, and the widget. 0 is square, 24 is very round."}
         />
       </div>
       <div className="grid-2">
@@ -346,7 +349,7 @@ function AppearanceCard() {
           />
         </Field>
       </div>
-      <Field label="Font" hint={fontOf(a.fontFamily).note + " It changes the whole app. The fonts come with Windows."}>
+      {!isAndroid && <Field label="Font" hint={fontOf(a.fontFamily).note + " It changes the whole app. The fonts come with Windows."}>
         <Select
           ariaLabel="Font"
           value={fontOf(a.fontFamily).id}
@@ -356,11 +359,11 @@ function AppearanceCard() {
         <p className="font-sample" aria-hidden>
           The quick brown fox jumps over the lazy dog. 0123456789 नमस्ते, आप कैसे हैं?
         </p>
-      </Field>
-      <Field label="Window buttons" hint={a.titleBar === "system" ? "Windows draws this bar itself, so it keeps its own corners." : undefined}>
+      </Field>}
+      {!isAndroid && <Field label="Window buttons" hint={a.titleBar === "system" ? "Windows draws this bar itself, so it keeps its own corners." : undefined}>
         <Segmented ariaLabel="Window buttons" value={a.titleBar} onChange={(v) => set((x) => void (x.titleBar = v))} options={TITLE_BARS} />
-      </Field>
-      <Toggle label="Animations" hint="Windows 'reduce motion' settings are always respected." checked={a.animations} onChange={(v) => set((x) => void (x.animations = v))} />
+      </Field>}
+      <Toggle label="Animations" hint={isAndroid ? "The phone's 'remove animations' setting is always respected." : "Windows 'reduce motion' settings are always respected."} checked={a.animations} onChange={(v) => set((x) => void (x.animations = v))} />
       {a.animations && (
         <Field label="Animation speed">
           <Segmented
@@ -434,16 +437,16 @@ export default function Settings() {
       </nav>
       <AppearanceCard />
 
-      <ShortcutsCard />
+      {!isAndroid && <ShortcutsCard />}
 
-      <TypingCard />
+      {!isAndroid && <TypingCard />}
 
       <LearnedCard />
 
       <AudioCard />
 
       <Card title="Recordings" id="recordings">
-        <Field label="Save recordings in" hint={settings.recording.folder ? undefined : `Default: ${appInfo?.defaultRecordingsDir ?? ""}`}>
+        {!isAndroid && <Field label="Save recordings in" hint={settings.recording.folder ? undefined : `Default: ${appInfo?.defaultRecordingsDir ?? ""}`}>
           <div className="row" style={{ flexWrap: "nowrap" }}>
             <input className="input mono" readOnly value={settings.recording.folder ?? appInfo?.defaultRecordingsDir ?? ""} aria-label="Recordings folder" />
             <Button
@@ -460,11 +463,11 @@ export default function Settings() {
               </Button>
             )}
           </div>
-        </Field>
+        </Field>}
         <Toggle label="Ask before deleting a recording" checked={settings.recording.confirmDelete} onChange={(v) => update((s) => void (s.recording.confirmDelete = v))} />
       </Card>
 
-      <Card title="Media (FFmpeg)" id="media" actions={ffmpeg ? ffmpeg.found ? <Badge tone="good">Found</Badge> : <Badge tone="warn">Not found</Badge> : null}>
+      {!isAndroid && <Card title="Media (FFmpeg)" id="media" actions={ffmpeg ? ffmpeg.found ? <Badge tone="good">Found</Badge> : <Badge tone="warn">Not found</Badge> : null}>
         <p className="muted">
           FFmpeg converts MP3, M4A, MP4 and other formats. It is not included with Voiscription. WAV files and your own recordings work without it.
         </p>
@@ -488,9 +491,9 @@ export default function Settings() {
             </Button>
           )}
         </div>
-      </Card>
+      </Card>}
 
-      <Card title="Performance" id="performance">
+      {!isAndroid && <Card title="Performance" id="performance">
         <Field label="Low-resource mode" hint={`Uses less CPU and memory: 1 FFmpeg thread, one file at a time, slower meter updates, no decorative animation. Detected: ${appInfo ? `${Math.round(appInfo.system.totalMemoryMb / 1024)} GB RAM, ${appInfo.system.logicalCpus} CPU threads` : "…"}. Currently ${appInfo?.lowResourceActive ? "on" : "off"}.`}>
           <Segmented
             ariaLabel="Low-resource mode"
@@ -528,21 +531,25 @@ export default function Settings() {
             />
           </Field>
         </div>
-      </Card>
+      </Card>}
 
       <Card title="General and privacy" id="general">
-        <Toggle
-          label="Keep running in the tray when the window is closed"
-          hint="Shortcuts keep working. Quit from the tray icon."
-          checked={settings.general.closeToTray}
-          onChange={(v) => update((s) => void (s.general.closeToTray = v))}
-        />
-        <Toggle
-          label="Start with Windows"
-          hint="Opens Voiscription in the tray when you sign in to Windows, so voice typing is ready. The window stays closed until you open it."
-          checked={settings.general.startWithWindows}
-          onChange={(v) => update((s) => void (s.general.startWithWindows = v))}
-        />
+        {!isAndroid && (
+          <>
+            <Toggle
+              label="Keep running in the tray when the window is closed"
+              hint="Shortcuts keep working. Quit from the tray icon."
+              checked={settings.general.closeToTray}
+              onChange={(v) => update((s) => void (s.general.closeToTray = v))}
+            />
+            <Toggle
+              label="Start with Windows"
+              hint="Opens Voiscription in the tray when you sign in to Windows, so voice typing is ready. The window stays closed until you open it."
+              checked={settings.general.startWithWindows}
+              onChange={(v) => update((s) => void (s.general.startWithWindows = v))}
+            />
+          </>
+        )}
         <div className="row">
           <Button
             size="sm"
@@ -554,18 +561,23 @@ export default function Settings() {
             Show the welcome pages again
           </Button>
         </div>
-        <Toggle
-          label="Update automatically"
-          hint="Installs a new version when the app starts. Off: the app only reminds you."
-          checked={settings.general.autoUpdate}
-          onChange={(v) => update((s) => void (s.general.autoUpdate = v))}
-        />
+        {!isAndroid && (
+          <Toggle
+            label="Update automatically"
+            hint="Installs a new version when the app starts. Off: the app only reminds you."
+            checked={settings.general.autoUpdate}
+            onChange={(v) => update((s) => void (s.general.autoUpdate = v))}
+          />
+        )}
+        {isAndroid && <p className="hint">Voiscription checks for a new version when it starts and tells you. Updates are downloaded from the Voiscription website.</p>}
         <CheckForUpdate />
-        <p className="hint">
-          Data folder: <span className="mono">{appInfo?.dataDir}</span>
-          <br />
-          Logs (no transcript text, no keys): <span className="mono">{appInfo?.logDir}</span>
-        </p>
+        {!isAndroid && (
+          <p className="hint">
+            Data folder: <span className="mono">{appInfo?.dataDir}</span>
+            <br />
+            Logs (no transcript text, no keys): <span className="mono">{appInfo?.logDir}</span>
+          </p>
+        )}
         <p className="hint">Voiscription {appInfo?.version}</p>
       </Card>
     </div>

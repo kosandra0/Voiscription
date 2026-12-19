@@ -1,6 +1,7 @@
 import { CircleAlert, Plus, Wrench, Zap } from "lucide-react";
 import type { ReactNode } from "react";
-import { RELEASES, type Release } from "../lib/changelog";
+import { ANDROID_RELEASES, RELEASES, type Release } from "../lib/changelog";
+import { isAndroid } from "../lib/platform";
 import { formatDay } from "../lib/formatting";
 import { useStore } from "../store";
 import { Badge, Card, PageHeader } from "../components/ui";
@@ -45,10 +46,12 @@ function ReleaseCard({ r, current }: { r: Release; current: boolean }) {
 
 export default function Updates() {
   const version = useStore((s) => s.appInfo?.version);
+  // Each app shows its own log: the Android and Windows versions are numbered separately.
+  const releases = isAndroid ? ANDROID_RELEASES : RELEASES;
   return (
     <div className="page">
-      <PageHeader title="Update Log" subtitle="What changed in each build, newest first." />
-      {RELEASES.map((r, i) => (
+      <PageHeader title="Update Log" subtitle={isAndroid ? "What changed in each Android version, newest first." : "What changed in each build, newest first."} />
+      {releases.map((r, i) => (
         <ReleaseCard key={`${r.version}-${r.build}`} r={r} current={i === 0 && r.version === version} />
       ))}
     </div>
