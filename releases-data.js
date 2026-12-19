@@ -529,6 +529,26 @@ window.VOISCRIPTION_RELEASES = [
 // The Android app's own update log (its numbers start at 1.0.0). Generated from ANDROID_RELEASES; do not edit by hand.
 window.VOISCRIPTION_ANDROID_RELEASES = [
  {
+  "version": "1.3.0",
+  "build": 5,
+  "date": "2026-12-19",
+  "title": "The Voiscription voice keyboard, your name and picture, all-time totals and living waves",
+  "added": [
+   "The Voiscription voice keyboard. Switch to it in any app, tap the microphone and speak: your words are typed where the cursor is. The globe key takes you back to your usual keyboard."
+  ],
+  "improved": [
+   "Voiscription now installs from the website on phones where Google Play Protect blocked it, such as many phones in India. It no longer uses an Accessibility service; typing into other apps goes through the voice keyboard instead.",
+   "Without the voice keyboard open, the floating dot copies your words when you stop, ready to paste.",
+   "The Dashboard shows everything since you started: words, total time, transcripts and days active, the same numbers as \"All time\" in Statistics. The small chart still shows the last days.",
+   "The soft lines at the bottom of the screen now flow and swell slowly like waves. They stay still when animations are off."
+  ],
+  "fixed": [
+   "After you add your first API key, that provider is selected for voice typing, files and text by itself. Before, voice typing did not start until you selected it under Models in use.",
+   "When voice typing cannot start, the keyboard and a short message say why.",
+   "The phone now shows the name and profile picture of your account, the same as on your PC. Changing them on the phone changes them on your PC too. All other settings still stay separate on each device."
+  ]
+ },
+ {
   "version": "1.2.1",
   "build": 4,
   "date": "2026-12-18",
