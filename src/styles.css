@@ -1224,6 +1224,10 @@ html[data-mobile] .sidebar .nav-item:active { transform: scale(0.98); background
 .phone-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
 .phone-step { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
 .phone-step p { margin: 2px 0 0; font-size: 0.9rem; }
+.phone-step .btn { flex: none; }
+@media (max-width: 640px) { .phone-step { flex-direction: column; align-items: stretch; } .phone-step .btn { align-self: flex-start; } }
+.welcome-permissions { width: 100%; display: grid; gap: 10px; justify-items: center; text-align: left; }
+.welcome-permissions .phone-steps { width: 100%; margin: 0; }
 .phone-stopped { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 12px; background: var(--warn-soft); }
 .phone-stopped p { margin: 0 0 8px; font-size: 0.9rem; }
 .phone-step[data-done] strong { color: var(--good, inherit); }

@@ -183,7 +183,7 @@ export default function Dashboard() {
             <h2>Voice typing</h2>
           </div>
           {isAndroid ? (
-            <p className="muted">Switch to the Voiscription voice keyboard in any app, tap the microphone and speak; your words are written where the cursor is.</p>
+            <p className="muted">Tap a text box in any app, then the floating dot or the microphone of the voice keyboard, and speak. Your words are written where the cursor is.</p>
           ) : (
             <p className="muted">
               Press <Kbd accel={settings.voice.shortcuts.toggle} /> in any app

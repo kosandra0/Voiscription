@@ -24,7 +24,7 @@ pub mod phone;
 /// Where this copy runs, stored with every transcript it makes: "mobile" on Android, "pc" on Windows.
 pub const DEVICE: &str = if cfg!(target_os = "android") { "mobile" } else { "pc" };
 
-pub const APP_VERSION: &str = if cfg!(target_os = "android") { "1.4.0" } else { env!("CARGO_PKG_VERSION") };
+pub const APP_VERSION: &str = if cfg!(target_os = "android") { "1.6.0" } else { env!("CARGO_PKG_VERSION") };
 pub mod recording;
 pub mod romanise;
 pub mod security;
@@ -322,6 +322,7 @@ pub fn run() {
             phone::phone_set_bars,
             phone::phone_set_dot_look,
             phone::phone_set_keep_dot,
+            phone::phone_set_dot_copies,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Voiscription")

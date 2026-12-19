@@ -6,7 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
-import android.text.InputType
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -25,10 +25,9 @@ import androidx.core.view.WindowInsetsCompat
  * written to. It replaces the accessibility service of 1.2.1 and earlier, which Google Play Protect blocks for apps
  * installed from a website.
  */
-class VoiceKeyboard : InputMethodService() {
+class VoiceKeyboard : InputMethodService(), TextSink {
   companion object {
     @Volatile var instance: VoiceKeyboard? = null
-    private val STOPS = charArrayOf('.', '।', '。')
   }
 
   private var mic: Button? = null
@@ -36,6 +35,9 @@ class VoiceKeyboard : InputMethodService() {
   /** The app whose text box the keyboard is writing into, or null when no text box is open. */
   @Volatile private var editorPackage: String? = null
   @Volatile private var password = false
+  /** Opened by the dot for one dictation: the keyboard used before comes back when the words are written. */
+  private var goBack = false
+  private val hand = android.os.Handler(android.os.Looper.getMainLooper())
 
   override fun onCreate() {
     super.onCreate()
@@ -50,12 +52,38 @@ class VoiceKeyboard : InputMethodService() {
   override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
     super.onStartInput(attribute, restarting)
     editorPackage = attribute?.packageName
-    val v = attribute?.inputType ?: 0
-    val variation = v and InputType.TYPE_MASK_VARIATION
-    password = (v and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
-      (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) ||
-      (v and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+    password = isPassword(attribute?.inputType ?: 0)
+    // Chosen in the list the dot opened: many apps keep their keyboard closed until the text box is tapped again, so
+    // it opens itself.
+    if (wanted() && (attribute?.inputType ?: 0) != 0) openSelf()
+  }
+
+  /** The dot was tapped and waits for this keyboard, and there is a text box to write into. */
+  private fun wanted() = Phone.startWhenOpenUntil > SystemClock.elapsedRealtime() &&
+    editorPackage != null && editorPackage != packageName && !password
+
+  private fun openSelf() {
+    hand.postDelayed({
+      if (!wanted()) return@postDelayed
+      if (Build.VERSION.SDK_INT >= 28) {
+        requestShowSelf(0)
+      } else {
+        @Suppress("DEPRECATION")
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+          .showSoftInputFromInputMethod(window?.window?.attributes?.token, 0)
+      }
+    }, 250)
+    // It may stay closed all the same: the words can be written without it on the screen.
+    hand.postDelayed({ listenForDot() }, 900)
+  }
+
+  private fun listenForDot() {
+    if (!wanted()) return
+    Phone.startWhenOpenUntil = 0
+    if (BubbleService.lastState !in BubbleService.BUSY) {
+      goBack = true
+      toggle()
+    }
   }
 
   override fun onFinishInput() {
@@ -66,24 +94,24 @@ class VoiceKeyboard : InputMethodService() {
   override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
     super.onStartInputView(info, restarting)
     show(BubbleService.lastState)
+    // The dot was tapped and the user chose this keyboard: listen now, and go back to the usual keyboard afterwards.
+    listenForDot()
   }
 
-  fun focusedPackage(): String? = editorPackage
+  override fun target(): String? = editorPackage
 
-  /** 0 written, 1 no text box, 2 password field, 3 the text box belongs to another app now. */
-  fun insert(pkg: String, text: String, dropStop: Boolean): Int {
-    val ic = currentInputConnection ?: return 1
-    val now = editorPackage ?: return 1
-    if (now != pkg) return 3
-    if (password) return 2
-    ic.beginBatchEdit()
-    if (dropStop) {
-      val before = ic.getTextBeforeCursor(1, 0)
-      if (!before.isNullOrEmpty() && before.last() in STOPS) ic.deleteSurroundingText(1, 0)
-    }
-    val ok = ic.commitText(text, 1)
-    ic.endBatchEdit()
-    return if (ok) 0 else 1
+  override fun password(): Boolean = password
+
+  override val stepMs: Long get() = 16L
+
+  override fun commit(text: String): Boolean = currentInputConnection?.commitText(text, 1) == true
+
+  override fun before(): Char? = currentInputConnection?.getTextBeforeCursor(1, 0)?.lastOrNull()
+
+  override fun dropStop() {
+    val ic = currentInputConnection ?: return
+    val before = ic.getTextBeforeCursor(1, 0)
+    if (!before.isNullOrEmpty() && before.last() in TextSink.STOPS) ic.deleteSurroundingText(1, 0)
   }
 
   private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -162,11 +190,29 @@ class VoiceKeyboard : InputMethodService() {
 
   /** Back to the keyboard used before, or Android's keyboard list. */
   private fun switchKeyboard() {
-    val switched = if (Build.VERSION.SDK_INT >= 28) switchToPreviousInputMethod() else false
-    if (!switched) (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+    goBack = false
+    if (!previousKeyboard()) (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+  }
+
+  private fun previousKeyboard(): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT >= 28) {
+      switchToPreviousInputMethod()
+    } else {
+      @Suppress("DEPRECATION")
+      (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+        .switchToLastInputMethod(window?.window?.attributes?.token)
+    }
+  }.getOrDefault(false)
+
+  /** The last words may still be on their way into the text box. */
+  private fun goBackWhenWritten() {
+    if (BubbleService.lastState in BubbleService.BUSY) return
+    if (Typer.done()) previousKeyboard() else hand.postDelayed({ goBackWhenWritten() }, 200)
   }
 
   private fun toggle() {
+    // The keyboard always writes; only the dot can be set to copy.
+    if (BubbleService.lastState !in BubbleService.BUSY) Phone.copyOnly = false
     // Voice typing runs in Voiscription's core, which starts with the app. When the phone closed it, open the app.
     if (runCatching { Native.toggle() }.isFailure) {
       label?.text = "Opening Voiscription… then come back and tap the microphone"
@@ -187,6 +233,10 @@ class VoiceKeyboard : InputMethodService() {
       "finishing" -> "Writing your words…"
       "error" -> "Something went wrong. Open Voiscription to see why."
       else -> "Tap the microphone and speak"
+    }
+    if (goBack && (state == "idle" || state == "cancelled")) {
+      goBack = false
+      hand.postDelayed({ goBackWhenWritten() }, 700)
     }
     mic?.alpha = if (state == "listening") 1f else 0.85f
     mic?.scaleX = if (state == "listening") 1.08f else 1f

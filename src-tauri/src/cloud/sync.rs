@@ -11,6 +11,7 @@ use super::local::{self, Bundle, Change, Recording, Segment, Transcript, Transla
 use super::Api;
 use crate::error::{AppError, AppResult};
 use crate::storage::db::now_iso;
+use crate::storage::learned::{self, Learned};
 use crate::storage::Db;
 
 /// Rows of one request. The service answers with 1000 at most.
@@ -246,6 +247,7 @@ pub async fn pull(me: Me<'_>, db: &Db) -> AppResult<usize> {
 
 /// Forgets what has been read, so that the next round takes everything again.
 pub fn reset_cursor(db: &Db) -> AppResult<()> {
+    learned::forget_agreed(db)?;
     local::remove_value(db, CURSOR_KEY)
 }
 
@@ -438,6 +440,49 @@ pub async fn send_settings(me: Me<'_>, value: &Value) -> AppResult<String> {
     Ok(at)
 }
 
+// ---------- learned words ----------
+
+/// Keeps the corrections, names and languages the same on every device of the account. Only the version number is asked
+/// for while nothing changed. Returns whether the words on this device are different now.
+pub async fn learned_round(me: Me<'_>, db: &Db) -> AppResult<bool> {
+    let seen = rows(me, "user_learned", &[("select", "version")]).await?;
+    let version = seen.first().and_then(|r| r["version"].as_i64());
+    let mut changed = false;
+    let mut mine = learned::load(db)?;
+    if let Some(v) = version.filter(|v| !matches!(learned::agreed(db), Ok(Some(a)) if a.version == *v)) {
+        let found = rows(me, "user_learned", &[("select", "value,version")]).await?;
+        let Some(row) = found.into_iter().next() else { return Ok(false) };
+        let remote: Learned = serde_json::from_value(row["value"].clone())
+            .map_err(|_| AppError::Cloud("The account holds learned words this version cannot read.".into()))?;
+        (mine, changed) = learned::take_remote(db, row["version"].as_i64().unwrap_or(v), &remote)?;
+    }
+    let agreed = learned::agreed(db)?.filter(|_| version.is_some());
+    if mine.same_as(&agreed.as_ref().map(|a| a.value.clone()).unwrap_or_default()) {
+        return Ok(changed);
+    }
+    let (next, request) = match agreed {
+        // Only over the version that was read: when another device was faster, the next round joins both.
+        Some(a) => {
+            let (user, at) = (format!("eq.{}", me.user), format!("eq.{}", a.version));
+            let path = query("user_learned", &[("user_id", &user), ("version", &at), ("select", "version")]);
+            let request =
+                me.api.request(Method::PATCH, &path, Some(me.token)).header("Prefer", "return=representation");
+            (a.version + 1, request.json(&json!({ "value": mine, "version": a.version + 1 })))
+        }
+        // The first device of the account. If another one is first after all, the next round joins both.
+        None => {
+            let path = query("user_learned", &[("on_conflict", "user_id"), ("select", "version")]);
+            let prefer = "resolution=ignore-duplicates,return=representation";
+            let request = me.api.request(Method::POST, &path, Some(me.token)).header("Prefer", prefer);
+            (1, request.json(&json!([{ "user_id": me.user, "value": mine, "version": 1 }])))
+        }
+    };
+    if me.api.send(request).await?.as_array().is_some_and(|rows| !rows.is_empty()) {
+        learned::set_agreed(db, next, &mine)?;
+    }
+    Ok(changed)
+}
+
 // ---------- the account as a whole ----------
 
 pub async fn summary(me: Me<'_>) -> AppResult<Summary> {
@@ -456,12 +501,14 @@ pub async fn export(me: Me<'_>) -> AppResult<Value> {
     let q = [("select", "*"), ("order", "at.asc,device_id.asc,local_id.asc")];
     let usage = typed::<Usage>(all_rows(me, "usage", &q, PAGE).await?)?;
     let settings = settings(me).await?.map(|s| s.value);
+    let learned = rows(me, "user_learned", &[("select", "value")]).await?.into_iter().next();
     Ok(json!({
         "exported_at": now_iso(),
         "transcripts": transcripts,
         "recordings": recordings,
         "statistics": usage,
         "settings": settings,
+        "learned": learned.map(|r| r["value"].clone()),
     }))
 }
 
@@ -491,7 +538,7 @@ pub async fn delete_account(me: Me<'_>) -> AppResult<()> {
 /// Removes everything stored for the account; the account itself stays.
 pub async fn delete_data(me: Me<'_>) -> AppResult<()> {
     let user = format!("eq.{}", me.user);
-    for table in ["transcripts", "recordings", "usage", "user_settings"] {
+    for table in ["transcripts", "recordings", "usage", "user_settings", "user_learned"] {
         let path = query(table, &[("user_id", &user)]);
         write(me, Method::DELETE, &path, None, "return=minimal").await?;
     }
@@ -595,6 +642,46 @@ mod tests {
         });
         assert_eq!(pull(me(&api), &db).await.unwrap(), 1);
         assert!(local::bundle(&db, &id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn learned_words_travel_both_ways_and_rest_when_nothing_changed() {
+        let db = Db::open_in_memory().unwrap();
+        learned::change(&db, |l| l.add_correction("claud", "Claude", 1, false)).unwrap();
+        let (api, log) = fake::serve(|a| {
+            let body = match a.method.as_str() {
+                "GET" if a.path.contains("value") => {
+                    r#"[{"version":3,"value":{"corrections":[{"heard":"vois","meant":"Voiscription","count":2}]}}]"#
+                }
+                "GET" => r#"[{"version":3}]"#,
+                _ => r#"[{"version":4}]"#,
+            };
+            (200, body.into())
+        });
+        assert!(learned_round(me(&api), &db).await.unwrap());
+        assert_eq!(learned::load(&db).unwrap().corrections.len(), 2);
+        assert_eq!(learned::agreed(&db).unwrap().unwrap().version, 4);
+        let asked = log.lock().unwrap().clone();
+        let sent = asked.iter().find(|a| a.method == "PATCH").unwrap();
+        assert!(sent.path.contains("version=eq.3"));
+        assert!(sent.body.contains("Claude") && sent.body.contains("Voiscription"));
+
+        // The account is at version 4 now: only the number is asked for, and nothing is sent.
+        let (api, log) = fake::serve(|_| (200, r#"[{"version":4}]"#.into()));
+        assert!(!learned_round(me(&api), &db).await.unwrap());
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn another_device_was_faster() {
+        let db = Db::open_in_memory().unwrap();
+        learned::set_agreed(&db, 1, &Learned::default()).unwrap();
+        learned::change(&db, |l| l.add_correction("claud", "Claude", 1, false)).unwrap();
+        // The write finds no row with that version: what was agreed stays, so the next round joins both.
+        let (api, _) = fake::serve(|a| (200, if a.method == "GET" { r#"[{"version":1}]"# } else { "[]" }.into()));
+        assert!(!learned_round(me(&api), &db).await.unwrap());
+        assert_eq!(learned::agreed(&db).unwrap().unwrap().version, 1);
+        assert_eq!(learned::load(&db).unwrap().corrections.len(), 1);
     }
 
     #[test]

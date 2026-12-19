@@ -1,15 +1,62 @@
 // Android only: the floating button that types into other apps. Two Android permissions come first; each opens
 // Android's own settings page, and the status is read again when the user comes back.
-import { useCallback, useEffect, useState } from "react";
-import { CircleCheck } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api, errorMessage, type DotLook, type PhoneStatus } from "../lib/tauri";
 import { setDotLook } from "../lib/phone";
+import { OtherVersion, PhoneStep, RestrictedHelp, TypingStep, usePhoneStatus } from "./PhonePermissions";
 import { Badge, Button, Card, Range, Segmented, Toggle } from "./ui";
 
-export function FloatingButtonCard() {
-  const [status, setStatus] = useState<PhoneStatus | null>(null);
-  const [busy, setBusy] = useState(false);
+/** What a tap on the dot does with the words. */
+function DotWords({ status, onStatus }: { status: PhoneStatus; onStatus: (s: PhoneStatus) => void }) {
   const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="dot-look">
+      <h3>When you tap the dot</h3>
+      <Segmented
+        ariaLabel="What the dot does with your words"
+        value={status.copies ? "copy" : "type"}
+        onChange={(v) => api.phoneSetDotCopies(v === "copy").then(onStatus).catch((e) => setError(errorMessage(e)))}
+        options={[
+          { value: "type", label: "Type into text box" },
+          { value: "copy", label: "Copy the text" },
+        ]}
+      />
+      <p className="muted">
+        {status.copies
+          ? "Your words are copied when you stop. Hold a text box and tap Paste."
+          : status.typing
+            ? "Tap the text box, then the dot, and speak: your words are typed where the cursor is. Tap the dot again to stop. Your keyboard stays as it is."
+            : status.keyboard
+            ? "Tap the text box, then the dot, and choose Voiscription voice in Android's list. Speak: your words appear where the cursor is, and your usual keyboard comes back when you stop."
+            : status.direct
+              ? "Turn on Voiscription typing first (above): without it, your words are copied instead."
+              : "Turn on the Voiscription voice keyboard first: without it, your words are copied instead."}
+      </p>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The same choice in Settings. */
+export function DotWordsCard() {
+  const [status, setStatus] = useState<PhoneStatus | null>(null);
+  useEffect(() => {
+    api.phoneStatus().then(setStatus).catch(() => {});
+  }, []);
+  return status?.android ? (
+    <Card title="Floating dot">
+      <DotWords status={status} onStatus={setStatus} />
+    </Card>
+  ) : null;
+}
+
+export function FloatingButtonCard() {
+  const { status, setStatus, error, setError } = usePhoneStatus();
+  const [busy, setBusy] = useState(false);
   const [look, setLook] = useState<DotLook | null>(null);
   useEffect(() => {
     api.phoneDotLook().then(setLook).catch(() => {});
@@ -18,20 +65,6 @@ export function FloatingButtonCard() {
     setLook(next);
     setDotLook(next).catch((e) => setError(errorMessage(e)));
   };
-
-  const read = useCallback(() => {
-    api.phoneStatus().then(setStatus).catch(() => {});
-  }, []);
-  useEffect(() => {
-    read();
-    const again = () => document.visibilityState === "visible" && read();
-    document.addEventListener("visibilitychange", again);
-    window.addEventListener("focus", read);
-    return () => {
-      document.removeEventListener("visibilitychange", again);
-      window.removeEventListener("focus", read);
-    };
-  }, [read]);
 
   if (!status?.android) return null;
   const ready = status.overlay;
@@ -48,42 +81,34 @@ export function FloatingButtonCard() {
     }
   };
 
-  const step = (done: boolean, title: string, text: string, which: "overlay" | "keyboard" | "pick", button = "Open settings") => (
-    <li className="phone-step" data-done={done || undefined}>
-      <div>
-        <strong>
-          {done && <CircleCheck size={16} aria-hidden />} {title}
-        </strong>
-        <p className="muted">{text}</p>
-      </div>
-      {!done && (
-        <Button size="sm" onClick={() => void api.phoneOpenSetting(which)}>
-          {button}
-        </Button>
-      )}
-    </li>
-  );
-
   return (
     <>
       <Card
-        title="Voiscription voice keyboard"
-        actions={<Badge tone={status.chosen ? "good" : status.keyboard ? "accent" : "warn"}>{status.chosen ? "In use" : status.keyboard ? "Turned on" : "Off"}</Badge>}
+        title={status.direct ? "Voice keyboard (optional)" : "Voiscription voice keyboard"}
+        actions={<Badge tone={status.chosen ? "good" : status.keyboard || status.direct ? "accent" : "warn"}>{status.chosen ? "In use" : status.keyboard ? "Turned on" : "Off"}</Badge>}
         description="Types what you say into any app. Tap a text box, switch to the Voiscription keyboard, tap the microphone and speak. The globe key switches back to your usual keyboard."
       >
         <ol className="phone-steps">
-          {step(status.keyboard, "Turn on the keyboard", "In Android's keyboard settings, turn on \"Voiscription voice\". Android warns that a keyboard can see what you type: Voiscription only writes your dictated words and never sends what you type.", "keyboard")}
-          {step(status.chosen, "Switch to it while typing", "Tap the keyboard icon at the bottom of the screen, or use this button, and choose Voiscription voice.", "pick", "Choose keyboard")}
+          <PhoneStep
+            done={status.keyboard}
+            title="Turn on the keyboard"
+            text={'In Android\'s keyboard settings, turn on "Voiscription voice". Android warns that a keyboard can see what you type: Voiscription only writes your dictated words and never sends what you type.'}
+            which="keyboard"
+          />
+          <PhoneStep done={status.chosen} title="Switch to it while typing" text="Tap the keyboard icon at the bottom of the screen, or use this button, and choose Voiscription voice." which="pick" button="Choose keyboard" />
         </ol>
       </Card>
       <Card
         title="Floating dot"
         actions={<Badge tone={status.bubble ? "good" : ready ? "accent" : "warn"}>{status.bubble ? "On" : ready ? "Ready" : "Needs 1 permission"}</Badge>}
-        description="A small see-through dot over all your apps. Tap it and speak; tap again to stop. With the Voiscription keyboard open, your words are typed where the cursor is; otherwise they are copied, ready to paste. Drag it to move it, hold it to open Voiscription."
+        description="A small see-through dot over all your apps. Tap it and speak; tap again to stop. Drag it to move it, hold it to open Voiscription."
       >
         <ol className="phone-steps">
-          {step(status.overlay, "Display over other apps", "Lets the dot stay on the screen in every app.", "overlay")}
+          <PhoneStep done={status.overlay} title="Display over other apps" text="Lets the dot stay on the screen in every app." which="overlay" />
+          {status.direct && <TypingStep status={status} />}
         </ol>
+        {(!status.overlay || (status.direct && !status.typing)) && <RestrictedHelp />}
+        {!(status.direct && status.typing) && <OtherVersion status={status} />}
         {error && (
           <p className="field-error" role="alert">
             {error}
@@ -100,6 +125,7 @@ export function FloatingButtonCard() {
             Autostart
           </Button>
         </div>
+      <DotWords status={status} onStatus={setStatus} />
       <Toggle
         label="Keep the dot after closing Voiscription"
         hint={

@@ -22,6 +22,16 @@ pub struct PhoneStatus {
     pub chosen: bool,
     /// The dot stays when the app is removed from Recent apps.
     pub keep: bool,
+    /// A tap on the dot copies the words instead of writing them into the text box.
+    pub copies: bool,
+    /// This APK has the direct-typing service (the one on the website does not).
+    pub direct: bool,
+    /// Direct typing is turned on in Android's accessibility settings.
+    pub typing: bool,
+    pub microphone: bool,
+    pub notifications: bool,
+    /// Battery saving does not hold Voiscription back.
+    pub battery: bool,
 }
 
 #[tauri::command]
@@ -29,11 +39,13 @@ pub async fn phone_status() -> AppResult<PhoneStatus> {
     imp::status()
 }
 
-/// Opens Android's own page for one setting: "overlay", "keyboard" (keyboard settings), "pick" (the keyboard list),
-/// "battery" or "autostart".
+/// Opens Android's own page for one setting: "overlay", "app" (Voiscription's app info), "keyboard" (keyboard settings), "pick" (the keyboard list),
+/// "battery", "autostart", "typing" (accessibility), "microphone" or "notifications" (asks, or opens the page).
 #[tauri::command]
 pub async fn phone_open_setting(which: String) -> AppResult<()> {
-    if !matches!(which.as_str(), "overlay" | "keyboard" | "pick" | "battery" | "autostart") {
+    const PAGES: [&str; 9] =
+        ["overlay", "app", "keyboard", "pick", "battery", "autostart", "typing", "microphone", "notifications"];
+    if !PAGES.contains(&which.as_str()) {
         return Err(AppError::Validation("unknown setting".into()));
     }
     imp::open(&which)
@@ -86,6 +98,23 @@ pub async fn phone_set_dot_look(look: DotLook, accent: String, accent2: String) 
 pub async fn phone_set_keep_dot(on: bool) -> AppResult<PhoneStatus> {
     imp::set_keep(on)?;
     imp::status()
+}
+
+/// Whether the dot copies the words (`on`) or writes them into the text box.
+#[tauri::command]
+pub async fn phone_set_dot_copies(on: bool) -> AppResult<PhoneStatus> {
+    imp::set_copies(on)?;
+    imp::status()
+}
+
+/// The user chose that the dot copies.
+pub fn copies_by_choice() -> bool {
+    imp::status().is_ok_and(|s| s.copies)
+}
+
+/// This is the direct-typing APK.
+pub fn types_directly() -> bool {
+    imp::status().is_ok_and(|s| s.direct)
 }
 
 /// True while the dot is on the screen and should outlive the app's window: then closing the window (removing
@@ -161,6 +190,9 @@ pub(crate) mod imp {
         Ok(())
     }
     pub fn set_keep(_on: bool) -> AppResult<()> {
+        Ok(())
+    }
+    pub fn set_copies(_on: bool) -> AppResult<()> {
         Ok(())
     }
     pub fn look() -> AppResult<super::DotLook> {
@@ -253,6 +285,12 @@ pub(crate) mod imp {
             bubble: bits & 4 != 0,
             keep: bits & 8 != 0,
             chosen: bits & 16 != 0,
+            copies: bits & 32 != 0,
+            direct: bits & 64 != 0,
+            typing: bits & 128 != 0,
+            microphone: bits & 256 != 0,
+            notifications: bits & 512 != 0,
+            battery: bits & 1024 != 0,
         })
     }
 
@@ -261,6 +299,18 @@ pub(crate) mod imp {
             env.call_static_method(
                 class,
                 "setKeepDot",
+                "(Landroid/content/Context;Z)V",
+                &[JValue::Object(ctx), JValue::Bool(on.into())],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_copies(on: bool) -> AppResult<()> {
+        with_phone(|env, ctx, class| {
+            env.call_static_method(
+                class,
+                "setDotCopies",
                 "(Landroid/content/Context;Z)V",
                 &[JValue::Object(ctx), JValue::Bool(on.into())],
             )?;
@@ -489,13 +539,13 @@ pub(crate) mod imp {
 
     /// Writes `text` into the focused text box of `package`. 0 written, 1 no text box, 2 password, 3 another app.
     pub fn insert(package: &str, text: &str, drop_stop: bool) -> AppResult<i32> {
-        with_phone(|env, _ctx, class| {
+        with_phone(|env, ctx, class| {
             let (p, t) = (env.new_string(package)?, env.new_string(text)?);
             env.call_static_method(
                 class,
                 "insert",
-                "(Ljava/lang/String;Ljava/lang/String;Z)I",
-                &[JValue::Object(&p), JValue::Object(&t), JValue::Bool(drop_stop.into())],
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Z)I",
+                &[JValue::Object(ctx), JValue::Object(&p), JValue::Object(&t), JValue::Bool(drop_stop.into())],
             )?
             .i()
         })

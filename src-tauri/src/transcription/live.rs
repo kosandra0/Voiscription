@@ -776,9 +776,16 @@ impl Transcript {
     /// Records a partial revision. A partial that arrives after its item is final is ignored (returns false):
     /// it must not reappear in the preview or keep the session waiting for a final that already came.
     fn on_partial(&mut self, item_id: String, text: String) -> bool {
-        if self.finals.contains_key(&item_id) || guard::leaks_reasoning(&text) {
+        if self.finals.contains_key(&item_id) {
             return false;
         }
+        let spoken = guard::without_code(&text);
+        if guard::leaks_reasoning(&text) || (spoken.is_empty() && !text.is_empty()) {
+            // Its earlier words ("for", before "for (int i") belong to the same made-up text.
+            self.partials.remove(&item_id);
+            return false;
+        }
+        let text = spoken.to_string();
         self.partials.insert(item_id, text);
         true
     }
@@ -835,6 +842,11 @@ impl Transcript {
             tracing::info!("text that nobody said (a model's notes) was left out");
             return String::new();
         }
+        let spoken = guard::without_code(&text);
+        if spoken.len() < text.len() {
+            tracing::info!("text that nobody said (program code) was left out");
+        }
+        let text = spoken.to_string();
         let tail: String = {
             let all: Vec<char> = self.full_text.chars().collect();
             all[all.len().saturating_sub(4000)..].iter().collect()
@@ -2378,9 +2390,11 @@ fn copy_to_clipboard(app: &AppHandle, text: &str) {
 fn copy_on_phone(app: &AppHandle, text: &str) {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     if app.clipboard().write_text(text.to_string()).is_ok() {
-        crate::phone::toast(
-            "Copied. Hold the text box and tap Paste, or switch to the Voiscription keyboard to type straight into it.",
-        );
+        crate::phone::toast(if crate::phone::copies_by_choice() {
+            "Copied. Hold the text box and tap Paste."
+        } else {
+            "Copied, because the Voiscription keyboard was not open in a text box. Hold the text box and tap Paste."
+        });
     }
 }
 

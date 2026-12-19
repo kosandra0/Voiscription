@@ -213,7 +213,7 @@ fn clean(text: &str, secs: f64) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let possible = text.chars().count() as f64 <= secs * 32.0 + 12.0;
     let words = text.chars().any(char::is_alphanumeric);
-    (words && possible && !text.contains(['<', '>']) && !super::guard::leaks_reasoning(&text)).then_some(text)
+    (words && possible && !text.contains(['<', '>']) && !super::guard::unspoken(&text)).then_some(text)
 }
 
 #[cfg(test)]

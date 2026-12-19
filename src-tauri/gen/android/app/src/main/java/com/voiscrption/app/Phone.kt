@@ -17,22 +17,65 @@ object Phone {
 
   fun overlayAllowed(ctx: Context) = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx)
 
-  private fun keyboardId(ctx: Context) = ComponentName(ctx, VoiceKeyboard::class.java).flattenToShortString()
+  private fun keyboards(ctx: Context) =
+    ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
 
-  /** The Voiscription keyboard is turned on in Android's keyboard settings. */
-  fun keyboardOn(ctx: Context): Boolean {
-    val wanted = keyboardId(ctx)
-    val list = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_INPUT_METHODS) ?: return false
-    return list.split(':').any { ComponentName.unflattenFromString(it)?.flattenToShortString() == wanted }
-  }
+  /**
+   * The Voiscription keyboard is turned on in Android's keyboard settings. Asked from the keyboard service: Android 14
+   * and newer end a read of Settings.Secure.ENABLED_INPUT_METHODS with a SecurityException.
+   */
+  fun keyboardOn(ctx: Context): Boolean =
+    runCatching { keyboards(ctx).enabledInputMethodList.any { it.packageName == ctx.packageName } }.getOrDefault(false)
 
   /** The Voiscription keyboard is the keyboard in use. */
-  fun keyboardChosen(ctx: Context): Boolean {
-    val now = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: return false
-    return ComponentName.unflattenFromString(now)?.flattenToShortString() == keyboardId(ctx)
+  fun keyboardChosen(ctx: Context): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT >= 34) {
+      keyboards(ctx).currentInputMethodInfo?.packageName == ctx.packageName
+    } else {
+      val now = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+      now != null && ComponentName.unflattenFromString(now)?.packageName == ctx.packageName
+    }
+  }.getOrDefault(false)
+
+  /** What a tap on the dot does with the words: copy them (true) or write them into the text box (false, the default). */
+  fun dotCopies(ctx: Context): Boolean =
+    ctx.getSharedPreferences(BubbleService.PREFS, Context.MODE_PRIVATE).getBoolean("copy", false)
+
+  @JvmStatic
+  fun setDotCopies(ctx: Context, on: Boolean) {
+    ctx.getSharedPreferences(BubbleService.PREFS, Context.MODE_PRIVATE).edit().putBoolean("copy", on).apply()
   }
 
-  /** Bits: 1 overlay allowed, 2 keyboard turned on, 4 floating button shown, 8 keep the dot, 16 keyboard in use. */
+  /** The running voice typing was started by the dot with "copy": nothing is written into a text box. */
+  @Volatile var copyOnly = false
+
+  /** The direct-typing service while it is turned on. Only the direct-typing APK has one (see src/direct). */
+  @Volatile var direct: TextSink? = null
+
+  /** What writes into the text box now: the voice keyboard while it is open on one, otherwise the service. */
+  fun sink(): TextSink? {
+    val keyboard = VoiceKeyboard.instance
+    return if (keyboard?.target() != null) keyboard else direct ?: keyboard
+  }
+
+  /** The direct-typing service is turned on in Android's accessibility settings. */
+  fun directOn(ctx: Context): Boolean = direct != null || BuildConfig.DIRECT && runCatching {
+    (ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager)
+      .getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+      .any { it.resolveInfo.serviceInfo.packageName == ctx.packageName }
+  }.getOrDefault(false)
+
+  private fun granted(ctx: Context, permission: String) =
+    ContextCompat.checkSelfPermission(ctx, permission) == PackageManager.PERMISSION_GRANTED
+
+  /** Until when (elapsed time in ms) the Voiscription keyboard starts to listen by itself when it opens; 0 = not. */
+  @Volatile var startWhenOpenUntil = 0L
+
+  /**
+   * Bits: 1 overlay allowed, 2 keyboard turned on, 4 floating button shown, 8 keep the dot, 16 keyboard in use,
+   * 32 the dot copies, 64 this APK can type directly, 128 direct typing is turned on, 256 microphone allowed,
+   * 512 notifications allowed, 1024 not held back by battery saving.
+   */
   @JvmStatic
   fun status(ctx: Context): Int {
     var bits = 0
@@ -41,6 +84,15 @@ object Phone {
     if (BubbleService.running) bits = bits or 4
     if (keepDot(ctx)) bits = bits or 8
     if (keyboardChosen(ctx)) bits = bits or 16
+    if (dotCopies(ctx)) bits = bits or 32
+    if (BuildConfig.DIRECT) bits = bits or 64
+    if (directOn(ctx)) bits = bits or 128
+    if (granted(ctx, android.Manifest.permission.RECORD_AUDIO)) bits = bits or 256
+    if (androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled()) bits = bits or 512
+    val free = runCatching {
+      (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
+    }.getOrDefault(false)
+    if (free) bits = bits or 1024
     return bits
   }
 
@@ -56,8 +108,14 @@ object Phone {
 
   @JvmStatic
   fun open(ctx: Context, which: String) {
+    if (which == "microphone" || which == "notifications") {
+      main.post { askOrOpen(ctx, which) }
+      return
+    }
     val intent = when (which) {
       "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+      "app" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+      "typing" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
       "keyboard" -> Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
       "autostart" -> Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
       else -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -76,6 +134,23 @@ object Phone {
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       )
     }
+  }
+
+  /** Android's question for the microphone or notifications; after two refusals Android no longer asks: its page opens. */
+  private fun askOrOpen(ctx: Context, which: String) {
+    val permission = if (which == "microphone") android.Manifest.permission.RECORD_AUDIO else "android.permission.POST_NOTIFICATIONS"
+    val window = MainActivity.instance
+    val asks = which == "microphone" || Build.VERSION.SDK_INT >= 33
+    if (window != null && asks && androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(window, permission)) {
+      androidx.core.app.ActivityCompat.requestPermissions(window, arrayOf(permission), 2)
+      return
+    }
+    val page = if (which == "notifications" && Build.VERSION.SDK_INT >= 26) {
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+    } else {
+      Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+    }
+    runCatching { ctx.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
   }
 
   /** Shows or removes the floating button. False when Android does not allow drawing over other apps. */
@@ -110,6 +185,8 @@ object Phone {
   /** Voice typing changed its state: the floating button shows it. */
   @JvmStatic
   fun dictation(state: String) {
+    // A new dictation: its first word may need a space after what is already in the text box.
+    if (state in BubbleService.BUSY && BubbleService.lastState !in BubbleService.BUSY) Typer.fresh = true
     BubbleService.lastState = state
     main.post {
       BubbleService.instance?.show(state)
@@ -205,9 +282,8 @@ object Phone {
   }
 
   @JvmStatic
-  fun focusedApp(): String? = VoiceKeyboard.instance?.focusedPackage()
+  fun focusedApp(): String? = if (copyOnly) null else sink()?.target()
 
   @JvmStatic
-  fun insert(pkg: String, text: String, dropStop: Boolean): Int =
-    VoiceKeyboard.instance?.insert(pkg, text, dropStop) ?: 1
+  fun insert(ctx: Context, pkg: String, text: String, dropStop: Boolean): Int = Typer.insert(ctx, pkg, text, dropStop)
 }

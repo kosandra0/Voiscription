@@ -1,6 +1,12 @@
 // Wording for the state of a voice typing session, shared by the main window and the widget.
 import type { DictationStatePayload } from "./tauri";
 import { PROVIDER_NAMES } from "./formatting";
+import { HERE, isAndroid } from "./platform";
+
+/** A phone has no shortcuts. */
+const HOW_TO_START = isAndroid
+  ? "Tap the microphone, or use the floating dot or the voice keyboard in any app."
+  : "Click into a text box in any app, then press your shortcut.";
 
 /** Short names that fit a status line. */
 const SHORT: Record<string, string> = { gemini: "Gemini", anthropic: "Claude", qwen: "Qwen" };
@@ -41,19 +47,19 @@ export function stateHint(d: (Pick<DictationStatePayload, "state" | "stage" | "p
         case "sendingSetup":
           return "Connected. Setting up the session. No audio has been sent yet.";
         default:
-          return "What you say now is kept on this PC and sent once the session is confirmed.";
+          return `What you say now is kept on ${HERE} and sent once the session is confirmed.`;
       }
     case "listening":
-      if (d.stage === "reconnecting") return "Keep speaking: audio is kept on this PC until the connection is back.";
-      return d.lagMs ? `This PC is ${Math.round(d.lagMs / 1000)} s behind. Nothing is lost; pause to let it catch up.` : (d.mode === "preview" ? "Your words are shown here only." : "Click into any text box: confirmed phrases are typed there.");
+      if (d.stage === "reconnecting") return `Keep speaking: audio is kept on ${HERE} until the connection is back.`;
+      return d.lagMs ? `${isAndroid ? "This phone" : "This PC"} is ${Math.round(d.lagMs / 1000)} s behind. Nothing is lost; pause to let it catch up.` : (d.mode === "preview" ? "Your words are shown here only." : isAndroid ? "Speak. Tap the button again to stop." : "Click into any text box: confirmed phrases are typed there.");
     case "finishing":
       return d.provider === "local" ? "Transcribing what you said last." : "Waiting for the provider to confirm what you said last.";
     case "cancelled":
       return "Nothing more will be typed.";
     case "idle":
       if (d.text === "") return NO_WORDS;
-      return "Click into a text box in any app, then press your shortcut.";
+      return HOW_TO_START;
     default:
-      return "Click into a text box in any app, then press your shortcut.";
+      return HOW_TO_START;
   }
 }

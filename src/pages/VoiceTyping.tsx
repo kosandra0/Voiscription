@@ -128,7 +128,7 @@ export default function VoiceTyping() {
     <div className="page">
       <PageHeader
         title="Voice Typing"
-        subtitle={isAndroid ? "Speak in any app. With the Voiscription voice keyboard your words are written into the text box you are typing in." : "Speak anywhere in Windows. Your words are typed into the text box you have selected."}
+        subtitle={isAndroid ? "Speak in any app with the floating dot or the voice keyboard. Your words are written into the text box you are typing in." : "Speak anywhere in Windows. Your words are typed into the text box you have selected."}
         actions={provider ? <Badge tone={pstate.tone}>{pstate.label}</Badge> : null}
       />
 
@@ -157,7 +157,7 @@ export default function VoiceTyping() {
             disabled={busy || (!ready && !active)}
             aria-label={active ? "Stop voice typing" : "Start voice typing"}
             aria-pressed={active}
-            title={active ? "Stop and type the rest" : "Start voice typing, then click into a text box in any app"}
+            title={active ? "Stop and type the rest" : isAndroid ? "Start voice typing" : "Start voice typing, then click into a text box in any app"}
           >
             {active ? <Square size={30} fill="currentColor" /> : <Mic size={38} />}
           </button>
@@ -184,7 +184,8 @@ export default function VoiceTyping() {
               <CopyDiagnosticsButton />
             </div>
           )}
-          <div className="mic-meta">
+          {/* Shortcuts exist only on a PC. */}
+          {!isAndroid && <div className="mic-meta">
             <span>
               Toggle <Kbd accel={settings.voice.shortcuts.toggle} />
             </span>
@@ -204,7 +205,7 @@ export default function VoiceTyping() {
                 Change shortcuts
               </Button>
             )}
-          </div>
+          </div>}
           <div style={{ width: "min(420px, 100%)" }}>
             <LiveMeter active={active} />
           </div>

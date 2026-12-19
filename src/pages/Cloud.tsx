@@ -86,7 +86,7 @@ function WhatIsStored() {
   return (
     <Card title="What your account stores">
       <p>
-        Transcripts and their translations, statistics, the list of recordings (names and lengths) and settings such as the theme, languages, your display name and your profile picture. Nothing is sent until you turn sync on.
+        Transcripts and their translations, statistics, the list of recordings (names and lengths) and settings such as the theme, languages, your display name and your profile picture, and what Voiscription has learned from you: corrections, names and the languages you speak. Nothing is sent until you turn sync on.
       </p>
       <p className="muted">Never stored: your API keys, audio, file locations and logs.</p>
       <p className="hint wrap-any">

@@ -365,7 +365,7 @@ impl Style {
         let out = out.trim();
         if out.is_empty()
             || (out.contains('<') && !raw.contains('<'))
-            || (super::guard::leaks_reasoning(out) && !super::guard::leaks_reasoning(raw))
+            || (super::guard::unspoken(out) && !super::guard::unspoken(raw))
         {
             return None;
         }

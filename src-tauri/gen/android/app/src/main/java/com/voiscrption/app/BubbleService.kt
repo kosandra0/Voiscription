@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -47,6 +48,8 @@ class BubbleService : Service() {
     @Volatile var running = false
     /** The last voice typing state, so the keyboard shows it when it opens. */
     @Volatile var lastState = "idle"
+    /** States in which a tap stops voice typing. */
+    val BUSY = setOf("connecting", "listening", "finishing")
     private const val CHANNEL = "bubble"
     private const val NOTE_ID = 42
     private const val ACTION_HIDE = "com.voiscrption.app.HIDE_BUBBLE"
@@ -207,8 +210,7 @@ class BubbleService : Service() {
             prefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
           } else if (!held && e.actionMasked == MotionEvent.ACTION_UP) {
             v.performClick()
-            // Without the Voiscription keyboard the words are copied at the end, ready to paste.
-            if (runCatching { Native.toggle() }.isFailure) openApp()
+            tapped()
           }
         }
       }
@@ -216,6 +218,26 @@ class BubbleService : Service() {
     }
     windows.addView(view, p)
     dot = view
+  }
+
+  /**
+   * Starts or stops voice typing. With direct typing on, the words go straight into the text box. Otherwise, to write into a text box the Voiscription keyboard has to be the one in use: when it
+   * is not, Android's keyboard list opens first, and listening starts as soon as the keyboard is there. A second tap
+   * while that waits starts at once; the words are then copied at the end.
+   */
+  private fun tapped() {
+    if (lastState !in BUSY) {
+      val waiting = Phone.startWhenOpenUntil > SystemClock.elapsedRealtime()
+      Phone.startWhenOpenUntil = 0
+      Phone.copyOnly = Phone.dotCopies(this)
+      if (!Phone.copyOnly && !waiting && Phone.direct == null && Phone.keyboardOn(this) && !Phone.keyboardChosen(this)) {
+        Phone.startWhenOpenUntil = SystemClock.elapsedRealtime() + 30_000
+        val pick = Intent(this, PickKeyboard::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { startActivity(pick) }.isSuccess) return
+        Phone.startWhenOpenUntil = 0
+      }
+    }
+    if (runCatching { Native.toggle() }.isFailure) openApp()
   }
 
   /** Rests at the nearer side of the screen. */
@@ -240,10 +262,6 @@ class BubbleService : Service() {
     runCatching { windows.updateViewLayout(v, p) }
   }
 
-  /**
-   * Without the accessibility service nothing can be written into the other app, so listening would only lose the words.
-   * Android can leave the service turned on but stopped (Xiaomi does after the app was closed while Autostart is off).
-   */
   /** The microphone's loudness while listening. */
   fun level(rms: Float) {
     dot?.level(rms)
@@ -267,6 +285,11 @@ class BubbleService : Service() {
 
   /** Draws the dot and the pill. Everything is drawn here, so it follows the theme colours exactly. */
   private inner class DotView(ctx: Context, var look: Look) : View(ctx) {
+    init {
+      // The dot has its own colours: a phone in dark mode must not turn its white mic and bars dark.
+      if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
+    }
+
     var state = "idle"
     private var openness = 0f
     private var phase = 0f
@@ -397,13 +420,12 @@ class BubbleService : Service() {
           }
           c.drawLine(x, cy - half, x, cy + half, bar)
         }
-      } else if (look.style == "mic" && size >= dp(16f)) {
-        // A small mic mark inside the dot.
-        bar.strokeWidth = max(dp(1.4f), size * 0.08f)
-        bar.color = alpha(Color.WHITE, shown)
+      } else if (look.style == "mic") {
+        // A small mic mark inside the dot, at every size.
+        bar.color = alpha(Color.WHITE, max(shown, 0.8f))
         val m = size * 0.16f
         c.drawLine(cx, cy - m * 1.3f, cx, cy + m * 0.3f, bar.apply { strokeWidth = m * 0.9f })
-        bar.strokeWidth = max(dp(1.2f), size * 0.06f)
+        bar.strokeWidth = max(dp(0.8f), size * 0.06f)
         bar.style = Paint.Style.STROKE
         c.drawArc(cx - m, cy - m * 0.8f, cx + m, cy + m * 1.1f, 20f, 140f, false, bar)
         bar.style = Paint.Style.FILL

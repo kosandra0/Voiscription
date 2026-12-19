@@ -34,8 +34,9 @@ pub const ANDROID_SITE: &str = "https://kosandra0.github.io/Voiscription/";
 
 /// The newest Android version, from `android/latest.json` on the website, if it is newer than `current`.
 /// The file is `{"version": "1.1.0", "url": "https://kosandra0.github.io/Voiscription/#android"}`; a link anywhere
-/// else is not followed.
-pub async fn latest_android(site: &str, current: &str) -> AppResult<Option<Release>> {
+/// else is not followed. The direct-typing APK (`direct`) has an entry of its own in the same file, so it is updated to
+/// its own kind: `{"direct": {"version": "1.6.0", "url": "…#direct"}}`.
+pub async fn latest_android(site: &str, current: &str, direct: bool) -> AppResult<Option<Release>> {
     let failed = || AppError::Cloud("Could not check for a new version.".into());
     let response = client()
         .get(format!("{site}android/latest.json"))
@@ -50,6 +51,7 @@ pub async fn latest_android(site: &str, current: &str) -> AppResult<Option<Relea
         return Err(failed());
     }
     let v: Value = serde_json::from_str(&response.text().await.map_err(|_| failed())?).map_err(|_| failed())?;
+    let v = if direct { &v["direct"] } else { &v };
     let version = v["version"].as_str().unwrap_or("");
     if !newer(version, current) {
         return Ok(None);
@@ -57,7 +59,7 @@ pub async fn latest_android(site: &str, current: &str) -> AppResult<Option<Relea
     let url = v["url"].as_str().filter(|u| u.starts_with(ANDROID_SITE)).map(str::to_string);
     Ok(Some(Release {
         version: version.trim_start_matches('v').to_string(),
-        url: url.unwrap_or(format!("{ANDROID_SITE}#android")),
+        url: url.unwrap_or(format!("{ANDROID_SITE}{}", if direct { "#direct" } else { "#standard" })),
     }))
 }
 
@@ -96,6 +98,23 @@ mod tests {
         for not in ["1.8.0", "v1.7.9", "1.8", "latest", "1.8.0.1", "v1.9.0-beta"] {
             assert!(!newer(not, "1.8.0"), "{not}");
         }
+    }
+
+    #[tokio::test]
+    async fn each_android_version_is_updated_to_its_own_kind() {
+        let (api, _) = fake::serve(|_| {
+            let body = r#"{"version":"1.7.0","url":"https://elsewhere.example/x","direct":{"version":"1.6.0"}}"#;
+            (200, body.into())
+        });
+        let site = format!("{}/", api.base);
+        let standard = latest_android(&site, "1.6.0", false).await.unwrap().unwrap();
+        assert_eq!((standard.version.as_str(), standard.url.ends_with("#standard")), ("1.7.0", true));
+        assert_eq!(latest_android(&site, "1.6.0", true).await.unwrap(), None);
+        let direct = latest_android(&site, "1.5.0", true).await.unwrap().unwrap();
+        assert_eq!((direct.version.as_str(), direct.url.ends_with("#direct")), ("1.6.0", true));
+        // A website without the second APK says nothing new.
+        let (api, _) = fake::serve(|_| (200, r#"{"version":"1.7.0"}"#.into()));
+        assert_eq!(latest_android(&format!("{}/", api.base), "1.6.0", true).await.unwrap(), None);
     }
 
     #[tokio::test]

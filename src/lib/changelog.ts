@@ -15,6 +15,19 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "1.12.0",
+    build: 26,
+    date: "2026-12-19",
+    title: "Learned words on all your devices, and no made-up program code",
+    added: [
+      "What Voiscription has learned from you (corrections, names and terms, languages you speak) now syncs through your account, so your PC and your phone know the same words. A word you remove on one device is removed on the others. Turn sync on under Cloud.",
+    ],
+    fixed: [
+      "In a pause, the speech model could invent lines of program code such as \"for (int i = 0; ...\", and they were typed. Voiscription now recognises such text and leaves it out; the words you said before it stay.",
+    ],
+    known: ["If you dictate program code on purpose and the speech model writes it with brackets and symbols, it is left out too."],
+  },
+  {
     version: "1.11.0",
     build: 25,
     date: "2026-12-19",
@@ -507,6 +520,30 @@ export const RELEASES: Release[] = [
 
 /** The Android app's own update log. Its numbers start again at 1.0.0 and are not those of the Windows app. */
 export const ANDROID_RELEASES: Release[] = [
+  {
+    version: "1.6.0",
+    build: 8,
+    date: "2026-12-19",
+    title: "A dot that types, learned words from your PC, and a guide to the permissions",
+    added: [
+      "The dot types by itself now: tap a text box, tap the dot and speak, and your own keyboard stays. This needs Android's Accessibility permission. Google Play Protect may block the installation; the website then has a standard version that writes through the Voiscription voice keyboard.",
+      "After signing in, a new page shows which permissions voice typing needs. Each button opens the right page of Android's settings, and you can do it later.",
+      "What Voiscription has learned on your PC (corrections, names and terms, languages you speak) and your own words now come to the phone, and the other way round. Turn sync on under Cloud; the PC needs version 1.12.0.",
+      "Your words are written letter by letter, like somebody who types very fast, and no longer appear all at once.",
+      "In the standard version, the dot types into the text box too: tap it, choose Voiscription voice in Android's list and speak. Your usual keyboard comes back when you stop.",
+      "A choice in Voice Typing and in Settings: the dot types into the text box, or copies the text.",
+      "Voice Typing explains what to do when newer Android versions refuse the permission for the dot.",
+    ],
+    fixed: [
+      "A second dictation in the same text box now starts with a space, so its first word no longer sticks to the one before.",
+      "The mic in the dot disappeared below 16 dp. It shows at every size now.",
+      "On Android 14 and newer, the sections for the voice keyboard and the floating dot were missing from Voice Typing.",
+      "Voice Typing showed keyboard shortcuts of the Windows app.",
+      "The Back button closed the app while the side menu was open. It closes the menu now.",
+      "In a pause, the speech model could invent lines of program code, and they were typed. They are left out now.",
+    ],
+    known: ["The standard version writes into other apps as a keyboard, so the dot asks you to choose the Voiscription keyboard each time."],
+  },
   {
     version: "1.4.0",
     build: 6,

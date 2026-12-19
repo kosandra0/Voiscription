@@ -226,7 +226,7 @@ export function LearnedCard() {
           <GraduationCap size={17} aria-hidden /> What Voiscription has learned from you
         </>
       }
-      description={`Correct a misheard word in the Library: Voiscription remembers it. It also notes the names and languages you use often. This stays on ${HERE}; a short list goes along with your speech or text to the provider you chose, so that it understands you better. Under Names and terms are the capitalised words you often say; under Languages you speak are the languages you use regularly. If one is wrong, click the x beside it: it is forgotten and not learned again.`}
+      description={`Correct a misheard word in the Library: Voiscription remembers it. It also notes the names and languages you use often. It is kept on ${HERE} and, when sync is on, in your account, so all your devices know the same words. A short list goes along with your speech or text to the provider you chose, so that it understands you better. Under Names and terms are the capitalised words you often say; under Languages you speak are the languages you use regularly. If one is wrong, click the x beside it: it is forgotten and not learned again.`}
       actions={
         empty ? null : (
           <Button

@@ -28,7 +28,10 @@ object UpdateNotice {
     val note = NotificationCompat.Builder(ctx, CHANNEL)
       .setSmallIcon(R.drawable.ic_bubble_mic)
       .setContentTitle("Voiscription $version is available")
-      .setContentText("Update now, or later from Settings.")
+      .setContentText(
+        if (BuildConfig.DIRECT) "The website has the version that types through the voice keyboard."
+        else "Update now, or later from Settings."
+      )
       .setContentIntent(open)
       .setAutoCancel(true)
       .addAction(0, "Update now", open)

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isAndroid } from "../lib/platform";
 import { ArrowRight, Check, Mail, Pencil, User, ChevronLeft } from "lucide-react";
 import { AnimatedLogo } from "../components/AnimatedLogo";
+import { PhonePermissions } from "../components/PhonePermissions";
 import { api, errorMessage } from "../lib/tauri";
 import { cloud, CONFIRM_MAIL_NOTICE, PASSWORD_MAIL_NOTICE, restoredNotice, type CloudStatus, type SignInProvider } from "../lib/cloud";
 import { useStore } from "../store";
@@ -10,15 +11,17 @@ import { DiscordMark, GitHubMark, GoogleMark, SpotifyMark } from "../components/
 import { applyAppearance } from "../lib/appearance";
 import { pictureFromFile } from "../lib/avatar";
 
-type Step = "signin" | "email" | "code" | "name" | "done";
-const STEPS: Array<{ id: "signin" | "name" | "done"; label: string }> = [
+type Step = "signin" | "email" | "code" | "name" | "permissions" | "done";
+const STEPS: Array<{ id: "signin" | "name" | "permissions" | "done"; label: string }> = [
   { id: "signin", label: "Sign in" },
   { id: "name", label: "Your name" },
+  // A phone asks for more than a PC does.
+  ...(isAndroid ? [{ id: "permissions" as const, label: "Permissions" }] : []),
   { id: "done", label: "Get started" },
 ];
 
 function Stepper({ step }: { step: Step }) {
-  const at = step === "name" ? 1 : step === "done" ? 2 : 0;
+  const at = Math.max(0, STEPS.findIndex((s) => s.id === step));
   return (
     <ol className="stepper" aria-label="Progress">
       {STEPS.map((s, i) => (
@@ -66,7 +69,8 @@ export default function Welcome() {
 
   // Where to go once somebody is signed in: an account that has a name saved (it arrives with the account's settings)
   // is not asked for one again.
-  const afterSignIn = () => setStep(useStore.getState().settings?.general.profileName ? "done" : "name");
+  const ready: Step = isAndroid ? "permissions" : "done";
+  const afterSignIn = () => setStep(useStore.getState().settings?.general.profileName ? ready : "name");
 
   // Somebody who is signed in already goes straight on, unless the pages were asked for again (Settings).
   useEffect(() => {
@@ -126,7 +130,7 @@ export default function Welcome() {
   };
   const saveName = async (keep: boolean) => {
     if (keep && name.trim()) await update((s) => void (s.general.profileName = name.trim()));
-    setStep("done");
+    setStep(ready);
   };
 
   const busyProvider = SERVICES.find((s) => s.id === busy);
@@ -301,13 +305,27 @@ export default function Welcome() {
             </button>
           </form>
         )}
+        {step === "permissions" && (
+          <div className="welcome-body" key="permissions">
+            <h1>What voice typing needs</h1>
+            <p className="welcome-sub">Allow these now, so you can speak instead of typing in any app. Each button opens the right page; then come back here.</p>
+            <PhonePermissions />
+            <button type="button" className="cta" onClick={() => setStep("done")}>
+              Continue <ArrowRight size={18} aria-hidden />
+            </button>
+            <button type="button" className="link-btn" onClick={() => setStep("done")}>
+              Do this later
+            </button>
+            <p className="welcome-terms">You find the same list under Voice Typing.</p>
+          </div>
+        )}
         {step === "done" && (
           <div className="welcome-body" key="done">
             <AnimatedLogo className="welcome-logo" size={96} />
             <h1>{settings.general.profileName ? `You are all set, ${settings.general.profileName}` : "You are all set"}</h1>
             <p className="welcome-sub">
               {isAndroid ? (
-                "Connect an AI provider under AI Providers, then turn on the Voiscription voice keyboard in Voice Typing to type with your voice in any app."
+                "Connect an AI provider under AI Providers. Then tap a text box in any app, tap the floating dot and speak."
               ) : (
                 <>
                   Press <kbd>{settings.voice.shortcuts.toggle}</kbd> in any app to type with your voice. Add a speech model or an AI provider under AI Providers to get going.

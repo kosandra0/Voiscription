@@ -42,6 +42,16 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // The direct-typing APK (see src/direct) is built with VOISCRIPTION_DIRECT=1. The website's APK never is.
+    val direct = providers.environmentVariable("VOISCRIPTION_DIRECT").orNull == "1"
+    defaultConfig.buildConfigField("boolean", "DIRECT", direct.toString())
+    if (direct) {
+        sourceSets.getByName("main") {
+            java.srcDir("src/direct/java")
+            res.srcDir("src/direct/res")
+        }
+        sourceSets.getByName("release").manifest.srcFile("src/direct/AndroidManifest.xml")
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"

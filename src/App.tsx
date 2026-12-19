@@ -264,6 +264,12 @@ export default function App() {
   const go = useStore((s) => s.go);
   /** The menu on a phone is open. */
   const [drawer, setDrawer] = useState(false);
+  // Opening the menu adds a history entry, so Android's Back closes the menu and not the app.
+  useEffect(() => {
+    const back = () => setDrawer(false);
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
   const settings = useStore((s) => s.settings);
   const dictation = useStore((s) => s.dictation);
   const paused = useStore((s) => s.dictationPaused);
@@ -385,6 +391,10 @@ export default function App() {
     );
   }
 
+  const closeMenu = () => {
+    setDrawer(false);
+    if (history.state?.menu) history.back();
+  };
   const listening = dictation && ["connecting", "listening", "finishing"].includes(dictation.state);
   const isRec = recording && recording.state !== "idle";
   // On a phone the sidebar is a menu that slides in over the page, and it is never narrowed to icons.
@@ -397,13 +407,13 @@ export default function App() {
     <div className="app" data-collapsed={collapsed || undefined} data-drawer={drawer || undefined} ref={appRef}>
       {isAndroid && (
         <header className="mobile-bar">
-          <button type="button" className="icon-btn" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}>
+          <button type="button" className="icon-btn" aria-label="Open menu" aria-expanded={drawer} onClick={() => { history.pushState({ menu: true }, ""); setDrawer(true); }}>
             <Icon id="sidebar-expand" size={22} />
           </button>
           <span className="mobile-title">{current?.label ?? "Voiscription"}</span>
         </header>
       )}
-      {isAndroid && drawer && <div className="drawer-scrim" aria-hidden onClick={() => setDrawer(false)} />}
+      {isAndroid && drawer && <div className="drawer-scrim" aria-hidden onClick={closeMenu} />}
       <nav className="sidebar" aria-label="Main" ref={sideRef}>
         <span className="nav-indicator" ref={indRef} aria-hidden />
         <div className="brand">
@@ -422,7 +432,7 @@ export default function App() {
           n === "sep" ? (
             <div className="nav-sep" key={i} />
           ) : (
-            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => { setDrawer(false); go(n.id); }}>
+            <button key={n.id} className="nav-item" aria-current={page === n.id ? "page" : undefined} title={collapsed ? n.label : undefined} aria-label={n.label} onClick={() => { closeMenu(); go(n.id); }}>
               <Icon id={PAGE_ICON[n.id]} size={18} />
               <span>{n.label}</span>
             </button>

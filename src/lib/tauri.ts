@@ -134,7 +134,7 @@ export interface AppInfo {
   /** Languages the translator offers; `latin`: written in Latin letters anyway. */
   languages: Array<{ code: string; name: string; latin: boolean }>;
 }
-/** Kept on this PC. `hidden`: removed by the user, never learned again. */
+/** Kept on this device and, with sync on, in the account. `hidden`: removed by the user, never learned again. */
 export interface Learned {
   corrections: Array<{ heard: string; meant: string; count: number; always: boolean }>;
   names: Array<{ value: string; count: number; hidden: boolean }>;
@@ -406,7 +406,19 @@ export interface PhoneStatus {
   keep: boolean;
   /** The Voiscription keyboard is the keyboard in use. */
   chosen: boolean;
+  /** A tap on the dot copies the words instead of writing them into the text box. */
+  copies: boolean;
+  /** This APK can type directly into text boxes (the one on the website cannot). */
+  direct: boolean;
+  /** Direct typing is turned on in Android's accessibility settings. */
+  typing: boolean;
+  microphone: boolean;
+  notifications: boolean;
+  /** Battery saving does not hold Voiscription back. */
+  battery: boolean;
 }
+
+export type PhoneSetting = "overlay" | "app" | "keyboard" | "pick" | "battery" | "autostart" | "typing" | "microphone" | "notifications";
 
 /** Android only: how the floating dot looks. */
 export interface DotLook {
@@ -417,9 +429,10 @@ export interface DotLook {
 
 export const api = {
   phoneStatus: () => invoke<PhoneStatus>("phone_status"),
-  phoneOpenSetting: (which: "overlay" | "keyboard" | "pick" | "battery" | "autostart") => invoke<void>("phone_open_setting", { which }),
+  phoneOpenSetting: (which: PhoneSetting) => invoke<void>("phone_open_setting", { which }),
   phoneSetBubble: (on: boolean) => invoke<PhoneStatus>("phone_set_bubble", { on }),
   phoneSetKeepDot: (on: boolean) => invoke<PhoneStatus>("phone_set_keep_dot", { on }),
+  phoneSetDotCopies: (on: boolean) => invoke<PhoneStatus>("phone_set_dot_copies", { on }),
   phoneSetBars: (colour: string, light: boolean) => invoke<void>("phone_set_bars", { colour, light }),
   phoneDotLook: () => invoke<DotLook>("phone_dot_look"),
   phoneSetDotLook: (look: DotLook, accent: string, accent2: string) => invoke<void>("phone_set_dot_look", { look, accent, accent2 }),

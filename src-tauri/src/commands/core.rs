@@ -306,6 +306,8 @@ pub async fn open_about_link(app: AppHandle, link: String) -> AppResult<()> {
         "github" => "https://github.com/kosandra0",
         "source" => "https://github.com/kosandra0/Voiscription",
         "privacy" => "https://kosandra0.github.io/Voiscription/privacy",
+        "android" => "https://kosandra0.github.io/Voiscription/#standard",
+        "android-direct" => "https://kosandra0.github.io/Voiscription/#direct",
         "instagram" => "https://www.instagram.com/i.have.lost.it.all/",
         "telegram" => "https://t.me/i_am_the_last_passenger",
         _ => return Err(AppError::NotFound("There is no such page.".into())),

@@ -1,0 +1,5 @@
+<resources>
+    <string name="typing_label">"Voiscription typing"</string>
+    <string name="typing_summary">"The floating dot writes your words into the text box you are using."</string>
+    <string name="typing_description">"Lets the floating dot write what you say into the text box you are using, in any app, without changing your keyboard. Voiscription only uses the text box that has the cursor, only while it writes your words. Its text stays on this phone: it is not saved or sent. Password fields are never written to."</string>
+</resources>

@@ -10,6 +10,7 @@ import { cloud } from "../lib/cloud";
 import { useLevel, useStore } from "../store";
 import { Badge, Button, Card, Field, LevelMeter, PageHeader, Range, Segmented, Select, Toggle } from "../components/ui";
 import { ShortcutsCard, TypingCard } from "../components/VoiceOptions";
+import { DotWordsCard } from "../components/FloatingButtonCard";
 import { LearnedCard } from "../components/Output";
 import { HERE, isAndroid } from "../lib/platform";
 
@@ -440,6 +441,8 @@ export default function Settings() {
       {!isAndroid && <ShortcutsCard />}
 
       {!isAndroid && <TypingCard />}
+
+      {isAndroid && <DotWordsCard />}
 
       <LearnedCard />
 

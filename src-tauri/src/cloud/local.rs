@@ -482,7 +482,8 @@ pub fn clear_synced(db: &Db) -> AppResult<()> {
     quietly(db, |conn| {
         conn.execute_batch(
             "DELETE FROM transcript_segments; DELETE FROM transcript_translations; DELETE FROM transcripts;
-             DELETE FROM usage; DELETE FROM sync_queue;",
+             DELETE FROM usage; DELETE FROM sync_queue;
+             DELETE FROM app_settings WHERE key IN ('learned.v1', 'learned_agreed');",
         )?;
         Ok(())
     })

@@ -52,6 +52,71 @@ pub fn leaks_reasoning(text: &str) -> bool {
     NOTES.iter().filter(|n| lower.contains(*n)).count() >= 2
 }
 
+/// Beginnings that only program code has.
+const CODE: [&str; 20] = [
+    "for (int ",
+    "for(int ",
+    "for (let ",
+    "for (var ",
+    "for (auto ",
+    "for (size_t ",
+    "#include",
+    "int main(",
+    "public static ",
+    "console.log(",
+    "system.out.",
+    "printf(",
+    "std::",
+    "return 0;",
+    "```",
+    "\\frac",
+    "</",
+    "<?php",
+    "__name__",
+    "elif ",
+];
+
+/// Where program code begins in `text`. A speech model that is given silence can make code up ("for (int i = 0; i < n;
+/// ++i) {"); no recogniser writes spoken words that way. One beginning from `CODE`, an open "if (" or two different signs
+/// of code are needed, so a single bracket or equals sign in a sentence is left alone.
+fn code_start(text: &str) -> Option<usize> {
+    // ASCII only, so that the positions are the same in `text`.
+    let low = text.to_ascii_lowercase();
+    let in_word = |i: usize| low[..i].chars().last().is_some_and(char::is_alphanumeric);
+    let begins = |c: &&str| low.find(*c).filter(|i| !c.starts_with(char::is_alphabetic) || !in_word(*i));
+    let mut first = CODE.iter().filter_map(begins).min();
+    for open in ["if (", "while ("] {
+        let Some(i) = low.find(open).filter(|i| !in_word(*i)) else { continue };
+        let inside = &low[i + open.len()..];
+        let condition = inside.split(')').next().unwrap_or(inside);
+        if inside.trim().is_empty() || ["==", "!=", "<", ">", "&&", "||"].iter().any(|s| condition.contains(s)) {
+            first = Some(first.map_or(i, |f| f.min(i)));
+        }
+    }
+    if first.is_some() {
+        return first;
+    }
+    let signs = ["++", "{", "();", "==", "!=", "&&", "||", "+=", "=>", ";\n", "[i]", "\n    "];
+    let found: Vec<usize> = signs.iter().filter_map(|s| low.find(s)).collect();
+    if found.len() < 2 {
+        return None;
+    }
+    // The whole sentence with the first sign is code.
+    let at = *found.iter().min()?;
+    let ends = [". ", "? ", "! ", "। "];
+    Some(ends.iter().filter_map(|e| low[..at].rfind(e).map(|i| i + e.len())).max().unwrap_or(0))
+}
+
+/// `text` without program code that nobody said: the words before it, or nothing.
+pub fn without_code(text: &str) -> &str {
+    code_start(text).map_or(text, |i| text[..i].trim_end())
+}
+
+/// Whether `text` holds a model's notes or made-up program code.
+pub fn unspoken(text: &str) -> bool {
+    leaks_reasoning(text) || code_start(text).is_some()
+}
+
 /// Whether PCM16 little-endian `pcm` is too quiet to hold speech (room noise only). Such sound is never sent to a model.
 pub fn too_quiet(pcm: &[u8]) -> bool {
     let mut sum = 0f64;
@@ -168,6 +233,30 @@ mod tests {
             "",
         ] {
             assert!(!leaks_reasoning(speech), "{speech}");
+        }
+    }
+
+    #[test]
+    fn made_up_program_code_is_not_speech() {
+        let code = "for (int i = 0; i < n; ++i) {\n            if (s == '1') {";
+        assert_eq!(without_code(code), "");
+        assert_eq!(without_code("For (int i"), "");
+        assert_eq!(without_code("if ("), "");
+        assert_eq!(without_code("32-bit and 64-bit. For (int i = 0; i < n; ++i) {"), "32-bit and 64-bit.");
+        assert_eq!(without_code("It works. x += 1; y == 2"), "It works.");
+        assert_eq!(without_code("मैं घर गया। x == y && z"), "मैं घर गया।");
+        for speech in [
+            "For integers we use a loop, if you want.",
+            "If (and only if) it rains, we stay home.",
+            "Use the {toggle} key.",
+            "Is a == b here?",
+            "The price is < 100 rupees (about 2 dollars).",
+            "Press Ctrl+Shift+Space; then speak.",
+            "मैं कल बाज़ार गया था।",
+            "",
+        ] {
+            assert_eq!(without_code(speech), speech);
+            assert!(!unspoken(speech), "{speech}");
         }
     }
 

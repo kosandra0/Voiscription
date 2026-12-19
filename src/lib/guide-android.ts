@@ -33,7 +33,7 @@ export const ANDROID_GUIDE: Section[] = [
           "Open any app and tap into a text box. Switch to the Voiscription keyboard with the keyboard icon at the bottom of the screen.",
           "Tap the microphone and speak. Tap it again to stop. Your words are written where the cursor is.",
           "The globe key takes you back to your usual keyboard.",
-          "You can also show the floating dot (it needs Display over other apps). With the Voiscription keyboard open it types; otherwise it copies your words, ready to paste.",
+          "You can also show the floating dot (it needs Display over other apps). Tap a text box, tap the dot, choose Voiscription voice and speak. Your usual keyboard comes back by itself. In the direct-typing version you only tap the dot: turn on Voiscription typing once in Voice Typing.",
         ],
         go: { page: "voice", label: "Open Voice Typing" },
       },
@@ -48,6 +48,7 @@ export const ANDROID_GUIDE: Section[] = [
         title: "Using the dot",
         points: [
           "Tap: start or stop voice typing.",
+          "Under When you tap the dot, choose whether your words are typed into the text box or copied.",
           "Drag: move it. It rests at the nearer side of the screen.",
           "Hold: open Voiscription.",
           "While it listens it is a pill with moving bars; when it is done it becomes a dot again.",
@@ -63,8 +64,9 @@ export const ANDROID_GUIDE: Section[] = [
       {
         title: "When the words do not appear",
         points: [
-          "Check that the Voiscription keyboard is open in that app. Without it the dot copies your words instead: hold the text box and tap Paste.",
+          "Check that the Voiscription voice keyboard is turned on, and choose it when the dot asks. Without it the dot copies your words: hold the text box and tap Paste.",
           "Some apps and games use their own keyboard. The text then stays in Voiscription, ready to copy.",
+          "If Android says Access denied for Display over other apps: open Voiscription's App info, tap the three dots at the top right and choose Allow restricted settings (on vivo and iQOO: Remove setting restrictions). Then turn the permission on.",
           "Password fields are never written into.",
           "If the dot disappears after a while, allow Voiscription to run in the background in Battery settings. On Xiaomi phones also allow Autostart.",
         ],

@@ -498,46 +498,74 @@ fn take_settings(app: &AppHandle, value: &Value) -> AppResult<()> {
     Ok(())
 }
 
-/// The profile's name and picture out of a settings value (the account's or this phone's).
+/// The settings a phone shares with the account: the profile's name and picture, and the user's own words.
+const PHONE_SHARES: [(&str, &str); 3] =
+    [("general", "profileName"), ("general", "profilePicture"), ("voice", "vocabulary")];
+
+/// The shared values out of a settings value (the account's or this phone's).
 fn profile_of(value: &Value) -> Value {
-    let general = &value["general"];
-    let mut out = serde_json::json!({ "general": {} });
-    for key in ["profileName", "profilePicture"] {
-        if !general[key].is_null() {
-            out["general"][key] = general[key].clone();
+    let mut out = json!({});
+    for (group, key) in PHONE_SHARES {
+        if !value[group][key].is_null() {
+            out[group][key] = value[group][key].clone();
         }
     }
     out
 }
 
-/// The phone's part of the settings sync: only the profile's name and picture. A change made on the phone is written
+/// Phones did not share the user's own words before version 1.6.0. The first time, the words of both sides are kept,
+/// and a name or picture changed on the phone (`general_changed`) and not sent yet stays.
+fn first_share(remote: &Value, mine: &Value, general_changed: bool) -> Value {
+    let list = |v: &Value| v["voice"]["vocabulary"].as_array().cloned().unwrap_or_default();
+    let mut words = list(remote);
+    for w in list(mine) {
+        if !words.contains(&w) {
+            words.push(w);
+        }
+    }
+    let mut out = profile_of(if general_changed { mine } else { remote });
+    out["voice"]["vocabulary"] = Value::Array(words);
+    out
+}
+
+/// The phone's part of the settings sync: the profile's name and picture, and the user's own words. A change made on the phone is written
 /// into the account's settings without touching the PC's other settings there.
 async fn sync_profile(app: &AppHandle, me: Me<'_>, kept: &mut SyncState) -> AppResult<()> {
     let state = app.state::<AppState>();
     let mine = profile_of(&local::portable(&state.settings()));
     let remote = sync::settings(me).await?;
-    let changed_here = kept.settings.as_ref().is_some_and(|base| *base != mine);
-    let send = |base: Option<&Value>| {
-        let mut value = base.cloned().unwrap_or_else(|| serde_json::json!({}));
-        if !value["general"].is_object() {
-            value["general"] = serde_json::json!({});
-        }
-        for key in ["profileName", "profilePicture"] {
-            value["general"][key] = mine["general"][key].clone();
+    let send = |base: Option<&Value>, from: &Value| {
+        let mut value = base.filter(|b| b.is_object()).cloned().unwrap_or_else(|| json!({}));
+        for (group, key) in PHONE_SHARES {
+            value[group][key] = from[group][key].clone();
         }
         value
     };
+    let first = kept.settings.as_ref().map_or(true, |base| base["voice"]["vocabulary"].is_null());
+    if let (true, Some(r)) = (first, &remote) {
+        let renamed = kept.settings.as_ref().is_some_and(|base| base["general"] != mine["general"]);
+        take_settings(app, &first_share(&r.value, &mine, renamed))?;
+        let now = profile_of(&local::portable(&state.settings()));
+        kept.settings_seen = Some(r.updated_at.clone());
+        if now != profile_of(&r.value) {
+            sync::send_settings(me, &send(Some(&r.value), &now)).await?;
+            kept.settings_seen = None;
+        }
+        kept.settings = Some(now);
+        return Ok(());
+    }
+    let changed_here = kept.settings.as_ref().is_some_and(|base| *base != mine);
     match remote {
         None => {
             if changed_here {
-                sync::send_settings(me, &send(None)).await?;
+                sync::send_settings(me, &send(None, &mine)).await?;
                 kept.settings = Some(mine);
                 kept.settings_seen = None;
             }
         }
         Some(r) if kept.settings_seen.as_deref() != Some(r.updated_at.as_str()) => {
             if changed_here && settings_saved_at(&state)? > local::normal_time(&r.updated_at) {
-                sync::send_settings(me, &send(Some(&r.value))).await?;
+                sync::send_settings(me, &send(Some(&r.value), &mine)).await?;
                 kept.settings = Some(mine);
                 kept.settings_seen = None;
             } else {
@@ -547,7 +575,7 @@ async fn sync_profile(app: &AppHandle, me: Me<'_>, kept: &mut SyncState) -> AppR
             }
         }
         Some(r) if changed_here => {
-            sync::send_settings(me, &send(Some(&r.value))).await?;
+            sync::send_settings(me, &send(Some(&r.value), &mine)).await?;
             kept.settings = Some(mine);
             kept.settings_seen = None;
         }
@@ -558,7 +586,8 @@ async fn sync_profile(app: &AppHandle, me: Me<'_>, kept: &mut SyncState) -> AppR
 
 async fn sync_settings(app: &AppHandle, me: Me<'_>, kept: &mut SyncState) -> AppResult<()> {
     // The phone keeps its own settings: how Voiscription works on Android and on a PC is chosen separately. Only
-    // the name and the picture of the profile travel with the account, like transcripts, recordings and statistics.
+    // the name and picture of the profile and the user's own words travel with the account, like transcripts,
+    // recordings, statistics and learned words.
     if cfg!(mobile) {
         return sync_profile(app, me, kept).await;
     }
@@ -600,7 +629,9 @@ async fn round_locked(app: &AppHandle, current: &Session) -> AppResult<()> {
     let cloud = app.state::<CloudState>();
     let me = Me { api: &cloud.api, token: &current.access_token, user: &current.user_id };
     let out = sync::round(me, &state.db, !state.dictation.is_active()).await?;
-    if out.received > 0 {
+    // A problem with the learned words is reported after everything else is done, so it does not stop the rest.
+    let learned = sync::learned_round(me, &state.db).await;
+    if out.received > 0 || matches!(learned, Ok(true)) {
         emit(app, events::LIBRARY_CHANGED, ());
     }
     if out.too_large > 0 {
@@ -609,7 +640,8 @@ async fn round_locked(app: &AppHandle, current: &Session) -> AppResult<()> {
     let mut kept = sync_state(&state);
     sync_settings(app, me, &mut kept).await?;
     kept.last_sync = Some(crate::storage::db::now_iso());
-    save_sync_state(&state, &kept)
+    save_sync_state(&state, &kept)?;
+    learned.map(|_| ())
 }
 
 pub async fn sync_now(app: &AppHandle) -> AppResult<()> {
@@ -982,7 +1014,7 @@ pub async fn check_update(app: &AppHandle, at_start: bool) -> AppResult<UpdateSt
     // The releases on GitHub are the Windows app; the Android app has its own numbers and is published on the
     // website, so it asks the website.
     let found = if cfg!(mobile) {
-        update::latest_android(update::ANDROID_SITE, crate::APP_VERSION).await?
+        update::latest_android(update::ANDROID_SITE, crate::APP_VERSION, crate::phone::types_directly()).await?
     } else {
         update::latest(update::OFFICIAL, env!("CARGO_PKG_VERSION")).await?
     };
