@@ -158,13 +158,18 @@
   var windowsLog = window.VOISCRIPTION_RELEASES || [], androidLog = window.VOISCRIPTION_ANDROID_RELEASES || [];
   // The Android download: android/latest.json names the APK beside it (the app reads the same file for updates).
   (function () {
-    var dl = document.getElementById("and-dl"), ver = document.getElementById("and-ver"), sum = document.getElementById("and-sum");
+    var dl = document.getElementById("and-dl");
+    function show(id, j) {
+      if (!j || !j.apk || !/^[\w.-]+\.apk$/.test(j.apk)) return false;
+      document.getElementById(id + "-dl").href = "android/" + j.apk;
+      document.getElementById(id + "-ver").textContent = j.version ? "v" + j.version : "";
+      if (j.sha256) document.getElementById(id + "-sum").textContent = (j.size ? (j.size / 1048576).toFixed(1) + " MB · " : "") + "SHA-256 " + j.sha256;
+      return true;
+    }
     if (!dl || !window.fetch) return;
     fetch("android/latest.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-      if (!j || !j.apk || !/^[\w.-]+\.apk$/.test(j.apk)) return;
-      dl.href = "android/" + j.apk;
-      if (ver) ver.textContent = j.version ? "v" + j.version : "";
-      if (sum && j.sha256) sum.textContent = (j.size ? (j.size / 1048576).toFixed(1) + " MB · " : "") + "SHA-256 " + j.sha256;
+      show("and", j);
+      if (j) show("dir", j.direct);
     }).catch(function () {});
   })();
   var data = windowsLog, platform = "windows", tl = $("#timeline"), filter = "all";
@@ -236,7 +241,7 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
         if (!j || !j.tag_name) return;
-        var version = String(j.tag_name).replace(/^v/, ""), shipped = "1.11.0";
+        var version = String(j.tag_name).replace(/^v/, ""), shipped = "1.12.0";
         if (version === shipped) return;
         var asset = (j.assets || []).filter(function (a) { return /-setup\.exe$/.test(a.name); })[0];
         if (!asset) return;

@@ -379,6 +379,8 @@ html { scrollbar-width: thin; scrollbar-color: #7d2450 #170d16; }
 .android-text b { font-size: clamp(1.2rem, 2.3vw, 1.5rem); letter-spacing: -0.01em; color: #fff; line-height: 1.15; }
 .android-text span { color: #e8cfdb; font-size: 0.98rem; line-height: 1.5; }
 .android-wide { max-width: none; margin: 0; }
+.android-second { margin-top: 16px; }
+#direct, #standard { scroll-margin-top: 90px; }
 .android-wide .btn { flex: none; margin-left: auto; }
 @keyframes androidGlow {
   50% { box-shadow: 0 0 0 1px rgb(244 169 192 / 0.14), 0 0 26px rgb(244 169 192 / 0.45), 0 0 64px rgb(244 169 192 / 0.22); border-color: rgb(255 210 226 / 0.8); }

@@ -11,7 +11,7 @@
 <meta property="og:image" content="https://kosandra0.github.io/Voiscription/logo.png">
 <meta property="og:type" content="website">
 <link rel="icon" href="logo.png">
-<link rel="stylesheet" href="site.css?v=1.11.0-a1.4.0">
+<link rel="stylesheet" href="site.css?v=1.12.0-a1.6.0">
 </head>
 <body>
 <div class="progress" id="progress" aria-hidden="true"></div>
@@ -81,10 +81,10 @@
         <div class="android-slot">
         <a class="android" href="#android" aria-label="New: Voiscription for Android. Download it below">
           <span class="android-ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2" width="11" height="20" rx="2.8"/><path d="M10.5 18.5h3"/></svg></span>
-          <span class="android-text"><b>New: Voiscription for Android</b><span>Speak into any app on your phone with the Voiscription voice keyboard. Download it below.</span></span>
+          <span class="android-text"><b>New: Voiscription for Android</b><span>Tap the floating dot in any app and speak: your words are typed for you. Download it below.</span></span>
         </a>
         </div>
-        <div class="hero-meta"><span id="hero-version">Version 1.11.0</span><span>Windows 10 and 11</span><span>No account needed</span><span>Source code is public</span></div>
+        <div class="hero-meta"><span id="hero-version">Version 1.12.0</span><span>Windows 10 and 11</span><span>No account needed</span><span>Source code is public</span></div>
       </div>
       <div class="hero-art" id="hero-art">
         <i class="orb a"></i><i class="orb b"></i>
@@ -272,10 +272,17 @@
 
   <section id="android" style="padding:0">
     <div class="wrap">
-      <div data-reveal="up"><div class="android android-wide">
+      <div data-reveal="up"><div class="android android-wide" id="direct">
         <span class="android-ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2" width="11" height="20" rx="2.8"/><path d="M10.5 18.5h3"/></svg></span>
-        <span class="android-text"><b>Voiscription for Android <small id="and-ver"></small></b><span>For phones with Android 8 or newer. Switch to the Voiscription voice keyboard in any app, tap the microphone and speak, and your words are written where the cursor is. A small floating dot can also record over any app and copies your words, ready to paste. Same account, library and statistics as on Windows; settings stay separate. Open the downloaded file to install it; Android asks once to allow installs from your browser, and Play Protect may warn because the app is not from the Play Store. New versions are announced inside the app.</span><span class="hint" id="and-sum"></span></span>
-        <a class="btn primary small" id="and-dl" href="android/Voiscription-1.4.0.apk" download>Download for Android</a>
+        <span class="android-text"><b>Voiscription for Android <small id="dir-ver"></small></b><span>Tap a text box in any app, tap the small floating dot and speak: your words are typed there by themselves, and your own keyboard stays. For phones with Android 8 or newer, with the same account, library, statistics and learned words as on Windows.</span>
+        <span><strong>Set it up once:</strong> open the downloaded file and allow the installation, sign in, and follow the list of permissions in the app. To type into other apps, Android asks you to turn on Voiscription typing in its Accessibility settings. Voiscription uses this only to write your words into the text box with the cursor. Android does not let you turn it on during a phone call.</span>
+        <span class="hint" id="dir-sum"></span></span>
+        <a class="btn primary small" id="dir-dl" href="android/Voiscription-1.6.0-direct.apk" download>Download for Android</a>
+      </div>
+      <div class="android android-wide android-second" id="standard">
+        <span class="android-text"><b>Did your phone block it? Standard version <small id="and-ver"></small></b><span>Google Play Protect may block apps from a website that ask for the Accessibility permission. Leave Play Protect on and use this version, which does not need it: tap the dot, choose the Voiscription voice keyboard and speak, and your usual keyboard comes back afterwards. You can install one version over the other without losing your data. New versions are announced inside the app.</span>
+        <span class="hint" id="and-sum"></span></span>
+        <a class="btn small" id="and-dl" href="android/Voiscription-1.6.0.apk" download>Download standard version</a>
       </div>
       </div>
     </div>
@@ -286,11 +293,11 @@
       <div class="section-head" data-reveal="up"><p class="eyebrow">Download</p><h2>Get Voiscription for Windows</h2></div>
       <div class="dl">
         <div class="card dl-main" data-reveal="left">
-          <h3 id="dl-title">Version 1.11.0</h3>
+          <h3 id="dl-title">Version 1.12.0</h3>
           <p style="color:var(--muted)" id="dl-sub">64-bit installer, about 6 MB. Installs for your user only.</p>
-          <p style="margin:22px 0 0"><a class="btn primary" id="dl-btn" href="https://github.com/kosandra0/Voiscription/releases/download/v1.11.0/Voiscription_1.11.0_x64-setup.exe"><svg><use href="#i-down"/></svg><span>Download the installer</span></a>
-          <a class="btn" style="margin-left:8px" id="dl-notes" href="https://github.com/kosandra0/Voiscription/releases/tag/v1.11.0">Release notes</a></p>
-          <div class="hash" id="hash"><span><b>SHA-256</b><br><span id="hash-val">e53c3712a005db00cb85a424ffd97c39990fa9c8009fa968a3203db502dcb3e2</span></span><button class="btn small" id="copy-hash" type="button">Copy</button></div>
+          <p style="margin:22px 0 0"><a class="btn primary" id="dl-btn" href="https://github.com/kosandra0/Voiscription/releases/download/v1.12.0/Voiscription_1.12.0_x64-setup.exe"><svg><use href="#i-down"/></svg><span>Download the installer</span></a>
+          <a class="btn" style="margin-left:8px" id="dl-notes" href="https://github.com/kosandra0/Voiscription/releases/tag/v1.12.0">Release notes</a></p>
+          <div class="hash" id="hash"><span><b>SHA-256</b><br><span id="hash-val">4759b9e3b3c5908b71df5fb56cb9f56213ed2803e984ae7d0381047192d2ace9</span></span><button class="btn small" id="copy-hash" type="button">Copy</button></div>
           <div class="warning"><b>If Windows warns you.</b> The installer is not signed with a paid code-signing certificate yet. In the blue SmartScreen window choose <b>More info</b>, then <b>Run anyway</b>. Download only from this page or from the official GitHub Releases page, and compare the checksum above.</div>
         </div>
         <div class="card" data-reveal="right">
@@ -366,8 +373,8 @@
 </footer>
 <button class="to-top" id="to-top" aria-label="Back to the top"><svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-up"/></svg></button>
 
-<script src="releases-data.js?v=1.11.0-a1.4.0"></script>
-<script src="site.js?v=1.11.0-a1.4.0"></script>
-<script src="live.js?v=1.11.0"></script>
+<script src="releases-data.js?v=1.12.0-a1.6.0"></script>
+<script src="site.js?v=1.12.0-a1.6.0"></script>
+<script src="live.js?v=1.12.0"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 <title>Voiscription privacy policy</title>
 <link rel="icon" href="logo.png">
 <meta name="theme-color" content="#170d16">
-<link rel="stylesheet" href="site.css?v=1.11.0">
+<link rel="stylesheet" href="site.css?v=1.12.0">
 </head>
 <body>
 <header class="top solid"><div class="wrap">
@@ -33,13 +33,18 @@
   your sentences correctly. It never writes dictated words into password fields. The microphone is used only after you tap the microphone
   or the floating dot, until you stop. The app does not read your messages, notifications, contacts or screen. API keys are
   stored encrypted by Android on the phone.</p>
+  <p>The separate direct typing version (1.6.0 and later) can also use Android's Accessibility permission, if you turn it
+  on, so that the floating dot writes into the text box you are in without the voice keyboard. It uses only the text box
+  that has the cursor: which app it belongs to, whether it is a password field, and the character before the cursor. On
+  Android 12 and older, it must also read the text in that box to add your words to it. That text is not saved or sent,
+  and password fields are never written to. The standard version does not contain this.</p>
 
   <h2>If you sign in (version 1.8.0 and later)</h2>
   <p>Signing in is optional. You can use email and a password, or Google, GitHub, Discord or Spotify. Accounts and
   cloud data are kept with <a href="https://supabase.com/privacy">Supabase</a>, on servers in Mumbai, India.</p>
   <table>
     <tr><th>Kept for your account</th><td>Your email address, and the name, picture and account number that the sign-in service gives. Voiscription never sees your Google, GitHub, Discord or Spotify password.</td></tr>
-    <tr><th>Kept if you turn cloud sync on</th><td>Transcripts with their timed lines and translations, the list of your recordings (titles, lengths, dates), statistics, and some settings such as the theme, languages, the display name and the profile picture you choose in the app (version 1.9.0 and later), so they follow you to your other PCs.</td></tr>
+    <tr><th>Kept if you turn cloud sync on</th><td>Transcripts with their timed lines and translations, the list of your recordings (titles, lengths, dates), statistics, and some settings such as the theme, languages, the display name and the profile picture you choose in the app (version 1.9.0 and later), and what the app has learned from you: corrected words, names and terms you often say, and the languages you speak (Windows 1.12.0 and Android 1.6.0 and later), so they follow you to your other devices.</td></tr>
     <tr><th>Never sent to the cloud</th><td>API keys, audio files, file paths on your PC and logs.</td></tr>
   </table>
   <p>Only your own account can read your data. You can also turn on two-step login with an authenticator app. The data
